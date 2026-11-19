@@ -22,7 +22,8 @@ Usage (run from any checkout or worktree of the project):
 
 Layers, later wins:
   1. <plugin>/defaults.json
-  2. <checkout>/.claude/qstack.json             tracked, the team's facts and constraints
+  2. <checkout>/.claude/qstack.json             the project's facts and constraints (tracked for a
+                                                team; when a worktree has none, the main checkout's)
   3. ~/.claude/qstack.json                      personal, every project
   4. <main checkout>/.claude/qstack.local.json  personal, this project (gitignored)
 Layers 3 and 4 may set only the personal sections (autonomy, reviewers, pace). A team section
@@ -88,6 +89,11 @@ class Config:
         self.main_checkout = os.path.dirname(common) if common and os.path.basename(common) == ".git" else self.checkout
         # QSTACK_TEAM_FILE / QSTACK_LOCAL_FILE: try a configuration before it is in the repository.
         self.team_path = os.environ.get("QSTACK_TEAM_FILE") or (os.path.join(self.checkout, TEAM_FILE) if self.checkout else None)
+        # A project that keeps its configuration untracked has it only in the main checkout:
+        # a worktree without the file reads the main checkout's.
+        if (self.team_path and not os.path.isfile(self.team_path) and self.main_checkout
+                and self.main_checkout != self.checkout and os.path.isfile(os.path.join(self.main_checkout, TEAM_FILE))):
+            self.team_path = os.path.join(self.main_checkout, TEAM_FILE)
         self.user_path = os.path.expanduser(USER_FILE)
         self.local_path = os.environ.get("QSTACK_LOCAL_FILE") or (os.path.join(self.main_checkout, LOCAL_FILE) if self.main_checkout else None)
         self.defaults = read_json(os.path.join(PLUGIN_ROOT, "defaults.json"))

@@ -78,6 +78,19 @@ class QstackTest(unittest.TestCase):
         self.assertFalse(cfg["autonomy"]["mergeOnGreen"])
         self.assertIn("forced to false", err)
 
+    def test_worktree_without_the_file_reads_the_main_checkouts(self):
+        # An untracked (local-only) configuration exists only in the main checkout.
+        self.write(".claude/qstack.json", {"merge": {"anchorCheck": "ci/local"}})
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "init"], cwd=self.repo, check=True)
+        worktree = os.path.join(self.tmp.name, "wt")
+        subprocess.run([*git, "worktree", "add", "-q", "-b", "topic", worktree], cwd=self.repo, check=True, capture_output=True)
+        out = run(["get", "merge.anchorCheck"], worktree, self.home)
+        self.assertEqual(out.stdout.strip(), "ci/local", out.stderr)
+        # A worktree that has its own copy (a tracked configuration) reads its own.
+        self.write(".claude/qstack.json", {"merge": {"anchorCheck": "ci/branch"}}, base=worktree)
+        self.assertEqual(run(["get", "merge.anchorCheck"], worktree, self.home).stdout.strip(), "ci/branch")
+
     def test_unknown_key_warns(self):
         self.write(".claude/qstack.json", {"merge": {"methud": "merge"}})
         _, err = self.config()

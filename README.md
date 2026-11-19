@@ -86,6 +86,12 @@ Run these in the project's main checkout. `qstack` below stands for
    `!.claude/qstack.json`, and keep `.claude/qstack.local.json` ignored.
 5. Each developer who wants more autonomy than the team default writes a personal file (below).
 
+**Using it on your own, without committing anything to the project:** keep `.claude/qstack.json`
+untracked in the main checkout (ignore it locally, for example in `.git/info/exclude`, if the
+project's `.gitignore` does not already). A worktree that has no file of its own reads the main
+checkout's, so every worktree of the project sees it. Teammates see nothing until the file is
+committed.
+
 To try a configuration before it is in the repository, point at it:
 `QSTACK_TEAM_FILE=/path/to/qstack.json qstack doctor` (and `QSTACK_LOCAL_FILE` for the personal one).
 
