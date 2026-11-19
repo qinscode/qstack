@@ -5,7 +5,7 @@ from one configuration file. The skills hold the process; `.claude/qstack.json` 
 holds what is true of that repository (where its documents live, how its tests run, how it merges);
 each developer's personal file holds how far the agent goes without asking.
 
-Status: 0.1.0, extracted from one team's working setup on 2026-11-19. The repository is
+Status: 0.2.0, extracted from one team's working setup on 2026-11-19. The repository is
 `qinscode/qstack` on GitHub (private).
 
 ## What is in it
@@ -16,6 +16,9 @@ Status: 0.1.0, extracted from one team's working setup on 2026-11-19. The reposi
 | `skills/codex-review-code` | An independent code review of a diff by the `codex` CLI, against the issue or requirement document. Every finding carries a check you can run. |
 | `skills/codex-review-prd` | The same reviewer over a spec, cross-checked against the code. |
 | `skills/codex-discuss`, `skills/codex-debug` | A second opinion on a decision; an independent root-cause hunt. |
+| `skills/git-commit` | The ship skill: commit with the project's scopes → issue → PR → board → `qstack merge-watch` → task close-out. |
+| `skills/task` | Task management on GitHub Issues and the project board: `list`, `start #n`, `note`, `status`, `done`. |
+| `skills/git-worktree` | A worktree with the project's gitignored local files and dependencies, and a guarded teardown. |
 | `skills/arena`, `skills/swarm` | Capped fan-outs (several candidates at one task; one worker per independent slice). Only when asked for by name. |
 | `rules/pace.md` | The pace rules (stage budgets, one review per PR, no idle waits), each with the incident behind it. |
 | `rules/autonomy.md` | What each autonomy switch allows, and the holds no switch overrides. |
@@ -23,9 +26,8 @@ Status: 0.1.0, extracted from one team's working setup on 2026-11-19. The reposi
 | `hooks/hooks.json` | A SessionStart hook that injects the short form of the rules (`rules/session.md`, about 2,400 characters), only in a repository that has `.claude/qstack.json`. |
 | `bin/qstack` | The configuration CLI (Python 3.9+, standard library only). |
 
-Not in 0.1.0 yet: the ship skill (commit → PR → merge watch), the worktree skill and the task skill.
-`flow` calls them by the names in `ship.skill` and `task.skill`, so a project supplies its own
-until they land here. Their contracts are under [What a project must supply](#what-a-project-must-supply).
+`flow` calls the task and ship skills by the names in `task.skill` and `ship.skill`, so a project can
+keep its own in place of qstack's: see [Replacing the task or ship skill](#replacing-the-task-or-ship-skill).
 
 ## Requirements
 
@@ -121,10 +123,20 @@ Four layers, later wins. `qstack sources` shows which were read; `qstack config`
 | `spec.large.*` | Where requirement and design documents go, their contracts and template, the id format, the patterns that find a document from an issue number (`<issue>` is replaced by the number), and the command that checks them. | `"verifyCommand": "pnpm requirements verify"` |
 | `spec.acceptanceIdFormats` | The ways a test may name the acceptance criterion it proves. | `["#<issue> AC-nn"]` |
 | `spec.maxRequirementLines`, `spec.maxDesignLines` | The spec sizes at which `flow` stops and splits. | `400`, `800` |
-| `task.skill` | The skill that starts, notes and closes an issue's task. | `"task"` |
-| `task.branchPattern`, `task.workDir`, `task.worktreeDir` | Issue branch name, per-issue work folder, where worktrees go. | `"<issue>-<slug>"`, `".work/<issue>"`, `".worktree"` |
-| `task.localFilesScript`, `task.installCommand` | What makes a fresh worktree usable: a script that links or copies the gitignored local files, and the dependency install. | `"pnpm install --frozen-lockfile"` |
-| `ship.skill`, `ship.prTemplate` | The skill that commits, opens the PR and watches CI; the PR template it fills. | `"git-commit"` |
+| `task.skill` | The skill that starts, notes and closes an issue's task. A bare name is the project's or the developer's own skill; `qstack:task` is this plugin's. | `"qstack:task"` |
+| `task.branchPattern`, `task.workDir` | Issue branch name; the folder under the main checkout that holds one work folder per issue. | `"<issue>-<slug>"`, `".work"` |
+| `task.specStatusCommand` | A command that reports on an issue's requirement document; `<issue>` is replaced by the number. | `"node scripts/requirements.mjs status \"#<issue>\" --spec"` |
+| `worktree.dir` | Where worktrees go, under the main checkout. | `".worktree"` |
+| `worktree.localFilesScript`, `worktree.installCommand`, `worktree.depsProbe` | What makes a fresh worktree usable: the project's script that links or copies the gitignored local files (called as `<script> <worktree>`), the dependency install, and a file that shows the install ran. | `"pnpm install --frozen-lockfile"` |
+| `worktree.linked`, `worktree.copied`, `worktree.regenerable` | What the script symlinks (paths), what it copies (globs), and which ignored names or globs are safe to delete at teardown. `qstack worktree-leftovers` lists every ignored file outside these three. | `["node_modules", "dist", "*.tsbuildinfo"]` |
+| `commit.formatters` | The formatter per area: `{paths, command}`. | `{"paths": "apps/web/**", "command": "pnpm --filter web lint:fix"}` |
+| `commit.scopes`, `commit.scopeSource` | The commit scope per area (`{paths, scope, note}`), and the file that is the source of truth for legal scopes. | `"commitlint.config.cjs"` |
+| `commit.notes` | The project's own commit and release rules, in sentences. They win over the skill's generic text. | which scopes drive which release unit |
+| `board.enabled`, `board.number` | Whether the project uses a GitHub project board, and which (unset: the owner's only open project). | `true`, `6` |
+| `board.statusField`, `board.inProgress`, `board.statusOrder` | The status field, the option an item gets while work is open, and the order `task list` groups by. | `"Status"`, `"In Progress"` |
+| `board.sprint` | `null`, or the sprint field: `{field, weeks, startParity, format}`. `qstack sprint-name` prints today's. | `{"field": "Sprint", "weeks": 2, "startParity": "odd", "format": "Sprint {year}-W{start:02d}-W{end:02d}"}` |
+| `board.notes` | The project's own board rules, in sentences. | `"Never use a Milestone for a sprint."` |
+| `ship.skill`, `ship.prTemplate`, `ship.issueTemplatesDir` | The skill that commits, opens the PR and watches CI; the PR template it fills; where the issue templates are. | `"qstack:git-commit"` |
 | `tests.targeted` | How to run only the touched tests: a list of `{name, paths, cwd, command, note}`. Rendered into the worker rules. | see `examples/dust-iq/qstack.json` |
 | `tests.gates` | The cheap gates (lint, typecheck, build): `{name, paths, command}`. | `{"name": "Biome", "command": "pnpm biome:check"}` |
 | `tests.never` | Commands no agent runs locally: `{command, why}`. | the whole-solution test run |
@@ -133,6 +145,7 @@ Four layers, later wins. `qstack sources` shows which were read; `qstack config`
 | `merge.anchorCheck` | A check present on every PR. A PR is green only when it is present and every check passed: this stops a merge on webhook checks alone, before the Actions checks have registered. | `"semgrep/ci"` |
 | `merge.agentMerge` | `allowed`, or `never` (forces every developer's `autonomy.mergeOnGreen` off). | `"allowed"` |
 | `merge.holdPaths` | Regular expressions (Python `re.search`) for paths the agent never merges unreviewed. Default: the agent's own rules. | `["^\\.claude/", "(^|/)(AGENTS|CLAUDE)\\.md$"]` |
+| `merge.selfApproval` | `null`, or the record a high-risk PR carries: `{heading, ciLinePrefix}`. `merge-watch` fills the CI line before merging and refuses when the record has none. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**"}` |
 | `merge.notes` | The project's merge rules in sentences, for the ship skill and the reader. | `"Never gh pr merge --auto: ..."` |
 | `shared.rules` | Rules about shared resources (a shared test database, production). Rendered into the worker rules. | `"Production is read-only."` |
 | `readThrough.*` | Which plugin `flow` reads through, its cache folder, and the manual-only skills it reads. | the defaults |
@@ -176,25 +189,50 @@ run to a merged PR:
 | Command | Output | Exit code |
 |---|---|---|
 | `qstack config` | The merged configuration as JSON; warnings on stderr. | 0 |
-| `qstack get merge.anchorCheck` | One value (a string raw, anything else as JSON). | 1 when unset (`null`) or unknown |
+| `qstack get merge.anchorCheck` | One value (a string raw, anything else as JSON). `--lines` prints a list one item per line. | 1 when unset (`null`) or unknown |
 | `qstack sources` | Each layer's file and whether it was read. | 0 |
 | `qstack doctor` | One `OK` / `WARN` / `FAIL` line per check. | 1 on any `FAIL` |
 | `qstack init` | Writes the starter `.claude/qstack.json`. | 1 when the file exists |
 | `qstack worker-rules` | Renders the worker rules to `<git common dir>/qstack/worker-rules.md` (never tracked, shared by all worktrees) and prints that path. `--print` writes the text to stdout instead. | 0 |
 | `qstack session-context` | The always-on rules; empty outside an opted-in project. | 0 |
 | `qstack hold-check <pr>` | Each changed path (rename sources included) that matches `merge.holdPaths`. `--stdin` tests a list of paths instead. | 1 held, 2 no files listed, 0 clear |
+| `qstack merge-watch <pr>` | Waits for the PR's checks, then merges only when the gate passes and nothing holds the PR. Prints `MERGED <sha>`, `GREEN … - not merged: <why>` or `NOT MERGED - <why>` with the failing checks. `--no-merge` watches only; `--approved` stands for the developer's own word when `autonomy.mergeOnGreen` is off. | 0 merged or green, 1 not green |
+| `qstack sprint-name` | Today's sprint name from `board.sprint` (`--date YYYY-MM-DD` for another day). | 1 when no sprint is configured |
+| `qstack worktree-leftovers <path>` | The ignored files in a worktree that are not regenerable, linked or copied per the `worktree` section. | 1 when there are any |
 | `qstack resolve <skill>...` | The `SKILL.md` and companion files of read-through plugin skills; `--check` for all of them. | 1 when a file is missing |
 
-## What a project must supply
+## What `merge-watch` guarantees
 
-Until the ship, worktree and task skills are part of qstack, `flow` expects:
+The merge is one command, not prose a model re-types, so its rules hold whoever runs it:
 
-- **A task skill** (`task.skill`) with four subcommands: `start #n` (creates or reuses the issue's
-  branch and worktree and does the project's bookkeeping), `note` (posts the Done / Next / Blockers
-  note to the issue), `status` (reads the issue back), `done` (closes out the task once the PR is open).
-- **A ship skill** (`ship.skill`) that commits with the project's convention, pushes, opens the PR
-  from a body it is handed, and, when told to, runs one background command that merges only when
-  every check has passed by `merge.*`, and can be told to watch without merging.
+1. A conflicting PR is refused before watching: GitHub dispatches no workflow for it, so only
+   webhook checks would show and it would look green.
+2. It waits up to 5 minutes for `merge.anchorCheck` to register. Without an anchor configured it
+   requires at least one check.
+3. It never trusts the exit code of `gh pr checks --watch` (0 with a cancelled check): the gate is
+   the bucket of every check, `pass` or `skipping`.
+4. A green PR is merged only when `autonomy.mergeOnGreen` is on (or `--approved` was passed),
+   `merge.agentMerge` is not `never`, and no changed path, rename sources included, matches
+   `merge.holdPaths`. A PR whose files cannot be listed is not merged.
+5. A self-approval record gets its CI line before the merge.
+6. It merges with `--<merge.method> --delete-branch`, never `--auto`. When only the branch cleanup
+   fails (a worktree still holds the branch), it reports the merge as landed.
+
+`tests/test_merge_watch.py` covers each of these against a stand-in `gh`.
+
+## Replacing the task or ship skill
+
+A project that keeps its own sets `task.skill` or `ship.skill` to that skill's bare name. `flow`
+expects:
+
+- **A task skill** with four subcommands: `start #n` (creates or reuses the issue's branch and
+  worktree and does the project's bookkeeping), `note` (posts the Done / Next / Blockers note to the
+  issue), `status` (reads the issue back), `done` (closes out the task once the PR is open).
+- **A ship skill** that commits with the project's convention, pushes, opens the PR from a body it
+  is handed, and leaves the merge to `qstack merge-watch`.
+
+`qstack doctor` warns when a configured skill is found only in the developer's own `~/.claude`
+(teammates would not have it).
 
 ## How the rules reach an agent
 

@@ -1,0 +1,186 @@
+"""Tests for `qstack merge-watch` and `qstack sprint-name`, against a stand-in `gh` (tests/fake_gh.py)."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+QSTACK = os.path.join(ROOT, "bin", "qstack")
+GREEN = [{"name": "ci/anchor", "bucket": "pass", "link": "u1"}, {"name": "build", "bucket": "pass", "link": "u2"},
+         {"name": "docs", "bucket": "skipping", "link": "u3"}]
+RECORD = {"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**"}
+
+
+class MergeWatchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = self.tmp.name
+        self.home, self.repo, self.bin = (os.path.join(base, d) for d in ("home", "repo", "bin"))
+        for d in (os.path.join(self.home, ".claude"), os.path.join(self.repo, ".claude"), self.bin):
+            os.makedirs(d)
+        gh = os.path.join(self.bin, "gh")
+        shutil.copy(os.path.join(ROOT, "tests", "fake_gh.py"), gh)
+        os.chmod(gh, 0o755)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.repo, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "git@github.com:acme/widgets.git"], cwd=self.repo, check=True)
+        self.scenario = os.path.join(base, "scenario.json")
+
+    def watch(self, scenario, team=None, autonomy=True, args=()):
+        merge = {"anchorCheck": "ci/anchor"}
+        merge.update(team or {})
+        with open(os.path.join(self.repo, ".claude", "qstack.json"), "w", encoding="utf-8") as fh:
+            json.dump({"merge": merge}, fh)
+        with open(os.path.join(self.repo, ".claude", "qstack.local.json"), "w", encoding="utf-8") as fh:
+            json.dump({"autonomy": {"mergeOnGreen": autonomy}}, fh)
+        with open(self.scenario, "w", encoding="utf-8") as fh:
+            json.dump(scenario, fh)
+        for suffix in (".log", ".merged", ".body"):
+            if os.path.exists(self.scenario + suffix):
+                os.unlink(self.scenario + suffix)
+        env = dict(os.environ, HOME=self.home, FAKE_GH=self.scenario, QSTACK_SLEEP_SCALE="0",
+                   PATH=self.bin + os.pathsep + os.environ["PATH"])
+        return subprocess.run([sys.executable, "-I", QSTACK, "merge-watch", "42", *args], cwd=self.repo, env=env,
+                              capture_output=True, text=True)
+
+    def calls(self):
+        with open(self.scenario + ".log", encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh]
+
+    def merge_calls(self):
+        return [c for c in self.calls() if c[:2] == ["pr", "merge"]]
+
+    def test_green_merges_with_the_configured_method(self):
+        out = self.watch({"checks": GREEN})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("MERGED abc1234", out.stdout)
+        self.assertEqual(self.merge_calls(), [["pr", "merge", "42", "--merge", "--delete-branch"]])
+        self.assertFalse(any("--auto" in c for c in self.calls()))
+
+    def test_squash_method(self):
+        self.watch({"checks": GREEN}, team={"method": "squash"})
+        self.assertEqual(self.merge_calls()[0][3], "--squash")
+
+    def test_missing_anchor_refuses_even_when_everything_else_passed(self):
+        out = self.watch({"checks": [{"name": "pages", "bucket": "pass", "link": "u"}]})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("NOT MERGED - anchor check 'ci/anchor' never registered", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_cancelled_failed_or_pending_check_refuses(self):
+        for bucket in ("cancel", "fail", "pending"):
+            out = self.watch({"checks": GREEN + [{"name": "host-tests", "bucket": bucket, "link": "u9"}]})
+            self.assertEqual(out.returncode, 1, bucket)
+            self.assertIn(f"{bucket}\thost-tests\tu9", out.stdout)
+            self.assertEqual(self.merge_calls(), [], bucket)
+
+    def test_no_checks_at_all_refuses(self):
+        out = self.watch({"checks": []}, team={"anchorCheck": None})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("no checks reported", out.stdout)
+
+    def test_conflicting_pr_refuses_before_watching(self):
+        out = self.watch({"checks": GREEN, "view": {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY", "state": "OPEN"}})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("NOT MERGED - CONFLICTING", out.stdout)
+        self.assertFalse(any(c[:2] == ["pr", "checks"] for c in self.calls()))
+
+    def test_autonomy_off_reports_green_without_merging(self):
+        out = self.watch({"checks": GREEN}, autonomy=False)
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("GREEN", out.stdout)
+        self.assertIn("autonomy.mergeOnGreen is off", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_approved_stands_in_for_the_switch_but_not_for_the_team_cap(self):
+        self.watch({"checks": GREEN}, autonomy=False, args=("--approved",))
+        self.assertEqual(len(self.merge_calls()), 1)
+        out = self.watch({"checks": GREEN}, team={"agentMerge": "never"}, args=("--approved",))
+        self.assertIn("merge.agentMerge is 'never'", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_no_merge_flag(self):
+        out = self.watch({"checks": GREEN}, args=("--no-merge",))
+        self.assertIn("--no-merge was passed", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_held_path_is_never_merged(self):
+        out = self.watch({"checks": GREEN, "files": ["src/app.ts", ".claude/rules/api.md", "old/CLAUDE.md"]}, args=("--approved",))
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("not merged: it changes paths the agent does not merge unreviewed: .claude/rules/api.md, old/CLAUDE.md", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_unlisted_files_hold_the_merge(self):
+        out = self.watch({"checks": GREEN, "files": []})
+        self.assertIn("could not be listed", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_self_approval_record_gets_its_ci_line_before_the_merge(self):
+        body = "## Summary\nx\n\n## High-risk self-approval\n- **Trigger:** .github/**\n- **CI result:** pending\n- **Statement:** I approve.\n"
+        out = self.watch({"checks": GREEN, "body": body}, team={"selfApproval": RECORD})
+        self.assertIn("MERGED", out.stdout)
+        with open(self.scenario + ".body", encoding="utf-8") as fh:
+            edited = fh.read()
+        self.assertIn("- **CI result:** every check pass or skipping (pass=2, skipping=1), read from `gh pr checks` before the merge.", edited)
+        self.assertNotIn("pending", edited)
+        order = [c[1] for c in self.calls() if c[0] == "pr" and c[1] in ("edit", "merge")]
+        self.assertEqual(order, ["edit", "merge"])
+
+    def test_self_approval_record_without_a_ci_line_refuses(self):
+        out = self.watch({"checks": GREEN, "body": "## High-risk self-approval\n- **Trigger:** x\n"}, team={"selfApproval": RECORD})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("NOT MERGED - the self-approval record has no", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_record_still_inside_the_template_comment_does_not_count(self):
+        body = "## Summary\n<!--\n## High-risk self-approval\n- **CI result:** pending\n-->\n"
+        out = self.watch({"checks": GREEN, "body": body}, team={"selfApproval": RECORD})
+        self.assertIn("MERGED", out.stdout)
+        self.assertFalse(os.path.exists(self.scenario + ".body"))
+
+    def test_branch_cleanup_failure_after_a_landed_merge_is_still_merged(self):
+        out = self.watch({"checks": GREEN, "branchCleanupFails": True})
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("MERGED abc1234", out.stdout)
+        self.assertIn("Do not re-run the merge", out.stdout)
+
+    def test_failed_merge_is_reported(self):
+        out = self.watch({"checks": GREEN, "mergeFails": True})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("NOT MERGED - `gh pr merge` failed: merge refused", out.stdout)
+
+
+class SprintNameTest(unittest.TestCase):
+    def name(self, day, **over):
+        sys.path.insert(0, os.path.join(ROOT, "tests"))
+        import importlib.machinery
+        import importlib.util
+        import datetime
+        loader = importlib.machinery.SourceFileLoader("qstack_cli", QSTACK)
+        spec = importlib.util.spec_from_loader("qstack_cli", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        sprint = {"weeks": 2, "startParity": "odd", "format": "Sprint {year}-W{start:02d}-W{end:02d}"}
+        sprint.update(over)
+        return module.sprint_name(sprint, datetime.date.fromisoformat(day))
+
+    def test_two_week_sprints_start_on_odd_iso_weeks(self):
+        self.assertEqual(self.name("2026-11-19"), "Sprint 2026-W47-W48")  # ISO week 47
+        self.assertEqual(self.name("2026-11-26"), "Sprint 2026-W47-W48")  # ISO week 48
+        self.assertEqual(self.name("2026-04-08"), "Sprint 2026-W15-W16")  # ISO week 15
+
+    def test_last_sprint_of_a_53_week_year_is_cut_at_the_year_end(self):
+        self.assertEqual(self.name("2026-12-30"), "Sprint 2026-W53-W53")  # 2026 has 53 ISO weeks
+
+    def test_even_parity_and_other_lengths(self):
+        self.assertEqual(self.name("2026-11-19", startParity="even"), "Sprint 2026-W46-W47")
+        self.assertEqual(self.name("2026-11-19", weeks=1), "Sprint 2026-W47-W47")
+        self.assertEqual(self.name("2026-01-01", startParity="even"), "Sprint 2025-W52-W52")  # ISO week 1, before the first even sprint
+
+
+if __name__ == "__main__":
+    unittest.main()

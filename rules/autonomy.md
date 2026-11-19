@@ -72,4 +72,6 @@ for the developer at the end of the report:
 - the branch carries commits the developer has not seen;
 - the PR is high-risk under the project's change policy and lacks the developer's own statement.
 
-Say which condition held the PR and wait.
+`qstack merge-watch` enforces the first hold, the switch and the team cap itself: it prints
+`GREEN … - not merged: <why>` instead of merging. The other three are yours to notice: pass
+`--no-merge` when one applies. Say which condition held the PR and wait.

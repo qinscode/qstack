@@ -124,16 +124,16 @@ The task skill's `note` runs at every stop (see [Notes](#notes)).
   links to the requirement document once it exists (step B).
 - **Task skill `start #n`.** It creates or reuses the issue's worktree (branch
   `cfg.task.branchPattern`), and does the project's bookkeeping (assignee, board, work folder
-  `cfg.task.workDir`). Every later command runs in that worktree, by absolute path or `git -C`;
+  `<main checkout>/<cfg.task.workDir>/<n>/`). Every later command runs in that worktree, by absolute path or `git -C`;
   never edit the main checkout (`cfg.repo.mainCheckout`), which other sessions share. If the
-  worktree lacks the project's gitignored local files and `cfg.task.localFilesScript` is set, run
+  worktree lacks the project's gitignored local files and `cfg.worktree.localFilesScript` is set, run
   that script on the worktree (the default-branch copy of it:
   `git show origin/<default>:<script> | bash -s -- <worktree>`).
 - **Small tier without an issue:** work in a new worktree from `origin/<cfg.repo.defaultBranch>`,
-  never in the main checkout: branch `<type>/<slug>`, directory
-  `<main checkout>/<cfg.task.worktreeDir>/<date>-<type>-<slug>`, created with
-  `git worktree add --no-track -b`, then the local-files script and `cfg.task.installCommand` as
-  above. The ship skill opens the issue at PR time when the project wants one.
+  never in the main checkout: this plugin's `git-worktree` skill, Steps 1 to 2.5 (branch
+  `<type>/<slug>`, directory `<main checkout>/<cfg.worktree.dir>/<date>-<type>-<slug>`, the
+  local-files script, `cfg.worktree.installCommand`). A bare `git worktree add` leaves out every
+  gitignored local file. The ship skill opens the issue at PR time when the project wants one.
 
 ### B. Spec
 
@@ -146,7 +146,7 @@ The spec files for this change are what the gates review and what `code-review` 
   seams yourself when `cfg.autonomy.selfAnswerSpecGates` is on (ask otherwise) and record them in the
   body; apply no label unless `cfg.docs.triageLabels` says to. The medium tier has no spec review
   gates (step C is large only). For the reviews in steps E and F, save the body to
-  `<cfg.task.workDir>/issue-<n>.md` after every edit and use that path.
+  `<main checkout>/<cfg.task.workDir>/<n>/issue-<n>.md` after every edit and use that path.
 - **Large:** written by hand; do not use `to-spec`. The requirement document goes under
   `cfg.spec.large.requirementDir` as `cfg.spec.large.fileName`, from
   `cfg.spec.large.requirementTemplate`, with the id `cfg.spec.large.idFormat` and every heading

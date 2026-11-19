@@ -73,8 +73,8 @@ Bar: the artifact exists, the named check passes, and your report ends with a ra
 15 lines: the alternatives you considered, the one you chose, and why you rejected the others.
 ```
 
-A candidate that needs dependencies or the gitignored local files runs `cfg.task.localFilesScript`
-on its worktree (`<script> "$(git rev-parse --show-toplevel)"`) and `cfg.task.installCommand` in it
+A candidate that needs dependencies or the gitignored local files runs `cfg.worktree.localFilesScript`
+on its worktree (`<script> "$(git rev-parse --show-toplevel)"`) and `cfg.worktree.installCommand` in it
 first; put the two commands in the brief when its check needs them.
 
 If a candidate returns nothing usable, go on with the rest and note the dropout. With fewer than

@@ -3,13 +3,21 @@
 
 Usage (run from any checkout or worktree of the project):
   qstack config                 merged configuration as JSON (what every skill reads)
-  qstack get <dotted.key>       one value; exit 1 when it is unset (null) or unknown
+  qstack get <dotted.key>       one value; exit 1 when it is unset (null) or unknown;
+                                --lines prints a list one item per line
   qstack sources                which files were read, in merge order
   qstack doctor                 check the configuration against the checkout; exit 1 on a FAIL
   qstack init                   write a starter .claude/qstack.json (never overwrites)
   qstack worker-rules           render the worker rules for subagents; prints the file's path
   qstack session-context        the always-on rules a SessionStart hook injects
   qstack hold-check <pr>        does this PR touch a path the agent must not merge? exit 1 = held
+  qstack merge-watch <pr>       wait for the PR's checks, then merge only when the gate and the
+                                configuration allow it; --no-merge watches only; --approved stands
+                                for the developer's own word when autonomy.mergeOnGreen is off
+  qstack sprint-name            the current sprint's name from board.sprint (--date YYYY-MM-DD)
+  qstack worktree-leftovers <path>
+                                ignored files in a worktree that are NOT regenerable per the
+                                worktree section; exit 1 when there are any (do not remove it)
   qstack resolve <skill>...     files of the read-through plugin skills; --check for all of them
 
 Layers, later wins:
@@ -22,11 +30,15 @@ in a personal file is ignored with a warning: a personal layer never relaxes a t
 """
 
 import copy
+import datetime
+import fnmatch
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 TEAM_FILE = os.path.join(".claude", "qstack.json")
@@ -163,8 +175,10 @@ def cmd_config(cfg, _args):
 
 
 def cmd_get(cfg, args):
+    lines = "--lines" in args
+    args = [a for a in args if a != "--lines"]
     if len(args) != 1:
-        print("usage: qstack get <dotted.key>", file=sys.stderr)
+        print("usage: qstack get [--lines] <dotted.key>", file=sys.stderr)
         return 2
     try:
         value = cfg.get(args[0])
@@ -173,6 +187,10 @@ def cmd_get(cfg, args):
         return 1
     if value is None:
         return 1
+    if lines and isinstance(value, list):
+        for item in value:
+            print(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
+        return 0
     print(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
     return 0
 
@@ -217,20 +235,43 @@ def cmd_doctor(cfg, _args):
     large = data["spec"]["large"]
     for key in ("requirementDir", "requirementContract", "requirementTemplate", "designDir", "designContract"):
         check_path(f"spec.large.{key}", large.get(key), want_dir=True if key.endswith("Dir") else None)
-    check_path("task.localFilesScript", data["task"].get("localFilesScript"))
+    check_path("worktree.localFilesScript", data["worktree"].get("localFilesScript"))
+    if data["merge"]["method"] not in ("merge", "squash", "rebase"):
+        add("FAIL", f"merge.method = {data['merge']['method']}: must be merge, squash or rebase")
+    sprint = data["board"].get("sprint")
+    if sprint:
+        try:
+            add("OK", f"board.sprint: today is in '{sprint_name(sprint, datetime.date.today())}'")
+        except (KeyError, ValueError, IndexError) as err:
+            add("FAIL", f"board.sprint: cannot compute a sprint name ({err!r})")
     unset = [k for k, v in data["docs"].items() if v is None]
     if unset:
         add("WARN", "unset docs keys (the skills skip what they describe): " + ", ".join(unset))
     if not data["tests"]["targeted"]:
         add("WARN", "tests.targeted is empty: workers get no targeted test command")
 
-    task_skill = data["task"].get("skill")
-    if task_skill:
-        places = [os.path.join(cfg.checkout or "", ".claude", "skills", task_skill, "SKILL.md"),
-                  os.path.join(PLUGIN_ROOT, "skills", task_skill, "SKILL.md"),
-                  os.path.expanduser(os.path.join("~", ".claude", "skills", task_skill, "SKILL.md"))]
-        found = next((p for p in places if os.path.isfile(p)), None)
-        add("OK" if found else "WARN", f"task.skill = {task_skill}: {found or 'not found in the project, the plugin or ~/.claude/skills'}")
+    def on_path_early(tool):
+        return any(os.access(os.path.join(d, tool), os.X_OK) for d in os.environ.get("PATH", "").split(os.pathsep) if d)
+
+    def find_skill(name):
+        if ":" in name:
+            plugin, skill = name.split(":", 1)
+            path = os.path.join(PLUGIN_ROOT, "skills", skill, "SKILL.md")
+            return path if plugin == "qstack" and os.path.isfile(path) else None
+        places = [os.path.join(cfg.checkout or "", ".claude", "skills", name, "SKILL.md"),
+                  os.path.expanduser(os.path.join("~", ".claude", "skills", name, "SKILL.md")),
+                  os.path.join(cfg.checkout or "", ".claude", "commands", name + ".md"),
+                  os.path.expanduser(os.path.join("~", ".claude", "commands", name + ".md"))]
+        return next((p for p in places if os.path.isfile(p)), None)
+
+    for key in ("task", "ship"):
+        name = data[key].get("skill")
+        if name:
+            found = find_skill(name)
+            note = "" if found is None or found.startswith((PLUGIN_ROOT, cfg.checkout or "\0")) else " (personal: teammates do not have it)"
+            add("OK" if found and not note else "WARN", f"{key}.skill = {name}: {found or 'not found in this plugin, the project or ~/.claude'}{note}")
+    if data["board"]["enabled"] and not on_path_early("gh"):
+        add("WARN", "board.enabled is true but gh is not on PATH")
 
     def on_path(tool):
         return any(os.access(os.path.join(d, tool), os.X_OK) for d in os.environ.get("PATH", "").split(os.pathsep) if d)
@@ -338,20 +379,27 @@ def held_paths(paths, patterns):
     return [p for p in paths if any(c.search(p) for c in compiled)]
 
 
+def pr_paths(cfg, number):
+    """Changed paths of a PR, rename sources included; None when gh failed."""
+    # The files API, not `gh pr diff --name-only`: that drops rename sources and fails above 300 files.
+    out = subprocess.run(
+        ["gh", "api", "--paginate", f"repos/{cfg.data['repo']['slug']}/pulls/{number}/files?per_page=100",
+         "-q", ".[] | .filename, (.previous_filename // empty)"],
+        capture_output=True, text=True)
+    if out.returncode != 0:
+        print(out.stderr.strip() or "qstack: gh api failed", file=sys.stderr)
+        return None
+    return [line for line in out.stdout.splitlines() if line.strip()]
+
+
 def cmd_hold_check(cfg, args):
     """Exit 0: no holding path. Exit 1: held (each holding path printed). Exit 2: no files listed."""
     if args == ["--stdin"]:
         paths = [line.strip() for line in sys.stdin if line.strip()]
     elif len(args) == 1 and args[0].isdigit():
-        # The files API, not `gh pr diff --name-only`: that drops rename sources and fails above 300 files.
-        out = subprocess.run(
-            ["gh", "api", "--paginate", f"repos/{cfg.data['repo']['slug']}/pulls/{args[0]}/files?per_page=100",
-             "-q", ".[] | .filename, (.previous_filename // empty)"],
-            capture_output=True, text=True)
-        if out.returncode != 0:
-            print(out.stderr.strip() or "qstack: gh api failed", file=sys.stderr)
+        paths = pr_paths(cfg, args[0])
+        if paths is None:
             return 2
-        paths = [line for line in out.stdout.splitlines() if line.strip()]
     else:
         print("usage: qstack hold-check <pr-number> | --stdin", file=sys.stderr)
         return 2
@@ -362,6 +410,209 @@ def cmd_hold_check(cfg, args):
     for path in held:
         print(path)
     return 1 if held else 0
+
+
+def classify_ignored(path, worktree_cfg):
+    """Why an ignored path is safe to delete at teardown, or None when it is not known to be."""
+    path = path.rstrip("/")
+    parts = path.split("/")
+    for name in worktree_cfg["regenerable"]:
+        if "/" in name:
+            if f"/{name}/" in f"/{path}/":
+                return "regenerable"
+        elif any(fnmatch.fnmatchcase(part, name) for part in parts):
+            return "regenerable"
+    if any(path == entry.rstrip("/") or path.startswith(entry.rstrip("/") + "/") for entry in worktree_cfg["linked"]):
+        return "linked from the main checkout"
+    if any(fnmatch.fnmatchcase(path, pattern) for pattern in worktree_cfg["copied"]):
+        return "copied from the main checkout"
+    return None
+
+
+def cmd_worktree_leftovers(cfg, args):
+    """Exit 0: every ignored file is regenerable, a link or a copy. Exit 1: leftovers printed."""
+    if len(args) != 1:
+        print("usage: qstack worktree-leftovers <worktree-path>", file=sys.stderr)
+        return 2
+    status = git("status", "--porcelain", "--ignored=matching", cwd=args[0])
+    if status is None:
+        print(f"qstack: {args[0]} is not a git worktree", file=sys.stderr)
+        return 2
+    ignored = [line[3:].strip('"') for line in status.splitlines() if line.startswith("!! ")]
+    leftovers = [p for p in ignored if classify_ignored(p, cfg.data["worktree"]) is None]
+    for path in leftovers:
+        print(path)
+    if not leftovers:
+        print("(none: every ignored file is regenerable, a link or a copy)")
+    return 1 if leftovers else 0
+
+
+def sprint_name(sprint, day):
+    """Sprints are `weeks` ISO weeks long; the first starts on week 1 ('odd') or week 2 ('even')."""
+    year, week, _ = day.isocalendar()
+    weeks = int(sprint.get("weeks", 2))
+    offset = 0 if sprint.get("startParity", "odd") == "odd" else 1
+    start = week - ((week - 1 - offset) % weeks)
+    if start < 1:  # before the first sprint of this ISO year: it belongs to the last one of the previous year
+        last = datetime.date(year - 1, 12, 28).isocalendar()[1]
+        year, start = year - 1, last - ((last - 1 - offset) % weeks)
+    end = min(start + weeks - 1, datetime.date(year, 12, 28).isocalendar()[1])
+    return sprint["format"].format(year=year, start=start, end=end)
+
+
+def cmd_sprint_name(cfg, args):
+    sprint = cfg.data["board"].get("sprint")
+    if not sprint:
+        print("qstack: board.sprint is not configured for this project", file=sys.stderr)
+        return 1
+    day = datetime.date.today()
+    if len(args) == 2 and args[0] == "--date":
+        day = datetime.date.fromisoformat(args[1])
+    elif args:
+        print("usage: qstack sprint-name [--date YYYY-MM-DD]", file=sys.stderr)
+        return 2
+    print(sprint_name(sprint, day))
+    return 0
+
+
+# --- merge-watch --------------------------------------------------------------------------------
+
+
+def snooze(seconds):
+    time.sleep(seconds * float(os.environ.get("QSTACK_SLEEP_SCALE", "1")))
+
+
+def gh_json(args):
+    """JSON printed by gh, whatever its exit code (`gh pr checks` exits non-zero on pending or failed)."""
+    out = subprocess.run(["gh", *args], capture_output=True, text=True)
+    try:
+        return json.loads(out.stdout)
+    except ValueError:
+        return None
+
+
+def cmd_merge_watch(cfg, args):
+    """One command to run in the background. Read its OUTPUT, not the wrapper's exit code:
+    `MERGED <sha>`, `GREEN ... not merged: <why>` (exit 0), or `NOT MERGED ...` (exit 1)."""
+    flags = {a for a in args if a.startswith("--")}
+    numbers = [a for a in args if a.isdigit()]
+    if len(numbers) != 1 or flags - {"--no-merge", "--approved"} or len(args) != len(flags) + 1:
+        print("usage: qstack merge-watch <pr-number> [--no-merge] [--approved]", file=sys.stderr)
+        return 2
+    n = numbers[0]
+    merge_cfg = cfg.data["merge"]
+    anchor = merge_cfg.get("anchorCheck")
+
+    # 1. A conflicting PR dispatches no pull_request workflow, so only webhook checks would ever
+    #    show and it would look green. Refuse before watching.
+    view = None
+    for _ in range(10):
+        view = gh_json(["pr", "view", n, "--json", "mergeable,mergeStateStatus,state"])
+        if view is None:
+            print("NOT MERGED - could not read the PR (gh failed; check `gh auth status`)")
+            return 1
+        if view.get("state") != "OPEN":
+            print(f"NOT MERGED - the PR is {view.get('state')}")
+            return 1
+        if view.get("mergeable") != "UNKNOWN":
+            break
+        snooze(30)
+    if view.get("mergeable") == "CONFLICTING":
+        print("NOT MERGED - CONFLICTING: merge the default branch into the PR branch, resolve, push, then run this again. "
+              "Close/reopen or an empty commit does not dispatch the workflows.")
+        return 1
+    if view.get("mergeable") == "UNKNOWN":
+        print("NOT MERGED - GitHub still reports mergeable=UNKNOWN after 5 minutes")
+        return 1
+
+    def checks():
+        return gh_json(["pr", "checks", n, "--json", "name,bucket,link"]) or []
+
+    def registered(current):
+        return any(c.get("name") == anchor for c in current) if anchor else bool(current)
+
+    # 2. Wait up to 5 minutes for the anchor check to register: webhook checks register first and
+    #    pass on their own.
+    current = checks()
+    for _ in range(10):
+        if registered(current):
+            break
+        snooze(30)
+        current = checks()
+
+    # 3. Block until the checks settle. The watch's exit code is not a gate (it exits 0 with a
+    #    cancelled check); re-watch while anything is pending, since a check can register late.
+    for _ in range(3):
+        subprocess.run(["gh", "pr", "checks", n, "--watch", "--interval", "60"], capture_output=True)
+        snooze(60)
+        current = checks()
+        if not any(c.get("bucket") == "pending" for c in current):
+            break
+
+    # 4. The gate: anchor present (or, with no anchor configured, at least one check) and every
+    #    check pass or skipping.
+    counts = {}
+    for c in current:
+        counts[c.get("bucket")] = counts.get(c.get("bucket"), 0) + 1
+    tally = ", ".join(f"{bucket}={count}" for bucket, count in sorted(counts.items())) or "no checks"
+    bad = [c for c in current if c.get("bucket") not in ("pass", "skipping")]
+    if not registered(current) or bad:
+        why = f"anchor check '{anchor}' never registered" if anchor and not registered(current) else (
+            "no checks reported" if not current else "a check is not pass/skipping")
+        print(f"NOT MERGED - {why} ({tally}):")
+        for c in bad:
+            print(f"{c.get('bucket')}\t{c.get('name')}\t{c.get('link')}")
+        return 1
+
+    # 5. Green. Merge only when the configuration and the holds allow it.
+    reasons = []
+    if "--no-merge" in flags:
+        reasons.append("--no-merge was passed")
+    if merge_cfg.get("agentMerge") == "never":
+        reasons.append("merge.agentMerge is 'never' for this project")
+    elif not cfg.data["autonomy"].get("mergeOnGreen") and "--approved" not in flags:
+        reasons.append("autonomy.mergeOnGreen is off")
+    paths = pr_paths(cfg, n)
+    if not paths:
+        reasons.append("the PR's changed files could not be listed, so the hold check did not run")
+    else:
+        held = held_paths(paths, merge_cfg["holdPaths"])
+        if held:
+            reasons.append("it changes paths the agent does not merge unreviewed: " + ", ".join(held))
+    if reasons:
+        print(f"GREEN ({tally}) - not merged: " + "; ".join(reasons))
+        return 0
+
+    # 6. A self-approval record gets its CI line before the merge; one that cannot be completed refuses.
+    record = merge_cfg.get("selfApproval")
+    if record:
+        body = (gh_json(["pr", "view", n, "--json", "body"]) or {}).get("body") or ""
+        visible = re.sub(r"(?s)<!--.*?-->", "", body)  # a section still inside the template's comment does not count
+        if re.search(r"(?m)^" + re.escape(record["heading"]), visible):
+            line = f"{record['ciLinePrefix']} every check pass or skipping ({tally}), read from `gh pr checks` before the merge."
+            new_body, count = re.subn(r"(?m)^" + re.escape(record["ciLinePrefix"]) + r".*$", lambda _m: line, body, count=1)
+            if count != 1:
+                print(f"NOT MERGED - the self-approval record has no '{record['ciLinePrefix']}' line to fill in")
+                return 1
+            with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as fh:
+                fh.write(new_body)
+            edited = subprocess.run(["gh", "pr", "edit", n, "--body-file", fh.name], capture_output=True, text=True)
+            os.unlink(fh.name)
+            if edited.returncode != 0:
+                print("NOT MERGED - could not write the CI result into the self-approval record: " + edited.stderr.strip())
+                return 1
+
+    # 7. Merge. Never --auto: on an unprotected branch it merges at once with checks pending.
+    merged = subprocess.run(["gh", "pr", "merge", n, f"--{merge_cfg['method']}", "--delete-branch"], capture_output=True, text=True)
+    after = gh_json(["pr", "view", n, "--json", "state,mergeCommit"]) or {}
+    if after.get("state") == "MERGED":
+        print(f"MERGED {(after.get('mergeCommit') or {}).get('oid', '')} ({tally})")
+        if merged.returncode != 0:
+            # --delete-branch fails when a worktree still holds the branch; the merge has landed.
+            print("The merge landed; only the local branch cleanup failed. Do not re-run the merge. " + merged.stderr.strip())
+        return 0
+    print("NOT MERGED - `gh pr merge` failed: " + (merged.stderr.strip() or merged.stdout.strip()))
+    return 1
 
 
 # --- resolve: files of the read-through plugin skills -------------------------------------------
@@ -458,6 +709,9 @@ COMMANDS = {
     "worker-rules": cmd_worker_rules,
     "session-context": cmd_session_context,
     "hold-check": cmd_hold_check,
+    "merge-watch": cmd_merge_watch,
+    "sprint-name": cmd_sprint_name,
+    "worktree-leftovers": cmd_worktree_leftovers,
     "resolve": cmd_resolve,
 }
 

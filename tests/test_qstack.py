@@ -134,6 +134,31 @@ class QstackTest(unittest.TestCase):
         self.assertNotIn("{{", text)
         self.assertLess(len(text), 10000)  # the hook context cap
 
+    def test_get_lines_prints_a_list_one_item_per_line(self):
+        self.write(".claude/qstack.json", {"worktree": {"linked": ["CLAUDE.local.md", ".claude/hooks"]}})
+        out = run(["get", "--lines", "worktree.linked"], self.repo, self.home)
+        self.assertEqual(out.stdout.split("\n"), ["CLAUDE.local.md", ".claude/hooks", ""])
+
+    def test_worktree_leftovers_lists_only_what_is_not_regenerable(self):
+        self.write(".claude/qstack.json", {"worktree": {
+            "linked": ["LOCAL.md", ".tool/hooks"], "copied": ["apps/*/.env.local"],
+            "regenerable": ["node_modules", ".husky/_", "*.tsbuildinfo"]}})
+        with open(os.path.join(self.repo, ".gitignore"), "w", encoding="utf-8") as fh:
+            fh.write("node_modules/\nLOCAL.md\n.tool/hooks\n.env.local\n.husky/_\n*.tsbuildinfo\nnotes/\nsecret.txt\n")
+        for rel in ("node_modules/a/index.js", "pkg/node_modules/b.js", "LOCAL.md", ".tool/hooks/x.sh", "apps/web/.env.local",
+                    ".husky/_/h", "pkg/x.tsbuildinfo", "notes/plan.md", "secret.txt"):
+            path = os.path.join(self.repo, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("x")
+        out = run(["worktree-leftovers", self.repo], self.repo, self.home)
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(sorted(out.stdout.split()), ["notes/", "secret.txt"])
+        os.unlink(os.path.join(self.repo, "secret.txt"))
+        os.unlink(os.path.join(self.repo, "notes", "plan.md"))
+        os.rmdir(os.path.join(self.repo, "notes"))
+        self.assertEqual(run(["worktree-leftovers", self.repo], self.repo, self.home).returncode, 0)
+
     def test_init_never_overwrites(self):
         self.assertEqual(run(["init"], self.repo, self.home).returncode, 0)
         starter = json.loads(read(os.path.join(self.repo, ".claude", "qstack.json")))

@@ -40,7 +40,7 @@ Decide which checkout's diff to review (the user may pass a path, an issue numbe
 - **PR number given** → fetch and check it out into a dedicated worktree, then review with `--base`:
   ```bash
   git fetch origin pull/<N>/head:pr-<N>
-  git worktree add "<cfg.repo.mainCheckout>/<cfg.task.worktreeDir>/pr-<N>" pr-<N>
+  git worktree add "<cfg.repo.mainCheckout>/<cfg.worktree.dir>/pr-<N>" pr-<N>
   ```
 
 Record the resolved `<DIR>` (absolute path). For the local checkout `<DIR>` is the repo root.

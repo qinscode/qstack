@@ -32,21 +32,53 @@
       "designLinePrefix": "**Design:**",
       "verifyCommand": null
     },
-    "acceptanceIdFormats": ["#<issue> AC-nn"],
+    "acceptanceIdFormats": [
+      "#<issue> AC-nn"
+    ],
     "maxRequirementLines": 400,
     "maxDesignLines": 800
   },
   "task": {
-    "skill": "task",
+    "skill": "qstack:task",
     "branchPattern": "<issue>-<slug>",
-    "workDir": ".work/<issue>",
-    "worktreeDir": ".worktree",
+    "workDir": ".work",
+    "specStatusCommand": null
+  },
+  "worktree": {
+    "dir": ".worktree",
     "localFilesScript": null,
-    "installCommand": null
+    "installCommand": null,
+    "depsProbe": null,
+    "linked": [],
+    "copied": [],
+    "regenerable": [
+      "node_modules",
+      ".DS_Store"
+    ]
+  },
+  "commit": {
+    "formatters": [],
+    "scopes": [],
+    "scopeSource": null,
+    "notes": []
+  },
+  "board": {
+    "enabled": false,
+    "number": null,
+    "statusField": "Status",
+    "inProgress": "In Progress",
+    "statusOrder": [
+      "In Progress",
+      "Todo",
+      "Done"
+    ],
+    "sprint": null,
+    "notes": []
   },
   "ship": {
-    "skill": "git-commit",
-    "prTemplate": ".github/pull_request_template.md"
+    "skill": "qstack:git-commit",
+    "prTemplate": ".github/pull_request_template.md",
+    "issueTemplatesDir": ".github/ISSUE_TEMPLATE"
   },
   "tests": {
     "targeted": [],
@@ -58,8 +90,12 @@
     "method": "merge",
     "anchorCheck": null,
     "agentMerge": "allowed",
-    "holdPaths": ["^\\.claude/", "(^|/)(AGENTS|CLAUDE)\\.md$"],
-    "notes": []
+    "holdPaths": [
+      "^\\.claude/",
+      "(^|/)(AGENTS|CLAUDE)\\.md$"
+    ],
+    "notes": [],
+    "selfApproval": null
   },
   "shared": {
     "rules": []
@@ -67,7 +103,16 @@
   "readThrough": {
     "plugin": "mattpocock-skills",
     "cache": "~/.claude/plugins/cache/claude-plugins-official/mattpocock-skills",
-    "skills": ["grill-with-docs", "to-spec", "to-tickets", "implement", "implement-spec", "retro", "triage", "wayfinder"]
+    "skills": [
+      "grill-with-docs",
+      "to-spec",
+      "to-tickets",
+      "implement",
+      "implement-spec",
+      "retro",
+      "triage",
+      "wayfinder"
+    ]
   },
   "autonomy": {
     "selfAnswerSpecGates": false,
@@ -88,8 +133,16 @@
     "prBudgetMinutes": 90,
     "specGateRounds": 2,
     "announceOverMinutes": 20,
-    "arena": { "candidates": 3, "maxCandidates": 5, "budgetMinutes": 30 },
-    "swarm": { "workers": 6, "maxWorkers": 10, "budgetMinutes": 20 },
+    "arena": {
+      "candidates": 3,
+      "maxCandidates": 5,
+      "budgetMinutes": 30
+    },
+    "swarm": {
+      "workers": 6,
+      "maxWorkers": 10,
+      "budgetMinutes": 20
+    },
     "trialLog": "~/.claude/qstack/trial-log.tsv"
   }
 }

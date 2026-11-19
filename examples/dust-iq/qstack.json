@@ -23,15 +23,149 @@
       "designContract": "docs/architecture/designs/README.md",
       "verifyCommand": "pnpm requirements verify"
     },
-    "acceptanceIdFormats": ["REQ-<issue>-mm", "REQ-<issue> AC-nn", "BUG-<issue> AC-nn", "#<issue> AC-nn"]
+    "acceptanceIdFormats": [
+      "REQ-<issue>-mm",
+      "REQ-<issue> AC-nn",
+      "BUG-<issue> AC-nn",
+      "#<issue> AC-nn"
+    ]
   },
   "task": {
     "skill": "task",
+    "specStatusCommand": "node scripts/requirements.mjs status \"#<issue>\" --spec"
+  },
+  "worktree": {
+    "dir": ".worktree",
     "localFilesScript": "scripts/worktree-local-files.sh",
-    "installCommand": "pnpm install --frozen-lockfile"
+    "installCommand": "pnpm install --frozen-lockfile",
+    "depsProbe": "node_modules/.bin/biome",
+    "linked": [
+      "CLAUDE.local.md",
+      ".claude/settings.local.json",
+      ".claude/hooks",
+      ".claude/launch.json",
+      ".claude/workflows",
+      ".codex/config.toml"
+    ],
+    "copied": [
+      "apps/*/.env.local",
+      "apps/*/.env.development.local",
+      "apps/web/e2e/.env.test",
+      "apps/api/src/DustMonitor.Api/appsettings.Development.json",
+      "apps/api/src/DustMonitor.Worker/appsettings.Development.json",
+      "apps/telemetry/local.settings.json"
+    ],
+    "regenerable": [
+      "node_modules",
+      "bin",
+      "obj",
+      "dist",
+      "build",
+      ".vite",
+      "coverage",
+      "test-results",
+      "playwright-report",
+      ".husky/_",
+      "*.tsbuildinfo",
+      ".DS_Store"
+    ]
+  },
+  "commit": {
+    "formatters": [
+      {
+        "paths": "apps/web/**",
+        "command": "pnpm --filter web lint:fix"
+      },
+      {
+        "paths": "apps/api/**",
+        "command": "dotnet format"
+      },
+      {
+        "paths": "apps/mobile/**",
+        "command": "pnpm --filter mobile lint"
+      }
+    ],
+    "scopeSource": "commitlint.config.cjs",
+    "scopes": [
+      {
+        "paths": "apps/web/**",
+        "scope": "web"
+      },
+      {
+        "paths": "apps/api/**",
+        "scope": "api",
+        "note": "the Api host and the modules"
+      },
+      {
+        "paths": "apps/api/src/DustMonitor.Worker/**",
+        "scope": "worker",
+        "note": "worker-host-specific code only"
+      },
+      {
+        "paths": "apps/docs/**",
+        "scope": "docs"
+      },
+      {
+        "paths": "apps/mobile/**",
+        "scope": "mobile"
+      },
+      {
+        "paths": "apps/warehouse/**",
+        "scope": "warehouse-app"
+      },
+      {
+        "paths": "apps/telemetry/**",
+        "scope": "telemetry",
+        "note": "release-neutral; only this standalone directory, never apps/api code of the same programme"
+      },
+      {
+        "paths": "docker-compose*, Dockerfile, .github/**, deployment scripts",
+        "scope": "infra"
+      },
+      {
+        "paths": "EF migrations or database schema only",
+        "scope": "db"
+      },
+      {
+        "paths": "package.json or lockfile bumps only",
+        "scope": "deps"
+      },
+      {
+        "paths": "release-bump commits made by scripts/release.mjs",
+        "scope": "release"
+      }
+    ],
+    "notes": [
+      "Never run web's Biome on `apps/mobile/**`: the mobile apps have their own toolchain.",
+      "Release units (`release.config.json`): scopes `web`, `api`, `worker`, `docs`, `infra`, `db` drive the app unit (tag prefix `v`); `mobile` drives mobile-ios and mobile-android (`ios-v`, `android-v`); `warehouse-app` drives warehouse-ios and warehouse-android (`warehouse-ios-v`, `warehouse-android-v`); `release`, `deps`, `azure`, `iot`, `telemetry`, `ci` belong to no unit.",
+      "A commit's scope is also how a requirement's delivery state is computed (`scripts/lib/requirements-delivery.mjs`): a change to `apps/warehouse/**` committed as `chore(mobile)` is invisible to the warehouse units. A change that touches two apps is split into one commit per app, each with its own scope.",
+      "Backend code under `apps/api/**` takes scope `api` even when it belongs to the telemetry programme: it deploys in the api image and should drive the app version.",
+      "`.github/workflows/release.yml` runs `scripts/release.mjs` on every push to main: it bumps the version files, commits `chore(release): vX.Y.Z`, tags and creates the GitHub Release for the app unit. Mobile and warehouse units are tagged by hand at store release."
+    ]
+  },
+  "board": {
+    "enabled": true,
+    "number": 6,
+    "statusField": "Status",
+    "inProgress": "In Progress",
+    "statusOrder": [
+      "In Progress",
+      "Todo",
+      "Done"
+    ],
+    "sprint": {
+      "field": "Sprint",
+      "weeks": 2,
+      "startParity": "odd",
+      "format": "Sprint {year}-W{start:02d}-W{end:02d}"
+    },
+    "notes": [
+      "Sprint membership lives only in the Sprint single-select field. Never create or set a Milestone for a sprint: milestones are for versions and releases.",
+      "The board has no In Review status: an item stays In Progress while its PR is open."
+    ]
   },
   "ship": {
-    "skill": "git-commit"
+    "skill": "qstack:git-commit"
   },
   "tests": {
     "targeted": [
@@ -49,27 +183,58 @@
       }
     ],
     "gates": [
-      { "name": "Web lint (type-aware)", "paths": "apps/web/**", "command": "pnpm lint:web" },
-      { "name": "Mobile lint and typecheck", "paths": "apps/mobile/**", "command": "pnpm lint:mobile && pnpm typecheck:mobile" },
-      { "name": "Biome", "command": "pnpm biome:check" }
+      {
+        "name": "Web lint (type-aware)",
+        "paths": "apps/web/**",
+        "command": "pnpm lint:web"
+      },
+      {
+        "name": "Mobile lint and typecheck",
+        "paths": "apps/mobile/**",
+        "command": "pnpm lint:mobile && pnpm typecheck:mobile"
+      },
+      {
+        "name": "Biome",
+        "command": "pnpm biome:check"
+      }
     ],
     "never": [
-      { "command": "dotnet test DustMonitor.sln", "why": "or a bare `dotnet test` in apps/api: the whole solution; CI runs it" },
-      { "command": "pnpm test:web", "why": "the whole web suite; CI runs it" },
-      { "command": "pnpm secretlint", "why": "the repo-wide scan ran 32 minutes without finishing; CI scans the changed files" }
+      {
+        "command": "dotnet test DustMonitor.sln",
+        "why": "or a bare `dotnet test` in apps/api: the whole solution; CI runs it"
+      },
+      {
+        "command": "pnpm test:web",
+        "why": "the whole web suite; CI runs it"
+      },
+      {
+        "command": "pnpm secretlint",
+        "why": "the repo-wide scan ran 32 minutes without finishing; CI scans the changed files"
+      }
     ],
-    "wholeProjectWhen": ["a new EF column needs the owning module's whole test project."]
+    "wholeProjectWhen": [
+      "a new EF column needs the owning module's whole test project."
+    ]
   },
   "merge": {
     "method": "merge",
     "anchorCheck": "semgrep/ci",
     "agentMerge": "allowed",
-    "holdPaths": ["^\\.claude/", "(^|/)(AGENTS|CLAUDE)\\.md$", "^CODING_STANDARDS\\.md$", "^docs/(agents|standards)/"],
+    "holdPaths": [
+      "^\\.claude/",
+      "(^|/)(AGENTS|CLAUDE)\\.md$",
+      "^CODING_STANDARDS\\.md$",
+      "^docs/(agents|standards)/"
+    ],
     "notes": [
       "Never `gh pr merge --auto`: main is unprotected, so it merges immediately with checks still pending.",
       "`--merge` only; squash is disabled on this repository.",
       "Gate on the check buckets, never on the exit code of `gh pr checks --watch` (it exits 0 with a cancelled check). A PR is green only when the `semgrep/ci` check is present and every check is `pass` or `skipping`."
-    ]
+    ],
+    "selfApproval": {
+      "heading": "## High-risk self-approval",
+      "ciLinePrefix": "- **CI result:**"
+    }
   },
   "shared": {
     "rules": [
