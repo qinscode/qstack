@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "autonomy": {
+    "selfAnswerSpecGates": true,
+    "actOnReviewFindings": true,
+    "commitWhenVerified": true,
+    "mergeOnGreen": true
+  }
+}

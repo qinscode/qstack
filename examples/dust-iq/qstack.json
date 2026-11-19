@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "docs": {
+    "workflow": "docs/agents/workflow.md",
+    "issueTracker": "docs/agents/issue-tracker.md",
+    "triageLabels": "docs/agents/triage-labels.md",
+    "domain": "docs/agents/domain.md",
+    "glossary": "GLOSSARY.md",
+    "adrDir": "docs/adr",
+    "codingStandards": "CODING_STANDARDS.md",
+    "changePolicy": "docs/security/isms/secure-development-and-change-policy.md",
+    "knowledgeDir": "docs/knowledge",
+    "rulesDir": ".claude/rules"
+  },
+  "spec": {
+    "tierRules": "docs/requirements/README.md",
+    "mediumTemplate": ".github/ISSUE_TEMPLATE/feature.yml",
+    "large": {
+      "requirementDir": "docs/requirements",
+      "requirementContract": "docs/requirements/README.md",
+      "requirementTemplate": "docs/requirements/_template.md",
+      "designDir": "docs/architecture/designs",
+      "designContract": "docs/architecture/designs/README.md",
+      "verifyCommand": "pnpm requirements verify"
+    },
+    "acceptanceIdFormats": ["REQ-<issue>-mm", "REQ-<issue> AC-nn", "BUG-<issue> AC-nn", "#<issue> AC-nn"]
+  },
+  "task": {
+    "skill": "task",
+    "localFilesScript": "scripts/worktree-local-files.sh",
+    "installCommand": "pnpm install --frozen-lockfile"
+  },
+  "ship": {
+    "skill": "git-commit"
+  },
+  "tests": {
+    "targeted": [
+      {
+        "name": ".NET",
+        "paths": "apps/api/**",
+        "cwd": "apps/api",
+        "command": "PGGSSENCMODE=disable dotnet test tests/<Project>/<Project>.csproj --filter \"FullyQualifiedName~<Class>\"",
+        "note": "Without PGGSSENCMODE=disable the Postgres connection can time out on macOS."
+      },
+      {
+        "name": "Web",
+        "paths": "apps/web/**",
+        "command": "pnpm --filter web exec vitest run <path/to/file.test.tsx>"
+      }
+    ],
+    "gates": [
+      { "name": "Web lint (type-aware)", "paths": "apps/web/**", "command": "pnpm lint:web" },
+      { "name": "Mobile lint and typecheck", "paths": "apps/mobile/**", "command": "pnpm lint:mobile && pnpm typecheck:mobile" },
+      { "name": "Biome", "command": "pnpm biome:check" }
+    ],
+    "never": [
+      { "command": "dotnet test DustMonitor.sln", "why": "or a bare `dotnet test` in apps/api: the whole solution; CI runs it" },
+      { "command": "pnpm test:web", "why": "the whole web suite; CI runs it" },
+      { "command": "pnpm secretlint", "why": "the repo-wide scan ran 32 minutes without finishing; CI scans the changed files" }
+    ],
+    "wholeProjectWhen": ["a new EF column needs the owning module's whole test project."]
+  },
+  "merge": {
+    "method": "merge",
+    "anchorCheck": "semgrep/ci",
+    "agentMerge": "allowed",
+    "holdPaths": ["^\\.claude/", "(^|/)(AGENTS|CLAUDE)\\.md$", "^CODING_STANDARDS\\.md$", "^docs/(agents|standards)/"],
+    "notes": [
+      "Never `gh pr merge --auto`: main is unprotected, so it merges immediately with checks still pending.",
+      "`--merge` only; squash is disabled on this repository.",
+      "Gate on the check buckets, never on the exit code of `gh pr checks --watch` (it exits 0 with a cancelled check). A PR is green only when the `semgrep/ci` check is present and every check is `pass` or `skipping`."
+    ]
+  },
+  "shared": {
+    "rules": [
+      "Shared test DB (`localhost:5435`): ordinary reads and writes are fine. Never apply an EF migration from an unmerged branch to it, and never run `pnpm test:db:reset`, `test:db:sync` or `test:db:migrate`.",
+      "Production (`localhost:5436`, Azure) is read-only."
+    ]
+  }
+}

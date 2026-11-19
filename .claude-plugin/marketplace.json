@@ -1,0 +1,14 @@
+{
+  "name": "qstack",
+  "owner": {
+    "name": "qinscode"
+  },
+  "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
+  "plugins": [
+    {
+      "name": "qstack",
+      "source": "./",
+      "description": "A configurable issue-to-merged-PR workflow for coding agents."
+    }
+  ]
+}

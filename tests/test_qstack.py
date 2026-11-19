@@ -1,0 +1,145 @@
+"""Tests for bin/qstack. Run: python3 -m unittest discover -s tests -v"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+QSTACK = os.path.join(ROOT, "bin", "qstack")
+
+
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def run(args, cwd, home, stdin=None):
+    env = dict(os.environ, HOME=home)
+    return subprocess.run([sys.executable, "-I", QSTACK, *args], cwd=cwd, env=env, input=stdin, capture_output=True, text=True)
+
+
+class QstackTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.join(self.tmp.name, "home")
+        self.repo = os.path.join(self.tmp.name, "repo")
+        os.makedirs(os.path.join(self.home, ".claude"))
+        os.makedirs(os.path.join(self.repo, ".claude"))
+        git = lambda *a: subprocess.run(["git", *a], cwd=self.repo, check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("remote", "add", "origin", "git@github.com:acme/widgets.git")
+
+    def write(self, rel, data, base=None):
+        path = os.path.join(base or self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+
+    def config(self):
+        out = run(["config"], self.repo, self.home)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout), out.stderr
+
+    def test_defaults_and_git_facts(self):
+        self.write(".claude/qstack.json", {"version": 1})
+        cfg, _ = self.config()
+        self.assertEqual(cfg["repo"]["slug"], "acme/widgets")
+        self.assertEqual(cfg["repo"]["defaultBranch"], "main")
+        self.assertEqual(os.path.realpath(cfg["repo"]["mainCheckout"]), os.path.realpath(self.repo))
+        self.assertFalse(cfg["autonomy"]["mergeOnGreen"])
+
+    def test_team_file_overrides_defaults_and_objects_merge(self):
+        self.write(".claude/qstack.json", {"merge": {"anchorCheck": "ci/build"}, "pace": {"arena": {"candidates": 2}}})
+        cfg, _ = self.config()
+        self.assertEqual(cfg["merge"]["anchorCheck"], "ci/build")
+        self.assertEqual(cfg["merge"]["method"], "merge")  # sibling key kept
+        self.assertEqual(cfg["pace"]["arena"], {"candidates": 2, "maxCandidates": 5, "budgetMinutes": 30})
+
+    def test_personal_layers_set_only_personal_sections(self):
+        self.write(".claude/qstack.json", {"merge": {"method": "merge"}})
+        self.write(".claude/qstack.json", {"autonomy": {"commitWhenVerified": True}, "merge": {"method": "squash"}}, base=self.home)
+        self.write(".claude/qstack.local.json", {"autonomy": {"mergeOnGreen": True}, "shared": {"rules": ["x"]}})
+        cfg, err = self.config()
+        self.assertTrue(cfg["autonomy"]["commitWhenVerified"])
+        self.assertTrue(cfg["autonomy"]["mergeOnGreen"])
+        self.assertEqual(cfg["merge"]["method"], "merge")  # the personal file could not relax it
+        self.assertEqual(cfg["shared"]["rules"], [])
+        self.assertIn("'merge' is a team section", err)
+        self.assertIn("'shared' is a team section", err)
+
+    def test_team_cap_forces_merge_on_green_off(self):
+        self.write(".claude/qstack.json", {"merge": {"agentMerge": "never"}})
+        self.write(".claude/qstack.local.json", {"autonomy": {"mergeOnGreen": True}})
+        cfg, err = self.config()
+        self.assertFalse(cfg["autonomy"]["mergeOnGreen"])
+        self.assertIn("forced to false", err)
+
+    def test_unknown_key_warns(self):
+        self.write(".claude/qstack.json", {"merge": {"methud": "merge"}})
+        _, err = self.config()
+        self.assertIn("unknown key 'merge.methud'", err)
+
+    def test_get(self):
+        self.write(".claude/qstack.json", {"merge": {"anchorCheck": "ci/build"}})
+        self.assertEqual(run(["get", "merge.anchorCheck"], self.repo, self.home).stdout.strip(), "ci/build")
+        self.assertEqual(run(["get", "docs.workflow"], self.repo, self.home).returncode, 1)  # null
+        self.assertEqual(run(["get", "no.such"], self.repo, self.home).returncode, 1)
+
+    def test_hold_check(self):
+        self.write(".claude/qstack.json", {"merge": {"holdPaths": ["^\\.claude/", "(^|/)(AGENTS|CLAUDE)\\.md$", "^docs/agents/"]}})
+        held = run(["hold-check", "--stdin"], self.repo, self.home, stdin="src/a.ts\napps/web/AGENTS.md\ndocs/agents/workflow.md\n")
+        self.assertEqual(held.returncode, 1)
+        self.assertEqual(held.stdout.split(), ["apps/web/AGENTS.md", "docs/agents/workflow.md"])
+        self.assertEqual(run(["hold-check", "--stdin"], self.repo, self.home, stdin="src/a.ts\ndocs/AGENTS.md.bak\n").returncode, 0)
+        self.assertEqual(run(["hold-check", "--stdin"], self.repo, self.home, stdin="").returncode, 2)
+
+    def test_doctor_fails_without_team_file_and_on_missing_path(self):
+        self.assertEqual(run(["doctor"], self.repo, self.home).returncode, 1)
+        self.write(".claude/qstack.json", {"docs": {"workflow": "docs/workflow.md"}})
+        out = run(["doctor"], self.repo, self.home)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FAIL  docs.workflow = docs/workflow.md", out.stdout)
+        os.makedirs(os.path.join(self.repo, "docs"))
+        with open(os.path.join(self.repo, "docs", "workflow.md"), "w", encoding="utf-8"):
+            pass
+        self.assertEqual(run(["doctor"], self.repo, self.home).returncode, 0)
+
+    def test_worker_rules_render(self):
+        self.write(".claude/qstack.json", {
+            "tests": {"targeted": [{"name": "Unit", "command": "make test FILE=<file>", "cwd": "svc"}],
+                      "never": [{"command": "make test-all", "why": "CI runs it"}]},
+            "shared": {"rules": ["Staging database is read-only."]}})
+        out = run(["worker-rules"], self.repo, self.home)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        path = out.stdout.strip()
+        self.assertTrue(path.endswith(os.path.join(".git", "qstack", "worker-rules.md")))
+        text = read(path)
+        self.assertIn("`make test FILE=<file>` (run from `svc/`)", text)
+        self.assertIn("Never run `make test-all` (CI runs it).", text)
+        self.assertIn("- Staging database is read-only.", text)
+        self.assertIn(f"Read {path} before anything else.", text)
+        self.assertNotIn("{{", text)
+
+    def test_session_context_only_in_opted_in_project(self):
+        self.assertEqual(run(["session-context"], self.repo, self.home).stdout, "")
+        self.write(".claude/qstack.json", {"pace": {"prBudgetMinutes": 45}})
+        self.write(".claude/qstack.local.json", {"autonomy": {"mergeOnGreen": True}})
+        text = run(["session-context"], self.repo, self.home).stdout
+        self.assertIn("PR open, 45 minutes", text)
+        self.assertIn("On: mergeOnGreen.", text)
+        self.assertNotIn("{{", text)
+        self.assertLess(len(text), 10000)  # the hook context cap
+
+    def test_init_never_overwrites(self):
+        self.assertEqual(run(["init"], self.repo, self.home).returncode, 0)
+        starter = json.loads(read(os.path.join(self.repo, ".claude", "qstack.json")))
+        self.assertNotIn("autonomy", starter)
+        self.assertEqual(run(["init"], self.repo, self.home).returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

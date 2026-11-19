@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""qstack: the project configuration behind the qstack skills. Standard library only.
+
+Usage (run from any checkout or worktree of the project):
+  qstack config                 merged configuration as JSON (what every skill reads)
+  qstack get <dotted.key>       one value; exit 1 when it is unset (null) or unknown
+  qstack sources                which files were read, in merge order
+  qstack doctor                 check the configuration against the checkout; exit 1 on a FAIL
+  qstack init                   write a starter .claude/qstack.json (never overwrites)
+  qstack worker-rules           render the worker rules for subagents; prints the file's path
+  qstack session-context        the always-on rules a SessionStart hook injects
+  qstack hold-check <pr>        does this PR touch a path the agent must not merge? exit 1 = held
+  qstack resolve <skill>...     files of the read-through plugin skills; --check for all of them
+
+Layers, later wins:
+  1. <plugin>/defaults.json
+  2. <checkout>/.claude/qstack.json             tracked, the team's facts and constraints
+  3. ~/.claude/qstack.json                      personal, every project
+  4. <main checkout>/.claude/qstack.local.json  personal, this project (gitignored)
+Layers 3 and 4 may set only the personal sections (autonomy, reviewers, pace). A team section
+in a personal file is ignored with a warning: a personal layer never relaxes a team constraint.
+"""
+
+import copy
+import json
+import os
+import re
+import subprocess
+import sys
+
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+TEAM_FILE = os.path.join(".claude", "qstack.json")
+LOCAL_FILE = os.path.join(".claude", "qstack.local.json")
+USER_FILE = os.path.join("~", ".claude", "qstack.json")
+PERSONAL_SECTIONS = ("autonomy", "reviewers", "pace")
+META_KEYS = ("$schema", "version")
+
+
+def git(*args, cwd=None):
+    try:
+        out = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    except OSError:
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def deep_merge(base, over):
+    """Objects merge key by key; anything else (lists included) is replaced."""
+    out = copy.deepcopy(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def slug_from_remote(url):
+    match = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url or "")
+    return match.group(1) if match else None
+
+
+class Config:
+    def __init__(self, cwd=None):
+        self.cwd = cwd or os.getcwd()
+        self.warnings = []
+        self.sources = []
+        self.checkout = git("rev-parse", "--show-toplevel", cwd=self.cwd)
+        common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.cwd)
+        self.common_dir = common
+        self.main_checkout = os.path.dirname(common) if common and os.path.basename(common) == ".git" else self.checkout
+        # QSTACK_TEAM_FILE / QSTACK_LOCAL_FILE: try a configuration before it is in the repository.
+        self.team_path = os.environ.get("QSTACK_TEAM_FILE") or (os.path.join(self.checkout, TEAM_FILE) if self.checkout else None)
+        self.user_path = os.path.expanduser(USER_FILE)
+        self.local_path = os.environ.get("QSTACK_LOCAL_FILE") or (os.path.join(self.main_checkout, LOCAL_FILE) if self.main_checkout else None)
+        self.defaults = read_json(os.path.join(PLUGIN_ROOT, "defaults.json"))
+        self.data = self._load()
+
+    def _layer(self, path, kind):
+        if not path or not os.path.isfile(path):
+            self.sources.append((kind, path, "absent"))
+            return {}
+        try:
+            data = read_json(path)
+        except (OSError, ValueError) as err:
+            self.sources.append((kind, path, f"unreadable: {err}"))
+            self.warnings.append(f"{path}: not valid JSON ({err}); ignored")
+            return {}
+        if not isinstance(data, dict):
+            self.warnings.append(f"{path}: top level must be an object; ignored")
+            return {}
+        self.sources.append((kind, path, "read"))
+        return {k: v for k, v in data.items() if k not in META_KEYS}
+
+    def _load(self):
+        data = copy.deepcopy(self.defaults)
+        self.sources.append(("defaults", os.path.join(PLUGIN_ROOT, "defaults.json"), "read"))
+        team = self._layer(self.team_path, "team")
+        self.has_team = bool(team) or bool(self.team_path and os.path.isfile(self.team_path))
+        self._warn_unknown(team, self.team_path)
+        data = deep_merge(data, team)
+        for kind, path in (("personal (all projects)", self.user_path), ("personal (this project)", self.local_path)):
+            layer = self._layer(path, kind)
+            for key in list(layer):
+                if key not in PERSONAL_SECTIONS:
+                    self.warnings.append(
+                        f"{path}: '{key}' is a team section and is ignored here; "
+                        f"a personal file may set only {', '.join(PERSONAL_SECTIONS)}"
+                    )
+                    del layer[key]
+            self._warn_unknown(layer, path)
+            data = deep_merge(data, layer)
+        # Team caps on personal autonomy.
+        if data["merge"].get("agentMerge") == "never" and data["autonomy"].get("mergeOnGreen"):
+            data["autonomy"]["mergeOnGreen"] = False
+            self.warnings.append("merge.agentMerge is 'never' for this project: autonomy.mergeOnGreen forced to false")
+        # Facts read from git when the team file does not state them.
+        repo = data["repo"]
+        if not repo.get("slug"):
+            repo["slug"] = slug_from_remote(git("remote", "get-url", "origin", cwd=self.cwd))
+        if not repo.get("defaultBranch"):
+            head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=self.cwd)
+            repo["defaultBranch"] = head.split("/", 1)[1] if head and "/" in head else "main"
+        repo["checkout"] = self.checkout
+        repo["mainCheckout"] = self.main_checkout
+        data["pluginRoot"] = PLUGIN_ROOT
+        return data
+
+    def _warn_unknown(self, layer, path, known=None, prefix=""):
+        known = self.defaults if known is None else known
+        for key, value in layer.items():
+            if key not in known:
+                self.warnings.append(f"{path}: unknown key '{prefix}{key}' (a typo? see {PLUGIN_ROOT}/README.md)")
+            elif isinstance(value, dict) and isinstance(known[key], dict) and known[key]:
+                self._warn_unknown(value, path, known[key], f"{prefix}{key}.")
+
+    def get(self, dotted):
+        node = self.data
+        for part in dotted.split("."):
+            if not isinstance(node, dict) or part not in node:
+                raise KeyError(dotted)
+            node = node[part]
+        return node
+
+    def emit_warnings(self):
+        for line in self.warnings:
+            print(f"qstack: warning: {line}", file=sys.stderr)
+
+
+# --- commands ---------------------------------------------------------------------------------
+
+
+def cmd_config(cfg, _args):
+    cfg.emit_warnings()
+    json.dump(cfg.data, sys.stdout, indent=2, ensure_ascii=False)
+    print()
+    return 0
+
+
+def cmd_get(cfg, args):
+    if len(args) != 1:
+        print("usage: qstack get <dotted.key>", file=sys.stderr)
+        return 2
+    try:
+        value = cfg.get(args[0])
+    except KeyError:
+        print(f"qstack: unknown key '{args[0]}'", file=sys.stderr)
+        return 1
+    if value is None:
+        return 1
+    print(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+    return 0
+
+
+def cmd_sources(cfg, _args):
+    for kind, path, state in cfg.sources:
+        print(f"{state:8} {kind:24} {path}")
+    cfg.emit_warnings()
+    return 0
+
+
+def cmd_doctor(cfg, _args):
+    results = []
+
+    def add(level, text):
+        results.append((level, text))
+
+    if not cfg.checkout:
+        add("FAIL", "not inside a git checkout")
+    elif not cfg.has_team:
+        add("FAIL", f"no {TEAM_FILE} in {cfg.checkout}: run `qstack init` and fill it in")
+    else:
+        add("OK", f"team configuration: {cfg.team_path}")
+    for line in cfg.warnings:
+        add("WARN", line)
+    data = cfg.data
+    add("OK" if data["repo"]["slug"] else "FAIL", f"repo.slug = {data['repo']['slug']} (default branch {data['repo']['defaultBranch']})")
+
+    def check_path(key, value, want_dir=None):
+        if value is None:
+            return
+        full = os.path.join(cfg.checkout or "", value)
+        if not os.path.exists(full):
+            add("FAIL", f"{key} = {value}: no such path in this checkout")
+        elif want_dir is True and not os.path.isdir(full):
+            add("FAIL", f"{key} = {value}: expected a directory")
+        else:
+            add("OK", f"{key} = {value}")
+
+    for key, value in data["docs"].items():
+        check_path(f"docs.{key}", value, want_dir=True if key.endswith("Dir") else None)
+    large = data["spec"]["large"]
+    for key in ("requirementDir", "requirementContract", "requirementTemplate", "designDir", "designContract"):
+        check_path(f"spec.large.{key}", large.get(key), want_dir=True if key.endswith("Dir") else None)
+    check_path("task.localFilesScript", data["task"].get("localFilesScript"))
+    unset = [k for k, v in data["docs"].items() if v is None]
+    if unset:
+        add("WARN", "unset docs keys (the skills skip what they describe): " + ", ".join(unset))
+    if not data["tests"]["targeted"]:
+        add("WARN", "tests.targeted is empty: workers get no targeted test command")
+
+    task_skill = data["task"].get("skill")
+    if task_skill:
+        places = [os.path.join(cfg.checkout or "", ".claude", "skills", task_skill, "SKILL.md"),
+                  os.path.join(PLUGIN_ROOT, "skills", task_skill, "SKILL.md"),
+                  os.path.expanduser(os.path.join("~", ".claude", "skills", task_skill, "SKILL.md"))]
+        found = next((p for p in places if os.path.isfile(p)), None)
+        add("OK" if found else "WARN", f"task.skill = {task_skill}: {found or 'not found in the project, the plugin or ~/.claude/skills'}")
+
+    def on_path(tool):
+        return any(os.access(os.path.join(d, tool), os.X_OK) for d in os.environ.get("PATH", "").split(os.pathsep) if d)
+
+    add("OK" if on_path("gh") else "WARN", "gh CLI " + ("found" if on_path("gh") else "not on PATH: issue, PR and hold-check steps will fail"))
+    if data["reviewers"]["codex"].get("enabled"):
+        add("OK" if on_path("codex") else "WARN", "codex CLI " + ("found" if on_path("codex") else "not on PATH: the codex-* skills will stop at their prerequisite check"))
+    cache = os.path.expanduser(data["readThrough"]["cache"])
+    add("OK" if os.path.isdir(cache) else "WARN", f"read-through plugin cache: {cache}" + ("" if os.path.isdir(cache) else " (missing: install the plugin)"))
+    for pattern in data["merge"]["holdPaths"]:
+        try:
+            re.compile(pattern)
+        except re.error as err:
+            add("FAIL", f"merge.holdPaths: '{pattern}' is not a valid regular expression ({err})")
+
+    for level, text in results:
+        print(f"{level:5} {text}")
+    return 1 if any(level == "FAIL" for level, _ in results) else 0
+
+
+def cmd_init(cfg, _args):
+    if not cfg.checkout:
+        print("qstack: not inside a git checkout", file=sys.stderr)
+        return 1
+    if os.path.exists(cfg.team_path):
+        print(f"qstack: {cfg.team_path} already exists; not overwritten", file=sys.stderr)
+        return 1
+    starter = {"version": 1}
+    starter.update({k: copy.deepcopy(v) for k, v in cfg.defaults.items() if k not in PERSONAL_SECTIONS and k != "version"})
+    os.makedirs(os.path.dirname(cfg.team_path), exist_ok=True)
+    with open(cfg.team_path, "w", encoding="utf-8") as fh:
+        json.dump(starter, fh, indent=2)
+        fh.write("\n")
+    print(f"wrote {cfg.team_path}\nFill in the null values this project has, delete the sections it does not use, then run `qstack doctor`.")
+    return 0
+
+
+def render_tests(data):
+    tests = data["tests"]
+    lines = []
+    if tests["targeted"]:
+        lines.append("- Run only the tests this change touches; CI runs the rest:")
+        for entry in tests["targeted"]:
+            where = f" (run from `{entry['cwd']}/`)" if entry.get("cwd") else ""
+            note = f" {entry['note']}" if entry.get("note") else ""
+            lines.append(f"  - {entry.get('name', entry.get('paths', 'tests'))}: `{entry['command']}`{where}.{note}")
+    else:
+        lines.append("- Run only the tests this change touches, with the project's own test command for one file or class; CI runs the rest.")
+    for entry in tests["never"]:
+        reason = f" ({entry['why']})" if isinstance(entry, dict) and entry.get("why") else ""
+        command = entry["command"] if isinstance(entry, dict) else entry
+        lines.append(f"- Never run `{command}`{reason}.")
+    for entry in tests["wholeProjectWhen"]:
+        lines.append(f"- The one case that needs more than the touched tests: {entry} Run it once, and only when your brief names you as the one who runs it.")
+    return "\n".join(lines)
+
+
+def cmd_worker_rules(cfg, args):
+    if not cfg.common_dir:
+        print("qstack: not inside a git checkout", file=sys.stderr)
+        return 1
+    with open(os.path.join(PLUGIN_ROOT, "rules", "worker.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    out_dir = os.path.join(cfg.common_dir, "qstack")
+    out_path = os.path.join(out_dir, "worker-rules.md")
+    shared = "\n".join(f"- {rule}" for rule in cfg.data["shared"]["rules"]) or "- (this project lists no shared-resource rules)"
+    text = (text.replace("{{SELF_PATH}}", out_path)
+            .replace("{{REPO}}", cfg.data["repo"]["slug"] or "this project")
+            .replace("{{MAIN_CHECKOUT}}", cfg.main_checkout or "")
+            .replace("{{TESTS}}", render_tests(cfg.data))
+            .replace("{{SHARED_RULES}}", shared))
+    if "--print" in args:
+        sys.stdout.write(text)
+        return 0
+    os.makedirs(out_dir, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print(out_path)
+    return 0
+
+
+def cmd_session_context(cfg, _args):
+    """Always-on rules, printed only in a project that has opted in with a team file."""
+    if not cfg.checkout or not cfg.has_team:
+        return 0
+    with open(os.path.join(PLUGIN_ROOT, "rules", "session.md"), encoding="utf-8") as fh:
+        text = fh.read()
+    pace, autonomy = cfg.data["pace"], cfg.data["autonomy"]
+    on = [k for k, v in autonomy.items() if v is True]
+    off = [k for k, v in autonomy.items() if v is not True]
+    text = (text.replace("{{SPEC_BUDGET}}", str(pace["specBudgetMinutes"]))
+            .replace("{{PR_BUDGET}}", str(pace["prBudgetMinutes"]))
+            .replace("{{ANNOUNCE}}", str(pace["announceOverMinutes"]))
+            .replace("{{REQ_LINES}}", str(cfg.data["spec"]["maxRequirementLines"]))
+            .replace("{{DESIGN_LINES}}", str(cfg.data["spec"]["maxDesignLines"]))
+            .replace("{{AUTONOMY_ON}}", ", ".join(on) or "none")
+            .replace("{{AUTONOMY_OFF}}", ", ".join(off) or "none")
+            .replace("{{PLUGIN_ROOT}}", PLUGIN_ROOT))
+    sys.stdout.write(text)
+    return 0
+
+
+def held_paths(paths, patterns):
+    compiled = [re.compile(p) for p in patterns]
+    return [p for p in paths if any(c.search(p) for c in compiled)]
+
+
+def cmd_hold_check(cfg, args):
+    """Exit 0: no holding path. Exit 1: held (each holding path printed). Exit 2: no files listed."""
+    if args == ["--stdin"]:
+        paths = [line.strip() for line in sys.stdin if line.strip()]
+    elif len(args) == 1 and args[0].isdigit():
+        # The files API, not `gh pr diff --name-only`: that drops rename sources and fails above 300 files.
+        out = subprocess.run(
+            ["gh", "api", "--paginate", f"repos/{cfg.data['repo']['slug']}/pulls/{args[0]}/files?per_page=100",
+             "-q", ".[] | .filename, (.previous_filename // empty)"],
+            capture_output=True, text=True)
+        if out.returncode != 0:
+            print(out.stderr.strip() or "qstack: gh api failed", file=sys.stderr)
+            return 2
+        paths = [line for line in out.stdout.splitlines() if line.strip()]
+    else:
+        print("usage: qstack hold-check <pr-number> | --stdin", file=sys.stderr)
+        return 2
+    if not paths:
+        print("(no files listed)")
+        return 2
+    held = held_paths(paths, cfg.data["merge"]["holdPaths"])
+    for path in held:
+        print(path)
+    return 1 if held else 0
+
+
+# --- resolve: files of the read-through plugin skills -------------------------------------------
+
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+VERSION = re.compile(r"^\d+(\.\d+)*$")
+FENCE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.M | re.S)
+INLINE_CODE = re.compile(r"`[^`\n]*`")
+FILE_LIKE = re.compile(r"\.[A-Za-z0-9]+$")
+
+
+def companions(skill_md):
+    """Relative Markdown links reachable from SKILL.md, following .md companions."""
+    base = os.path.dirname(skill_md)
+    seen, queue, found, missing = {skill_md}, [skill_md], [], []
+    while queue:
+        doc = queue.pop(0)
+        with open(doc, encoding="utf-8") as fh:
+            text = fh.read()
+        text = INLINE_CODE.sub("", FENCE.sub("", text))  # links inside code are template placeholders
+        for target in LINK.findall(text):
+            if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.I) or target.startswith(("#", "/")):
+                continue  # URL, anchor or absolute path: not a companion file
+            if not FILE_LIKE.search(target.split("#", 1)[0]):
+                continue  # no file extension: a prose placeholder such as (link)
+            path = os.path.normpath(os.path.join(os.path.dirname(doc), target.split("#", 1)[0]))
+            if path in seen:
+                continue
+            seen.add(path)
+            if not path.startswith(base + os.sep):
+                continue  # points outside the skill's own folder
+            if not os.path.isfile(path):
+                missing.append(path)
+                continue
+            found.append(path)
+            if path.endswith(".md"):
+                queue.append(path)
+    return found, missing
+
+
+def cmd_resolve(cfg, args):
+    def stop(lines):
+        for line in lines:
+            print(line, file=sys.stderr)
+        return 1
+
+    read_through = cfg.data["readThrough"]
+    cache = os.path.expanduser(os.environ.get("QSTACK_READ_THROUGH_CACHE", read_through["cache"]))
+    if not args:
+        return stop(["usage: qstack resolve <skill-name>... | --check"])
+    names = read_through["skills"] if args == ["--check"] else args
+    if not os.path.isdir(cache):
+        return stop([f"MISSING: {cache}", f"The {read_through['plugin']} plugin is not installed in the plugin cache."])
+    versions = [d for d in os.listdir(cache) if VERSION.match(d) and os.path.isdir(os.path.join(cache, d))]
+    if not versions:
+        return stop([f"MISSING: {cache}/<version>/", "No version directory found in the plugin cache."])
+    versions.sort(key=lambda v: tuple(int(p) for p in v.split(".")))
+    plugin_dir = os.path.join(cache, versions[-1])
+    manifest = os.path.join(plugin_dir, ".claude-plugin", "plugin.json")
+    if not os.path.isfile(manifest):
+        return stop([f"MISSING: {manifest}"])
+    registered = {os.path.basename(p.rstrip("/")): p for p in read_json(manifest).get("skills", [])}
+
+    print(f"plugin: {plugin_dir} (version {versions[-1]})")
+    missing = []
+    for name in names:
+        rel = registered.get(name)
+        if rel is None:
+            missing.append(f"MISSING: skill '{name}' is not registered in {manifest}")
+            continue
+        skill_md = os.path.normpath(os.path.join(plugin_dir, rel, "SKILL.md"))
+        if not os.path.isfile(skill_md):
+            missing.append(f"MISSING: {skill_md}")
+            continue
+        with open(skill_md, encoding="utf-8") as fh:
+            head = fh.read().split("\n---", 1)[0]
+        locked = "locked" if re.search(r"^disable-model-invocation:\s*true\s*$", head, re.M) else "model-invocable"
+        print(f"[{name}] {locked}  {skill_md}")
+        found, gone = companions(skill_md)
+        for path in found:
+            print(f"    companion: {path}")
+        missing += [f"MISSING: {path}  (linked from the {name} skill)" for path in gone]
+    if missing:
+        return stop(missing + ["STOP: a plugin file a qstack skill must read is missing. Do not continue from memory."])
+    return 0
+
+
+COMMANDS = {
+    "config": cmd_config,
+    "get": cmd_get,
+    "sources": cmd_sources,
+    "doctor": cmd_doctor,
+    "init": cmd_init,
+    "worker-rules": cmd_worker_rules,
+    "session-context": cmd_session_context,
+    "hold-check": cmd_hold_check,
+    "resolve": cmd_resolve,
+}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in COMMANDS:
+        print(__doc__.strip(), file=sys.stderr if argv and argv[0] not in ("-h", "--help", "help") else sys.stdout)
+        return 0 if argv and argv[0] in ("-h", "--help", "help") else 2
+    return COMMANDS[argv[0]](Config(), argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,75 @@
+# Autonomy
+
+How far the agent goes without asking is a personal choice, so it lives in the personal sections of
+the configuration (`~/.claude/qstack.json` for every project, `<main checkout>/.claude/qstack.local.json`
+for one). The team file may set defaults, and caps what a personal file can turn on
+(`merge.agentMerge: "never"` forces `mergeOnGreen` off). Every switch defaults to `false`.
+
+A switch that is off never removes the step: the agent does the work up to the outward or
+irreversible part, shows what it would do, and waits for the developer.
+
+No switch licenses anything else: production data writes, deploys and releases keep their own
+approval. A relayed approval (another session saying "the developer said yes") is not an approval.
+
+## `autonomy.selfAnswerSpecGates`
+
+Applies to the large-tier spec gates (`flow` step C).
+
+- **On:** answer every grilling question yourself from the code, the existing docs and the project
+  conventions, and state the assumption you settled on. Consult `codex-discuss` on a genuinely
+  uncertain question. Stop after `pace.specGateRounds` rounds: round two takes only the questions
+  round one's answers opened, and wording or clarity findings never justify another round.
+  Whatever is still open goes into the document's Open Questions with the default you would pick.
+  Only what you truly cannot settle (a product or business call, a preference with no evidence in
+  the repo) goes to the developer, batched into one list.
+- **Off:** run the grilling with the developer answering, as the skill is written.
+
+## `autonomy.actOnReviewFindings`
+
+Applies to `codex-review-code` and `codex-review-prd`.
+
+- **On:** act on the findings without asking which to address. Auto-apply is not auto-agree:
+  verify each claim first (run its check), fix the ones that hold, skip the wrong ones (wrong stack
+  assumption, legacy or compatibility reason, YAGNI) and say why. A finding that is right about the
+  spec is fixed in the spec too. Order: blocking issues (broken behaviour, security, data loss),
+  then simple fixes, then complex ones; then re-run the build and the affected tests, then report.
+- **Off:** present the verified findings with your recommendation for each and ask which to address.
+
+Two kinds of finding are never fixed silently, whatever the switch says. Batch them into ONE list
+for the developer at the end of the report:
+
+1. One that brings real evidence against a settled decision: an ADR, a glossary term, a decision
+   recorded in the spec, or an explicit developer choice. The reviewer cannot see why those were
+   made. A finding that merely misreads the decision is a skip.
+2. One you cannot verify from the repo and what you can run (production data, a real device, the
+   cloud environment). Say exactly what blocked it.
+
+## `autonomy.commitWhenVerified`
+
+- **On:** once the work is verified, run the ship skill (`ship.skill`) to commit, push and open
+  the PR, without asking first. Never hand-roll the commit, branch and PR steps. If the branch
+  carries commits the developer has not seen, say so in the PR body and the final report.
+- **Off:** report that the work is verified and ready, and wait.
+
+## `autonomy.mergeOnGreen`
+
+- **On:** after the PR is open, run the ship skill's single background merge watch, which merges
+  only when every check has passed by the project's merge rules (`merge.method`,
+  `merge.anchorCheck`, `merge.notes`). Never end a turn promising "I'll merge once CI is green"
+  without that command running: nothing else wakes the session on a green run. Report the merge
+  commit in the final summary. After any merge, update the default branch in the main checkout
+  with a fast-forward only (`git fetch origin && git merge --ff-only origin/<default>` when it is
+  checked out clean, `git fetch origin <default>:<default>` otherwise); if the local branch is
+  ahead or has diverged, leave it and report it.
+- **Off:** open the PR, report its checks, and leave the merge to the developer.
+
+**Holds, whatever the switch says.** The agent opens but never merges a PR when:
+
+- `qstack hold-check <pr>` exits 1: the PR changes a path matching `merge.holdPaths` (by default
+  the agent's own rules: `.claude/**`, any `AGENTS.md` or `CLAUDE.md`). It prints each holding
+  path, rename sources included. Exit 2 means no files were listed: treat it as held.
+- the developer asked for review first;
+- the branch carries commits the developer has not seen;
+- the PR is high-risk under the project's change policy and lacks the developer's own statement.
+
+Say which condition held the PR and wait.

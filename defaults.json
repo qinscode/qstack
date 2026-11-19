@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "repo": {
+    "slug": null,
+    "defaultBranch": null
+  },
+  "docs": {
+    "workflow": null,
+    "issueTracker": null,
+    "triageLabels": null,
+    "domain": null,
+    "glossary": null,
+    "adrDir": null,
+    "codingStandards": null,
+    "changePolicy": null,
+    "knowledgeDir": null,
+    "rulesDir": null
+  },
+  "spec": {
+    "tierRules": null,
+    "mediumTemplate": ".github/ISSUE_TEMPLATE/feature.yml",
+    "large": {
+      "requirementDir": null,
+      "requirementContract": null,
+      "requirementTemplate": null,
+      "designDir": null,
+      "designContract": null,
+      "fileName": "<area>/<MM-DD>-<slug>.md",
+      "idFormat": "REQ-<issue>",
+      "titlePattern": "^# (REQ|BUG)-<issue>\\b",
+      "issueLinePattern": "^\\*\\*Issue:\\*\\* #<issue>\\b",
+      "designLinePrefix": "**Design:**",
+      "verifyCommand": null
+    },
+    "acceptanceIdFormats": ["#<issue> AC-nn"],
+    "maxRequirementLines": 400,
+    "maxDesignLines": 800
+  },
+  "task": {
+    "skill": "task",
+    "branchPattern": "<issue>-<slug>",
+    "workDir": ".work/<issue>",
+    "worktreeDir": ".worktree",
+    "localFilesScript": null,
+    "installCommand": null
+  },
+  "ship": {
+    "skill": "git-commit",
+    "prTemplate": ".github/pull_request_template.md"
+  },
+  "tests": {
+    "targeted": [],
+    "gates": [],
+    "never": [],
+    "wholeProjectWhen": []
+  },
+  "merge": {
+    "method": "merge",
+    "anchorCheck": null,
+    "agentMerge": "allowed",
+    "holdPaths": ["^\\.claude/", "(^|/)(AGENTS|CLAUDE)\\.md$"],
+    "notes": []
+  },
+  "shared": {
+    "rules": []
+  },
+  "readThrough": {
+    "plugin": "mattpocock-skills",
+    "cache": "~/.claude/plugins/cache/claude-plugins-official/mattpocock-skills",
+    "skills": ["grill-with-docs", "to-spec", "to-tickets", "implement", "implement-spec", "retro", "triage", "wayfinder"]
+  },
+  "autonomy": {
+    "selfAnswerSpecGates": false,
+    "actOnReviewFindings": false,
+    "commitWhenVerified": false,
+    "mergeOnGreen": false
+  },
+  "reviewers": {
+    "codex": {
+      "enabled": true,
+      "reasoningEffort": "high",
+      "timeoutSeconds": 600,
+      "largeTimeoutSeconds": 900
+    }
+  },
+  "pace": {
+    "specBudgetMinutes": 90,
+    "prBudgetMinutes": 90,
+    "specGateRounds": 2,
+    "announceOverMinutes": 20,
+    "arena": { "candidates": 3, "maxCandidates": 5, "budgetMinutes": 30 },
+    "swarm": { "workers": 6, "maxWorkers": 10, "budgetMinutes": 20 },
+    "trialLog": "~/.claude/qstack/trial-log.tsv"
+  }
+}
