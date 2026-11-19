@@ -5,7 +5,8 @@ from one configuration file. The skills hold the process; `.claude/qstack.json` 
 holds what is true of that repository (where its documents live, how its tests run, how it merges);
 each developer's personal file holds how far the agent goes without asking.
 
-Status: 0.1.0, extracted from one team's working setup on 2026-11-19. Not yet published to a remote.
+Status: 0.1.0, extracted from one team's working setup on 2026-11-19. The repository is
+`qinscode/qstack` on GitHub (private).
 
 ## What is in it
 
@@ -37,20 +38,20 @@ until they land here. Their contracts are under [What a project must supply](#wh
 
 ## Install
 
-Until the repository has a remote, load it from the local folder:
+Each developer installs it once (the repository is private, so they need read access to it):
 
 ```bash
-claude --plugin-dir ~/Projects/qstack
-```
-
-Once it is on GitHub as `<owner>/qstack`, each developer installs it once:
-
-```bash
-claude plugin marketplace add <owner>/qstack
+claude plugin marketplace add qinscode/qstack
 ```
 
 ```bash
 claude plugin install qstack@qstack
+```
+
+To work on the plugin itself, load a local clone instead of the installed copy:
+
+```bash
+claude --plugin-dir ~/Projects/qstack
 ```
 
 A project can announce the marketplace and enable the plugin for everyone in its tracked
@@ -60,7 +61,7 @@ once, after accepting the folder's trust dialog.
 ```json
 {
   "extraKnownMarketplaces": {
-    "qstack": { "source": { "source": "github", "repo": "<owner>/qstack" } }
+    "qstack": { "source": { "source": "github", "repo": "qinscode/qstack" } }
   },
   "enabledPlugins": { "qstack@qstack": true }
 }
