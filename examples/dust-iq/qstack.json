@@ -31,7 +31,7 @@
     ]
   },
   "task": {
-    "skill": "task",
+    "skill": "qstack:task",
     "specStatusCommand": "node scripts/requirements.mjs status \"#<issue>\" --spec"
   },
   "worktree": {
