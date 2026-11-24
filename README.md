@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.9.1` (2026-11-25) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.9.2` (2026-11-25) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -96,13 +96,31 @@ claude plugin marketplace add qinscode/qstack
 claude plugin install qstack@qstack
 ```
 
-### Upgrading (and migrating from `v0.3.x` / `mattpocock-skills`)
+### Upgrading (`qstack upgrade` + manual upstream sync)
 
-If you already have `qstack` installed:
+Check whether a newer `qstack` version exists on GitHub, or update Claude Code, Codex, `~/.local/bin/qstack`, and Antigravity wrappers in one command:
+
+```bash
+qstack upgrade --check               # compare installed vs GitHub version (read-only)
+qstack upgrade --repo /path/to/repo  # update Claude + Codex + shim + .agents/skills/
+```
+
+Manual equivalent for Claude Code only:
 
 ```bash
 claude plugin marketplace update qstack
 claude plugin update qstack@qstack
+```
+
+#### Syncing upstream skill improvements (`qstack upstream`)
+
+Tracked absorbed skills and their upstream commit/tag baseline live in [`upstream-skills.json`](upstream-skills.json). Check periodically on demand, inspect pure upstream diffs, and 3-way merge (`git merge-file`) without overwriting `qstack`'s `.claude/qstack.json` customizations:
+
+```bash
+qstack upstream check                       # compare pinned upstream release/commit vs latest
+qstack upstream diff                        # print pure upstream diffs for changed skills
+qstack upstream sync                        # dry-run 3-way merge classification (CLEAN/CONFLICT/ADD)
+qstack upstream sync --apply                # inside a qstack clone/worktree: write merges & update pin if clean
 ```
 
 Because `v0.4.0` bundles all required engineering skills natively, projects that do not require
@@ -372,6 +390,8 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack session-context [--runtime claude\|codex\|antigravity] [--format text\|codex-hook\|antigravity-hook]` | Emit compact SessionStart rules (`codex` / `antigravity` append runtime adapters and emit hook JSON). | `0` |
 | `qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]` | Install self-healing `~/.local/bin/qstack` shim and idempotently register `SessionStart` in `~/.codex/hooks.json`. | `0` ok, `1` error |
 | `qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--no-shim] [--no-hooks] [--dry-run]` | Sync live `.agents/skills/` wrappers (omitting locked skills) and `.agents/hooks.json`. | `0` ok, `1` error |
+| `qstack upgrade [--check] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]` | Check or upgrade `qstack` plugins across Claude, Codex, `~/.local/bin/qstack`, and Antigravity repo wrappers. | `0` ok, `1` failed |
+| `qstack upstream <check\|diff\|sync> [...]` | Inspect upstream skill drift (`upstream-skills.json`), view pure upstream diffs, or 3-way merge updates (`--apply` inside a `qstack` checkout). | `0` ok, `1` failed, `2` usage |
 | `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching **trusted** `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
 | `qstack merge-watch <pr> [--no-merge] [--approved] [--cleanup-worktree\|--no-cleanup-worktree]` | Wait for anchor + all checks, enforce trusted holds/evidence/high-risk self-approval/autonomy, fill self-approval CI line, merge, and optionally clean the PR's worktree. | `0` merged or green-held, `1` not green/failed |
 | `qstack verify --kind <k> [--cwd DIR] [--allow-dirty] [--json] -- <cmd...>` | Run verification command on a clean tree and record real exit code, duration, and SHA-bound evidence. | command exit (or `2` dirty/usage, `1` dirtied tree) |
@@ -500,6 +520,7 @@ claude plugin validate .
 
 ## Release history
 
+- **`v0.9.2` (2026-11-25)** — Manual-first upstream skill sync & multi-runtime upgrade CLI: added [`upstream-skills.json`](upstream-skills.json) (pinning the 14 skills absorbed from `mattpocock/skills@v1.3.1`) and `qstack upstream <check|diff|sync>` (`git merge-file` 3-way merge preserving `qstack`'s `.claude/qstack.json` customizations, saving conflict patches, and updating the baseline pin via `--apply` / `--mark-synced`); added `qstack upgrade [--check] [--repo DIR]` to check GitHub and update Claude, Codex, `~/.local/bin/qstack`, and `.agents/` wrappers cleanly.
 - **`v0.9.1` (2026-11-25)** — Automatic cross-vendor peer reviewer selection & guided setup: set `reviewers.default: ["auto"]` to detect the active host runtime (`claude`, `antigravity`, `codex`) and select the highest-priority enabled and installed cross-vendor CLI from `reviewers.priority` / `reviewers.priorityByRuntime` with automatic fallback; added interactive & flag-driven `qstack reviewers setup` wizard and availability/setup guidance across `reviewers`, `doctor`, `init`, `setup-codex`, `sync-antigravity`, and `peer-review-*` skills.
 - **`v0.9.0` (2026-11-24)** — Trusted policy baseline & automatic post-merge worktree cleanup: read `merge.*`, `worktree.*`, and `task.specStatusCommand` baselines from `origin/<default>:.claude/qstack.json` (closing branch config-weakening and `QSTACK_TEAM_FILE` bypasses in `merge-watch`, `hold-check`, `worktree`, and `task status`); made `~/.local/bin/qstack` shim dynamically resolve the highest installed cache version across Claude & Codex; added `qstack verify` + dirty working-tree evidence rejection; added `durationMs`, `issue`, `branch`, rework/first-pass merge rate, and lead-time metrics to `events.jsonl` / `qstack stats`; added opt-in `autonomy.cleanupWorktreeOnMerge` (`--cleanup-worktree` / `--no-cleanup-worktree`) and protected `~/.gemini/antigravity/worktrees/*` in `worktree sweep`.
 - **`v0.8.0` (2026-11-24)** — Modular CLI (`lib/`), live reviewer probing (`reviewers --probe`, `doctor --probe`), SHA-bound evidence ledger (`qstack evidence` + `merge.requireEvidence`), append-only event telemetry & `qstack stats` (`pace.eventLog`), guarded `qstack worktree sweep`, thin Antigravity adapter (`rules/antigravity.md`, `--runtime antigravity`, `--format antigravity-hook`, `qstack sync-antigravity` omitting locked skills), and unified `qstack reviewers` dispatch across `arena`, `codex-discuss`, and `codex-debug` (plus `backends.md` `--` fix for `claude -p`).

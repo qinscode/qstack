@@ -15,6 +15,10 @@ Usage (run from any checkout or worktree of the project):
                                 install a ~/.local/bin/qstack shim and wire Codex SessionStart hook
   qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--no-shim] [--no-hooks] [--dry-run]
                                 generate live Antigravity skill wrappers and wire .agents/hooks.json
+  qstack upgrade [--check] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]
+                                check/update qstack plugins across Claude, Codex, shim, and Antigravity
+  qstack upstream <check|diff|sync> [...]
+                                check upstream skill drift (mattpocock/skills), inspect diffs, or 3-way merge updates
   qstack hold-check <pr>        does this PR touch a path the agent must not merge? exit 1 = held
   qstack merge-watch <pr>       wait for the PR's checks, then merge only when the gate and the
                                 configuration allow it; --no-merge watches only; --approved stands
@@ -79,6 +83,7 @@ from lib.pull_main import cmd_pull_main  # noqa: E402
 from lib.reviewers import cmd_reviewers  # noqa: E402
 from lib.task import cmd_task  # noqa: E402
 from lib.tree import cmd_tree_snapshot  # noqa: E402
+from lib.upstream import cmd_upgrade, cmd_upstream  # noqa: E402
 from lib.worktree import cmd_worktree, cmd_worktree_leftovers  # noqa: E402
 
 COMMANDS = {
@@ -91,6 +96,8 @@ COMMANDS = {
     "session-context": cmd_session_context,
     "setup-codex": cmd_setup_codex,
     "sync-antigravity": cmd_sync_antigravity,
+    "upgrade": cmd_upgrade,
+    "upstream": cmd_upstream,
     "hold-check": cmd_hold_check,
     "merge-watch": cmd_merge_watch,
     "verify": cmd_verify,
