@@ -1,68 +1,114 @@
 # qstack
 
-A Claude Code plugin that drives a change from issue to merged PR, with every project fact read
-from one configuration file. The skills hold the process; `.claude/qstack.json` in each repository
-holds what is true of that repository (where its documents live, how its tests run, how it merges);
-each developer's personal file holds how far the agent goes without asking.
+**A self-contained, configurable issue-to-merged-PR workflow plugin for coding agents.**
 
-Status: 0.4.0, updated 2026-11-24 — self-contained with zero external plugin dependencies (extracted
-from one team's working setup on 2026-11-19). The repository is `qinscode/qstack` on GitHub (private).
+`qstack` separates **how software gets shipped** from **what is true about your repository** and **how much autonomy you personally grant an agent**:
 
-## What is in it
+- **The plugin (`qstack`)** holds the workflow, 24 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands.
+- **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
+- **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-| Piece | What it does |
-|---|---|
-| `skills/flow` | The orchestrator: size → start → spec → review gates → implement → codex review → retro → ship. Starts only when asked by name (`flow #123`). |
-| `skills/git-commit` | The ship skill: commit with the project's scopes → issue → PR → `qstack board-sync` → `qstack merge-watch` → `qstack pull-main` → task close-out. |
-| `skills/task` | Task management on GitHub Issues and the project board via `qstack task`: `list`, `start #n`, `note`, `status`, `done`. |
-| `skills/git-worktree` | A worktree with the project's gitignored local files and dependencies, and a guarded teardown. |
-| `skills/grilling`, `skills/domain-modeling` | Design-tree spec grilling (interactive or autonomous per `autonomy.selfAnswerSpecGates`) and active glossary/ADR modeling. |
-| `skills/to-spec`, `skills/to-tickets`, `skills/implement-spec` | Conversation-to-spec synthesis, tracer-bullet ticket splitting with native blocking edges, and optional multi-ticket integration-branch execution. |
-| `skills/tdd`, `skills/code-review`, `skills/pr` | Seam-first red-green TDD, two-axis (Standards + Spec) parallel code review, and visual-summary PR authoring. |
-| `skills/codex-review-code`, `skills/codex-review-prd` | Independent code and spec reviews by the `codex` CLI against the issue or requirement document. Every finding carries a check you can run. |
-| `skills/codex-discuss`, `skills/codex-debug` | Independent peer second opinion on a technical decision; independent root-cause hunt. |
-| `skills/diagnosing-bugs`, `skills/research`, `skills/codebase-design` | Tight feedback-loop bug diagnosis, primary-source background research, and deep-module design vocabulary. |
-| `skills/triage`, `skills/wayfinder`, `skills/handoff` | Issue/external-PR triage state machine, multi-session decision mapping, and session handoff compaction. |
-| `skills/arena`, `skills/swarm` | Capped fan-outs (several candidates at one task; one worker per independent slice). Only when asked for by name. |
-| `rules/pace.md` | The pace rules (stage budgets, one review pass per PR, no idle waits), each with the incident behind it. |
-| `rules/autonomy.md` | What each autonomy switch allows, and the holds no switch overrides. |
-| `rules/worker.md` | The rules every subagent gets, rendered per project by `qstack worker-rules`. |
-| `hooks/hooks.json` | A SessionStart hook that injects the short form of the rules (`rules/session.md`, about 2,400 characters), only in a repository that has `.claude/qstack.json`. |
-| `bin/qstack` | The configuration & delivery CLI (Python 3.9+, standard library only). |
+> **Status:** `v0.4.0` (2026-11-24) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
-`flow` calls the task and ship skills by the names in `task.skill` and `ship.skill`, so a project can
-keep its own in place of qstack's: see [Replacing the task or ship skill](#replacing-the-task-or-ship-skill).
+## Table of contents
+
+- [Why qstack?](#why-qstack)
+- [How it works (Lifecycle & Tiers)](#how-it-works-lifecycle--tiers)
+- [Requirements](#requirements)
+- [Install & Upgrade](#install--upgrade)
+- [Quick start: Set up a project](#quick-start-set-up-a-project)
+- [Daily usage cookbook](#daily-usage-cookbook)
+- [Skill catalog (24 built-in skills)](#skill-catalog-24-built-in-skills)
+- [Configuration](#configuration)
+- [The `qstack` CLI](#the-qstack-cli)
+- [Safety guarantees](#safety-guarantees)
+- [Replacing the task or ship skill](#replacing-the-task-or-ship-skill)
+- [How rules reach an agent](#how-rules-reach-an-agent)
+- [Repository layout & Development](#repository-layout--development)
+- [Troubleshooting](#troubleshooting)
+- [Release history](#release-history)
+- [Attribution](#attribution)
+
+---
+
+## Why qstack?
+
+Most agent workflows break down in four predictable ways:
+
+1. **Repo hardcoding.** Skills hardcode branch names, `pnpm` vs `dotnet`, project board numbers, or doc paths, so they cannot move between repositories. → `qstack` reads every project fact from `.claude/qstack.json`, and skips any `null` capability cleanly instead of guessing.
+2. **Prose-driven destructive commands.** Asking an LLM to re-type 40 lines of bash + GraphQL for CI merge gates, Sprint field updates, worktree creation, or folder archiving eventually drops an ID, swallows a flag, or merges on a cancelled check. → `qstack` moves every mechanical step into tested stdlib Python commands (`merge-watch`, `board-sync`, `pull-main`, `task`, `hold-check`, `worktree-leftovers`).
+3. **Orchestration overhead.** Uncapped reviewer subagents, cold Workflow fan-outs, and repeated full-suite test runs easily burn hours without shipping a browser-testable PR. → `qstack` enforces incident-backed pace rules (`rules/pace.md`), stage budgets, and explicit opt-in fan-outs (`arena`, `swarm`).
+4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → As of `v0.4.0`, `qstack` bundles all 24 skills natively with zero external plugin dependencies.
+
+---
+
+## How it works (Lifecycle & Tiers)
+
+```mermaid
+flowchart LR
+    I["Issue / Idea"] --> S["1. Size tier<br/>Small / Medium / Large"]
+    S --> A["A. Start<br/>qstack task start"]
+    A --> B["B. Spec<br/>to-spec or req+design doc"]
+    B --> C["C. Large Spec Gates<br/>grilling + domain-modeling<br/>→ codex-review-prd"]
+    C --> D["D. Split (if >1 PR)<br/>to-tickets"]
+    D --> E["E. Implement<br/>tdd → targeted tests<br/>→ code-review"]
+    E --> F["F. Independent Review<br/>codex-review-code"]
+    F --> G["G. Reconcile Spec"]
+    G --> H["H. 7-Lens Retro"]
+    H --> Ship["I. Ship<br/>pr → git-commit<br/>board-sync → merge-watch → pull-main"]
+    Ship --> Done["J. Close Out<br/>qstack task done"]
+```
+
+`qstack:flow` scales ceremony to the size of the change. Where your repository's own `docs.workflow` defines a step table, your repository wins.
+
+| Flow step | Small | Medium | Large |
+|---|:-:|:-:|:-:|
+| **A. Start** (`task start #n` / `git-worktree`) | worktree only (or issue if named) | ✓ | ✓ |
+| **B. Spec** | PR description | issue body (`qstack:to-spec`) | requirement + design docs |
+| **C. Spec review gates** (`grilling` + `domain-modeling` → `codex-review-prd`) | — | — | ✓ |
+| **D. Split** (`qstack:to-tickets`) | — | if warranted | if warranted |
+| **E. Implement** (`tdd` → targeted tests → `code-review`) | inline + regression `tdd` | ✓ | ✓ (or `implement-spec`) |
+| **F. `codex-review-code`** (when `codex.enabled`) | — | ✓ | ✓ |
+| **G. Reconcile requirement doc** | — | — | ✓ |
+| **H. Compound (7-lens retro)** | ✓ | ✓ | ✓ |
+| **I. Ship** (`qstack:pr` → `git-commit` → `merge-watch` → `pull-main`) | ✓ | ✓ | ✓ |
+| **J. Close out** (`task done`) | if issue exists | ✓ | ✓ |
+
+---
 
 ## Requirements
 
-- Claude Code with plugin support; `git`, `gh` (authenticated; 2.45+ recommended for Projects v2 and
-  `subIssuesSummary`), `python3` 3.9 or newer.
-- Zero external Claude plugin dependencies — install `qstack` alone.
-- The `codex` CLI for the `codex-*` skills. Without it, set `reviewers.codex.enabled` to `false` in
-  a personal file: `flow` then skips its codex steps and says so.
-- Plugins do not load in cloud sessions (claude.ai/code) or WSL sessions of the desktop app.
+- **Claude Code** with plugin support (plugins do not load in `claude.ai/code` cloud sessions or WSL sessions of the desktop app).
+- **`git`**, **`gh`** (authenticated via `gh auth login`; `2.45+` recommended for GitHub Projects v2 and `subIssuesSummary`), and **`python3` 3.9+** (standard library only — no `pip install` or `venv`).
+- **Zero external Claude plugin dependencies** — install `qstack` alone.
+- **Optional: `codex` CLI** for `codex-review-code`, `codex-review-prd`, `codex-discuss`, and `codex-debug`. If you don't use Codex, set `"reviewers": { "codex": { "enabled": false } }` in your personal file; `flow` skips those steps and notes it in the final report.
 
-## Install
+---
 
-Each developer installs it once (the repository is private, so they need read access to it):
+## Install & Upgrade
+
+### First-time install
+
+Each developer installs the plugin once (the repository is private, so you need read access via `gh auth login` or an SSH key with no passphrase prompt):
 
 ```bash
 claude plugin marketplace add qinscode/qstack
-```
-
-```bash
 claude plugin install qstack@qstack
 ```
 
-To work on the plugin itself, load a local clone instead of the installed copy:
+### Upgrading (and migrating from `v0.3.x` / `mattpocock-skills`)
+
+Because `v0.4.0` bundles all required engineering skills natively, you can update `qstack` and uninstall `mattpocock-skills` to keep a single clean skill namespace:
 
 ```bash
-claude --plugin-dir ~/Projects/qstack
+claude plugin marketplace update qstack
+claude plugin update qstack@qstack
+claude plugin uninstall mattpocock-skills@claude-plugins-official   # optional, avoids duplicate skills
 ```
 
-A project can announce the marketplace and enable the plugin for everyone in its tracked
-`.claude/settings.json`. This does not install it: each developer still runs the install command
-once, after accepting the folder's trust dialog.
+### Enabling for a whole team
+
+A project can announce the marketplace and enable `qstack` in its tracked `.claude/settings.json` (each developer still runs the one-time install command after accepting the folder's trust dialog):
 
 ```json
 {
@@ -73,113 +119,198 @@ once, after accepting the folder's trust dialog.
 }
 ```
 
-A private marketplace repository is cloned with each developer's own git credentials (`gh auth login`
-or an SSH key that needs no passphrase prompt); every developer needs read access to it.
+### Developing against a local clone
 
-## Set up a project
+```bash
+claude --plugin-dir ~/Projects/qstack
+```
 
-Run these in the project's main checkout. `qstack` below stands for
-`python3 -I <plugin folder>/bin/qstack`.
+---
 
-1. `qstack init` writes a starter `.claude/qstack.json` with every team key (it never overwrites).
-2. Fill in the keys the project has; leave the rest `null`, or delete them. `examples/dust-iq/qstack.json`
-   is a complete real one.
-3. `qstack doctor` checks it against the checkout: every configured path exists, the task skill is
-   found, `gh` and `codex` are on `PATH`. It exits 1 on any `FAIL`.
-4. Commit `.claude/qstack.json`. If the project's `.gitignore` ignores `.claude/*`, add
-   `!.claude/qstack.json`, and keep `.claude/qstack.local.json` ignored.
-5. Each developer who wants more autonomy than the team default writes a personal file (below).
+## Quick start: Set up a project
 
-**Using it on your own, without committing anything to the project:** keep `.claude/qstack.json`
-untracked in the main checkout (ignore it locally, for example in `.git/info/exclude`, if the
-project's `.gitignore` does not already). A worktree that has no file of its own reads the main
-checkout's, so every worktree of the project sees it. Teammates see nothing until the file is
-committed.
+Run these from the project's **main checkout** (`qstack` below stands for `python3 -I <plugin folder>/bin/qstack`):
 
-To try a configuration before it is in the repository, point at it:
-`QSTACK_TEAM_FILE=/path/to/qstack.json qstack doctor` (and `QSTACK_LOCAL_FILE` for the personal one).
+1. **Generate the starter config** (never overwrites an existing file):
+   ```bash
+   qstack init
+   ```
+2. **Fill in your project's facts** in `.claude/qstack.json`. Leave anything your project does not have as `null` (or delete the key) — skills skip `null` capabilities cleanly. See [`examples/dust-iq/qstack.json`](examples/dust-iq/qstack.json) for a full real-world monorepo configuration.
+3. **Validate the config against the repo:**
+   ```bash
+   qstack doctor
+   ```
+   Checks that every configured path exists, regexes in `merge.holdPaths` compile, `task.skill` / `ship.skill` resolve, `board.sprint` formats today's sprint, and `gh` / `codex` are on `PATH`. Exits `1` on any `FAIL`.
+4. **Commit `.claude/qstack.json`.** If your `.gitignore` ignores `.claude/*`, add `!.claude/qstack.json` and keep `.claude/qstack.local.json` ignored.
+5. **Optional — set your personal autonomy** in `<main checkout>/.claude/qstack.local.json` (gitignored; automatically shared across all worktrees) or `~/.claude/qstack.json` (all projects). See [`examples/dust-iq/qstack.local.json`](examples/dust-iq/qstack.local.json).
+
+**Solo / trial mode (no repo edits):** keep `.claude/qstack.json` untracked in your main checkout (add it to `.git/info/exclude`). Every worktree without its own tracked file automatically reads the main checkout's copy. You can also test any file without copying it:
+
+```bash
+QSTACK_TEAM_FILE=/path/to/qstack.json QSTACK_LOCAL_FILE=/path/to/qstack.local.json qstack doctor
+```
+
+---
+
+## Daily usage cookbook
+
+### 1. Run the full issue-to-merged-PR flow
+
+Ask explicitly by name (ordinary coding requests never trigger `flow`):
+
+```text
+flow #42
+flow: add CSV export to the weekly report page
+```
+
+### 2. Manage issues & worktrees directly
+
+```text
+task list                                  # my open issues grouped by board Status
+task start #42                             # create/reuse worktree, set up local files, assign @me, set board In Progress
+task status                                # title, board Status, ACs, spec status, latest progress note
+task note "Done: API. Next: UI tests."     # update the issue's single status comment in place
+task note --milestone "PR #99 merged."     # append a permanent timeline milestone comment
+task done                                  # verify PR, promote & archive .work/<N>/, post final note
+```
+
+### 3. Ship verified changes
+
+```text
+/qstack:git-commit                         # format → logical commits → push → issue → PR → board-sync → merge-watch → pull-main
+```
+
+### 4. Standalone engineering skills
+
+- **Stress-test a design or terminology:** `grill this design` (`qstack:grilling` + `qstack:domain-modeling`)
+- **Two-axis review against standards & spec:** `review this branch against origin/main` (`qstack:code-review`)
+- **Independent Codex second opinion:** `run codex review on this diff` (`qstack:codex-review-code`), `discuss X with codex` (`qstack:codex-discuss`), `codex debug this` (`qstack:codex-debug`)
+- **Hard bug / perf regression:** `diagnose why export times out` (`qstack:diagnosing-bugs`)
+- **Multi-session foggy initiative:** `/qstack:wayfinder`
+- **Explicit opt-in fan-outs:** `/qstack:arena` (compare up to N candidates at the same task), `/qstack:swarm` (parallel workers over independent slices)
+
+---
+
+## Skill catalog (24 built-in skills)
+
+### Orchestration & delivery
+
+| Skill | Invocation | What it does |
+|---|---|---|
+| `qstack:flow` | Explicit (`flow #n` / `flow: ...`) | Drives one change end-to-end across tiers (size → start → spec → gates → implement → reviews → retro → ship → close-out). |
+| `qstack:git-commit` | Explicit (`/qstack:git-commit`) or `flow` step I | Formats, splits logical commits with legal scopes, pushes, links/creates issue, opens PR, runs `board-sync`, `merge-watch`, `pull-main`, and `task done`. |
+| `qstack:task` | Model-invocable & slash | Thin wrapper over `qstack task`: `list`, `start #n`, `status`, `note` (`--milestone`), and `done` (`--archive`, `--allow-merged`, `--pr`). |
+| `qstack:git-worktree` | Model-invocable & slash | Creates/repairs worktrees with gitignored local files (`localFilesScript`) and dependencies, plus guarded teardown that protects `.claude/worktrees/` desktop sessions. |
+
+### Planning, specs & domain modeling
+
+| Skill | Invocation | What it does |
+|---|---|---|
+| `qstack:grilling` | Model-invocable & slash | Design-tree frontier grilling in rounds; supports interactive mode or autonomous spec-gate mode per `autonomy.selfAnswerSpecGates`. |
+| `qstack:domain-modeling` | Model-invocable & slash | Sharpens domain terms, maintains `GLOSSARY.md` inline (no implementation detail), and records ADRs only when the 3-part bar holds. |
+| `qstack:to-spec` | Model-invocable & slash | Synthesises conversation context into a structured spec (with seams, `AC-nn`, and Out of Scope) on a new or existing issue. |
+| `qstack:to-tickets` | Model-invocable & slash | Splits a spec into vertical tracer-bullet tickets (or expand–contract batches for wide refactors) with native sub-issues and blocking edges. |
+| `qstack:wayfinder` | Manual (`/qstack:wayfinder`) | Charts multi-session foggy initiatives as a shared map of HITL/AFK decision tickets (`research`, `prototype`, `grilling`, `task`). |
+| `qstack:triage` | Manual (`/qstack:triage`) | Moves issues and external PRs through triage roles, verifies claims, writes durable `AGENT-BRIEF.md` briefs, and maintains `.out-of-scope/`. |
+
+### Implementation, review & PR authoring
+
+| Skill | Invocation | What it does |
+|---|---|---|
+| `qstack:tdd` | Model-invocable & slash | Vertical red–green TDD at pre-agreed seams (`tests.md`, `mocking.md`), naming proven ACs per `spec.acceptanceIdFormats`. |
+| `qstack:codebase-design` | Model-invocable & slash | Shared deep-module vocabulary (`module`, `interface`, `depth`, `seam`, `adapter`, `leverage`, `locality`), plus `DEEPENING.md` and `DESIGN-IT-TWICE.md`. |
+| `qstack:implement-spec` | Model-invocable & slash | Executes a multi-ticket task graph onto one integration branch via parallel worktree subagents (only when explicitly requested). |
+| `qstack:code-review` | Model-invocable & slash | Parallel two-axis review: **Standards** (`CODING_STANDARDS.md` + Fowler smell baseline) and **Spec** (issue/requirement alignment). |
+| `qstack:pr` | Model-invocable & slash | High-signal PR bodies with visual summaries (pseudocode, trees, Mermaid, diffs), before/after evidence, Merge Danger, and `## AC → evidence`. |
+
+### Independent Codex reviewers & collaborators
+
+| Skill | Invocation | What it does |
+|---|---|---|
+| `qstack:codex-review-code` | Model-invocable & slash | Independent read-only code review by `codex` CLI against the issue or requirement doc; every finding carries a verifiable check. |
+| `qstack:codex-review-prd` | Model-invocable & slash | Independent critical review of requirement + design documents cross-checked against the actual codebase. |
+| `qstack:codex-discuss` | Model-invocable & slash | Peer-engineer technical consultation on architecture choices, trade-offs, and plan sanity checks. |
+| `qstack:codex-debug` | Model-invocable & slash | Independent background root-cause hunt (optionally fanning out across models) with systematic debugging references. |
+
+### Diagnostics, research, fan-outs & handoff
+
+| Skill | Invocation | What it does |
+|---|---|---|
+| `qstack:diagnosing-bugs` | Model-invocable & slash | 6-phase discipline for hard bugs & perf regressions: tight red feedback loop → minimise → falsifiable hypotheses → targeted probes → regression test → cleanup. |
+| `qstack:research` | Model-invocable & slash | Background primary-source investigation saved as a cited Markdown note under `docs.knowledgeDir` or `.work/<n>/`. |
+| `qstack:arena` | Explicit opt-in only | Runs parallel candidates on the same task, scores with an independent judge, grafts the best parts, and logs cost to `pace.trialLog`. |
+| `qstack:swarm` | Explicit opt-in only | Fans out capped parallel workers across independent slices and returns one consolidated report. |
+| `qstack:handoff` | Manual (`/qstack:handoff`) | Compacts the session into a redacted handoff doc in `$TMPDIR` with suggested `qstack:*` skills and a reminder to post `task note`. |
+
+---
 
 ## Configuration
 
-Four layers, later wins. `qstack sources` shows which were read; `qstack config` prints the result.
+Four layers, later wins. Run `qstack sources` to see which files were loaded and `qstack config` to inspect the merged JSON.
 
-| # | File | Tracked | May set |
-|---|---|---|---|
-| 1 | `<plugin>/defaults.json` | in this repository | everything |
-| 2 | `<checkout>/.claude/qstack.json` | yes, in the project | everything (the team's facts, constraints and default autonomy) |
-| 3 | `~/.claude/qstack.json` | no | `autonomy`, `reviewers`, `pace` |
-| 4 | `<main checkout>/.claude/qstack.local.json` | no (gitignored) | `autonomy`, `reviewers`, `pace` |
+```
+1. <plugin>/defaults.json                     (built-in defaults)
+2. <checkout>/.claude/qstack.json             (tracked team facts, constraints, default autonomy)
+3. ~/.claude/qstack.json                      (personal across all projects: autonomy / reviewers / pace ONLY)
+4. <main checkout>/.claude/qstack.local.json  (personal for this repo, gitignored: autonomy / reviewers / pace ONLY)
+```
 
-- Objects merge key by key; a list replaces the list below it.
-- A team section in a personal file (3 or 4) is ignored with a warning. Reason: a personal layer may
-  automate the team's steps but never relax a team constraint, and this makes that mechanical.
-- Layer 4 is read from the **main** checkout, so every worktree of the project sees it without a
-  link or a copy.
-- A key that is `null` means "this project does not have that". Skills skip what depends on it and
-  say so; they never guess.
-- An unknown key is reported as a warning (a typo would otherwise be silently ignored).
+- **Objects merge key by key; lists replace.**
+- **Team guardrails cannot be weakened personally.** Any team section placed in layer 3 or 4 is ignored with a warning, and `merge.agentMerge: "never"` forces `autonomy.mergeOnGreen` to `false`.
+- **Worktree-transparent.** Layer 4 is always read from `repo.mainCheckout`; layer 2 falls back to `repo.mainCheckout` when a worktree has no `.claude/qstack.json` of its own.
+- **Null means absent.** A `null` key disables the dependent step cleanly without guessing. Unknown keys emit a warning on stderr so typos are caught immediately.
 
 ### Team sections
 
 | Key | Meaning | Example |
 |---|---|---|
-| `repo.slug`, `repo.defaultBranch` | Read from `git remote get-url origin` and `origin/HEAD` when left `null`. | `"acme/widgets"`, `"main"` |
-| `docs.workflow` | The project's workflow document: tiers, steps, where knowledge goes. It wins over `flow` on what a step requires. | `"docs/agents/workflow.md"` |
-| `docs.issueTracker`, `docs.triageLabels`, `docs.domain` | The project's tracker, label mapping, and domain/glossary/ADR setup read by the planning, triage, and review skills. | `"docs/agents/domain.md"` |
-| `docs.glossary`, `docs.adrDir`, `docs.codingStandards`, `docs.knowledgeDir`, `docs.rulesDir` | Where terms, decisions, standards, findings and agent rules live. | `"GLOSSARY.md"`, `"docs/adr"` |
-| `docs.changePolicy` | The document that defines a high-risk change. | `"docs/security/change-policy.md"` |
-| `spec.tierRules` | The document with the mechanical large-tier triggers. `null` uses the generic rules in `flow`. | `"docs/requirements/README.md"` |
-| `spec.mediumTemplate` | The issue template whose headings a medium-tier spec keeps. | `".github/ISSUE_TEMPLATE/feature.yml"` |
-| `spec.large.*` | Where requirement and design documents go, their contracts and template, the id format, the patterns that find a document from an issue number (`<issue>` is replaced by the number), and the command that checks them. | `"verifyCommand": "pnpm requirements verify"` |
-| `spec.acceptanceIdFormats` | The ways a test may name the acceptance criterion it proves. | `["#<issue> AC-nn"]` |
-| `spec.maxRequirementLines`, `spec.maxDesignLines` | The spec sizes at which `flow` stops and splits. | `400`, `800` |
-| `task.skill` | The skill that starts, notes and closes an issue's task. A bare name is the project's or the developer's own skill; `qstack:task` is this plugin's. | `"qstack:task"` |
-| `task.branchPattern`, `task.workDir` | Documented issue branch convention (`qstack task` creates and parses `<issue>-<slug>`, also recognizing `<prefix>/<issue>-<slug>`); the folder under the main checkout that holds one work folder per issue. | `"<issue>-<slug>"`, `".work"` |
-| `task.specStatusCommand` | A command that reports on an issue's requirement document; `<issue>` is replaced by the number. | `"node scripts/requirements.mjs status \"#<issue>\" --spec"` |
-| `worktree.dir` | Where worktrees go, under the main checkout. | `".worktree"` |
-| `worktree.localFilesScript`, `worktree.installCommand`, `worktree.depsProbe` | What makes a fresh worktree usable: the project's script that links or copies the gitignored local files (called as `<script> <worktree>`), the dependency install, and a file that shows the install ran. | `"pnpm install --frozen-lockfile"` |
-| `worktree.linked`, `worktree.copied`, `worktree.regenerable` | What the script symlinks (paths), what it copies (globs), and which ignored names or globs are safe to delete at teardown. `qstack worktree-leftovers` lists every ignored file outside these three. | `["node_modules", "dist", "*.tsbuildinfo"]` |
-| `commit.formatters` | The formatter per area: `{paths, command}`. | `{"paths": "apps/web/**", "command": "pnpm --filter web lint:fix"}` |
-| `commit.scopes`, `commit.scopeSource` | The commit scope per area (`{paths, scope, note}`), and the file that is the source of truth for legal scopes. | `"commitlint.config.cjs"` |
-| `commit.notes` | The project's own commit and release rules, in sentences. They win over the skill's generic text. | which scopes drive which release unit |
-| `board.enabled`, `board.number` | Whether the project uses a GitHub project board, and which (unset: the owner's only open project). | `true`, `6` |
-| `board.statusField`, `board.inProgress`, `board.statusOrder` | The status field, the option an item gets while work is open, and the order `task list` groups by. | `"Status"`, `"In Progress"` |
-| `board.sprint` | `null`, or the sprint field: `{field, weeks, startParity, format}`. `qstack sprint-name` prints today's. | `{"field": "Sprint", "weeks": 2, "startParity": "odd", "format": "Sprint {year}-W{start:02d}-W{end:02d}"}` |
-| `board.notes` | The project's own board rules, in sentences. | `"Never use a Milestone for a sprint."` |
-| `ship.skill`, `ship.prTemplate`, `ship.issueTemplatesDir` | The skill that commits, opens the PR and watches CI; the PR template it fills; where the issue templates are. | `"qstack:git-commit"` |
-| `tests.targeted` | How to run only the touched tests: a list of `{name, paths, cwd, command, note}`. Rendered into the worker rules. | see `examples/dust-iq/qstack.json` |
-| `tests.gates` | The cheap gates (lint, typecheck, build): `{name, paths, command}`. | `{"name": "Biome", "command": "pnpm biome:check"}` |
-| `tests.never` | Commands no agent runs locally: `{command, why}`. | the whole-solution test run |
-| `tests.wholeProjectWhen` | Sentences naming the cases that need more than the touched tests. | a new database column |
-| `merge.method` | `merge`, `squash` or `rebase`. | `"merge"` |
-| `merge.anchorCheck` | A check present on every PR. A PR is green only when it is present and every check passed: this stops a merge on webhook checks alone, before the Actions checks have registered. | `"semgrep/ci"` |
-| `merge.agentMerge` | `allowed`, or `never` (forces every developer's `autonomy.mergeOnGreen` off). | `"allowed"` |
-| `merge.holdPaths` | Regular expressions (Python `re.search`) for paths the agent never merges unreviewed. Default: the agent's own rules. | `["^\\.claude/", "^\\.agents/", "(^|/)(AGENTS|CLAUDE)\\.md$"]` |
-| `merge.selfApproval` | `null`, or the record a high-risk PR carries: `{heading, ciLinePrefix}`. `merge-watch` fills the CI line before merging and refuses when the record has none. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**"}` |
-| `merge.notes` | The project's merge rules in sentences, for the ship skill and the reader. | `"Never gh pr merge --auto: ..."` |
-| `shared.rules` | Rules about shared resources (a shared test database, production). Rendered into the worker rules. | `"Production is read-only."` |
+| `repo.slug`, `repo.defaultBranch` | Auto-detected from `git remote get-url origin` and `origin/HEAD` when `null`. | `"acme/widgets"`, `"main"` |
+| `docs.workflow` | Project workflow document (tiers, steps, knowledge routing). Wins over `flow`. | `"docs/agents/workflow.md"` |
+| `docs.issueTracker`, `docs.triageLabels`, `docs.domain` | Project tracker operations, triage label mapping, and domain/glossary/ADR rules. | `"docs/agents/domain.md"` |
+| `docs.glossary`, `docs.adrDir`, `docs.codingStandards`, `docs.knowledgeDir`, `docs.rulesDir` | Paths for glossary, ADRs, coding standards, findings, and path-scoped agent rules. | `"GLOSSARY.md"`, `"docs/adr"` |
+| `docs.changePolicy` | Document defining high-risk changes and self-approval triggers. | `"docs/security/change-policy.md"` |
+| `spec.tierRules` | Mechanical large-tier trigger document (`null` uses generic defaults in `flow`). | `"docs/requirements/README.md"` |
+| `spec.mediumTemplate` | Issue template whose headings medium-tier specs preserve. | `".github/ISSUE_TEMPLATE/feature.yml"` |
+| `spec.large.*` | Requirement/design dirs, contracts, templates, ID/title/issue patterns, and `verifyCommand`. | `"verifyCommand": "pnpm requirements verify"` |
+| `spec.acceptanceIdFormats` | Legal formats for naming proven ACs in tests. | `["#<issue> AC-nn"]` |
+| `spec.maxRequirementLines`, `spec.maxDesignLines` | Size stop-signals at which `flow` splits instead of writing more. | `400`, `800` |
+| `task.skill` | Task skill invoked by `flow` (`qstack:task` or a project-local skill name). | `"qstack:task"` |
+| `task.branchPattern`, `task.workDir` | Branch naming convention (`qstack task` uses `<issue>-<slug>`, recognizing `<prefix>/<issue>-<slug>`); work folder root under main checkout. | `"<issue>-<slug>"`, `".work"` |
+| `task.specStatusCommand` | Command reporting on an issue's requirement doc (`<issue>` substituted). | `"node scripts/requirements.mjs status \"#<issue>\" --spec"` |
+| `worktree.dir` | Directory under main checkout for agent-created worktrees. | `".worktree"` |
+| `worktree.localFilesScript`, `worktree.installCommand`, `worktree.depsProbe` | Script linking/copying gitignored local files (`<script> <wt>`), dependency install command, and installed-deps probe file. | `"pnpm install --frozen-lockfile"` |
+| `worktree.linked`, `worktree.copied`, `worktree.regenerable` | Linked paths, copied globs, and safe-to-delete ignored globs checked by `qstack worktree-leftovers`. | `["node_modules", "dist", "*.tsbuildinfo"]` |
+| `commit.formatters` | Per-area formatters: `{paths, command}`. | `{"paths": "apps/web/**", "command": "pnpm --filter web lint:fix"}` |
+| `commit.scopes`, `commit.scopeSource`, `commit.notes` | Legal commit scopes per path, authoritative scope config (e.g. `commitlint.config.cjs`), and release-unit rules. | `"commitlint.config.cjs"` |
+| `board.enabled`, `board.number` | Enable GitHub Projects v2 integration and pin project number (`null` requires exactly 1 open project). | `true`, `6` |
+| `board.statusField`, `board.inProgress`, `board.statusOrder` | Single-select status field name, active status option, and `task list` group ordering. | `"Status"`, `"In Progress"` |
+| `board.sprint` | `null` or `{field, weeks, startParity, format}` for automatic Sprint calculation & assignment. | `{"field": "Sprint", "weeks": 2, "startParity": "odd", "format": "Sprint {year}-W{start:02d}-W{end:02d}"}` |
+| `board.notes` | Project-specific board conventions. | `"Never use a Milestone for a sprint."` |
+| `ship.skill`, `ship.prTemplate`, `ship.issueTemplatesDir` | Ship skill (`qstack:git-commit` or custom), PR template, and issue templates directory. | `"qstack:git-commit"` |
+| `tests.targeted`, `tests.gates`, `tests.never`, `tests.wholeProjectWhen` | Targeted test commands, cheap lint/typecheck gates, forbidden whole-repo commands, and exceptions. Rendered into worker rules. | see [`examples/dust-iq/qstack.json`](examples/dust-iq/qstack.json) |
+| `merge.method`, `merge.anchorCheck`, `merge.agentMerge` | `merge`/`squash`/`rebase`; CI check that must register before green; `allowed` or `never`. | `"merge"`, `"semgrep/ci"`, `"allowed"` |
+| `merge.holdPaths` | Python regexes for paths the agent never merges unreviewed (rename sources included). | `["^\\.claude/", "^\\.agents/", "(^|/)(AGENTS\|CLAUDE)\\.md$"]` |
+| `merge.selfApproval`, `merge.notes` | Optional `{heading, ciLinePrefix}` filled by `merge-watch` before merge; repo merge rules. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**"}` |
+| `shared.rules` | Shared-resource safety rules (shared test DB, read-only prod) rendered into every subagent's worker rules. | `"Production is read-only."` |
 
 ### Personal sections
 
 | Key | Default | Meaning |
 |---|---|---|
-| `autonomy.selfAnswerSpecGates` | `false` | The agent answers the spec-grilling questions itself from the code and docs. |
-| `autonomy.actOnReviewFindings` | `false` | The agent fixes verified review findings without asking which. |
-| `autonomy.commitWhenVerified` | `false` | The agent commits and opens the PR once the work is verified. |
-| `autonomy.mergeOnGreen` | `false` | The agent merges once every check has passed, unless a hold applies. |
-| `reviewers.codex.enabled` | `true` | Whether the `codex-*` steps run. |
-| `reviewers.codex.reasoningEffort`, `timeoutSeconds`, `largeTimeoutSeconds` | `high`, `600`, `900` | How codex is invoked. |
-| `pace.specBudgetMinutes`, `pace.prBudgetMinutes` | `90`, `90` | The stage budgets at which the agent stops and reports. |
-| `pace.specGateRounds` | `2` | The most grilling rounds on a spec. |
-| `pace.announceOverMinutes` | `20` | Runs longer than this are announced with a finish time. |
-| `pace.arena.*`, `pace.swarm.*` | 3 candidates / 30 min, 6 workers / 20 min | Fan-out caps. |
-| `pace.trialLog` | `~/.claude/qstack/trial-log.tsv` | Where arena and swarm record what each run cost and found. |
+| `autonomy.selfAnswerSpecGates` | `false` | Answer large-tier spec grilling questions from code/docs within `pace.specGateRounds`. |
+| `autonomy.actOnReviewFindings` | `false` | Verify and fix `codex-review-*` findings automatically (never silently overriding settled decisions or unverifiable items). |
+| `autonomy.commitWhenVerified` | `false` | Run the ship skill automatically once work is verified. |
+| `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
+| `reviewers.codex.enabled` | `true` | Enable `codex-*` steps in `flow`. |
+| `reviewers.codex.reasoningEffort`, `timeoutSeconds`, `largeTimeoutSeconds` | `high`, `600`, `900` | Codex CLI invocation settings. |
+| `pace.specBudgetMinutes`, `pace.prBudgetMinutes` | `90`, `90` | Stage budget tripwires at which the agent stops and reports options. |
+| `pace.specGateRounds` | `2` | Maximum grilling rounds per spec gate. |
+| `pace.announceOverMinutes` | `20` | Announce expected finish time when launching runs longer than this. |
+| `pace.arena.*`, `pace.swarm.*`, `pace.trialLog` | 3 / 30m, 6 / 20m, `~/.claude/qstack/trial-log.tsv` | Fan-out caps and cost/outcome log path. |
 
-`rules/autonomy.md` has the exact behaviour of each switch, on and off. With every switch off, the
-agent still does all the work; it stops before each outward step and asks.
+Every autonomy switch defaults to `false` (the agent does the work, shows what it would do, and waits). See [`rules/autonomy.md`](rules/autonomy.md) for exact behaviour and holds.
 
-Example personal file (`<main checkout>/.claude/qstack.local.json`) for a developer who lets the agent
-run to a merged PR:
+Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged autonomy:
 
 ```json
 {
@@ -193,109 +324,139 @@ run to a merged PR:
 }
 ```
 
-## The `qstack` command
+---
 
-| Command | Output | Exit code |
+## The `qstack` CLI
+
+`bin/qstack` uses Python 3.9+ standard library only and runs safely in isolated mode (`python3 -I`).
+
+| Command | Purpose & Output | Exit code |
 |---|---|---|
-| `qstack config` | The merged configuration as JSON; warnings on stderr. | 0 |
-| `qstack get merge.anchorCheck` | One value (a string raw, anything else as JSON). `--lines` prints a list one item per line. | 1 when unset (`null`) or unknown |
-| `qstack sources` | Each layer's file and whether it was read. | 0 |
-| `qstack doctor` | One `OK` / `WARN` / `FAIL` line per check. | 1 on any `FAIL` |
-| `qstack init` | Writes the starter `.claude/qstack.json`. | 1 when the file exists |
-| `qstack worker-rules` | Renders the worker rules to `<git common dir>/qstack/worker-rules.md` (never tracked, shared by all worktrees) and prints that path. `--print` writes the text to stdout instead. | 0 |
-| `qstack session-context` | The always-on rules; empty outside an opted-in project. | 0 |
-| `qstack hold-check <pr>` | Each changed path (rename sources included) that matches `merge.holdPaths`. `--stdin` tests a list of paths instead. | 1 held, 2 no files listed, 0 clear |
-| `qstack merge-watch <pr>` | Waits for the PR's checks, then merges only when the gate passes and nothing holds the PR. Prints `MERGED <sha>`, `GREEN … - not merged: <why>` or `NOT MERGED - <why>` with the failing checks. `--no-merge` watches only; `--approved` stands for the developer's own word when `autonomy.mergeOnGreen` is off. | 0 merged or green, 1 not green |
-| `qstack board-sync [--issue <N>] [--pr <M>]` | Adds the issue and/or PR to the project board, sets `board.statusField` to `board.inProgress`, and ensures & assigns today's Sprint option (triple-guarded against partial GraphQL responses before mutating). | 0 synced or skipped, 1 failed |
-| `qstack pull-main` | Fast-forwards `repo.defaultBranch` in the main checkout safely (`git fetch origin` + `merge --ff-only`, or `fetch origin <default>:<default>` when on another branch). Skips dirty trees; leaves ahead or diverged branches untouched. | 0 synced/skipped, 1 failed |
-| `qstack task <list\|start\|status\|note\|done>` | Deterministic task management CLI backing `skills/task`: lists open `@me` issues by board Status, creates/reuses/adopts `<n>-<slug>` worktrees, prints status/ACs/spec/notes across paginated comments, updates status or appends `--milestone` notes, and verifies PRs + atomically archives work folders without overwriting. | 0 ok, 1 failed, 2 usage |
-| `qstack sprint-name` | Today's sprint name from `board.sprint` (`--date YYYY-MM-DD` for another day). | 1 when no sprint is configured |
-| `qstack worktree-leftovers <path>` | The ignored files in a worktree that are not regenerable, linked or copied per the `worktree` section. | 1 when there are any |
+| `qstack config` | Merged 4-layer configuration as JSON (warnings on stderr). | `0` |
+| `qstack get [--lines] <dotted.key>` | Print one value (`--lines` prints list elements one per line). | `0` ok, `1` unset/unknown, `2` usage |
+| `qstack sources` | Show every config layer path and whether it was read or absent. | `0` |
+| `qstack doctor` | Validate config paths, regexes, sprint format, skills, and CLIs. | `0` ok, `1` any `FAIL` |
+| `qstack init` | Write starter `.claude/qstack.json` (never overwrites). | `0` created, `1` exists |
+| `qstack worker-rules [--print]` | Render `<git common dir>/qstack/worker-rules.md` for subagents and print its path. | `0` ok, `1` not in git |
+| `qstack session-context` | Print compact SessionStart rules (empty outside opted-in repos). | `0` |
+| `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
+| `qstack merge-watch <pr> [--no-merge] [--approved]` | Wait for anchor + all checks, enforce holds/autonomy, fill self-approval CI line, merge. | `0` merged or green-held, `1` not green/failed |
+| `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
+| `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
+| `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
+| `qstack sprint-name [--date YYYY-MM-DD]` | Print today's (or given date's) Sprint name from `board.sprint`. | `0` ok, `1` unconfigured |
+| `qstack worktree-leftovers <path>` | List ignored files in a worktree not covered by `regenerable`, `linked`, or `copied`. | `0` clean, `1` leftovers, `2` error |
 
-## What `merge-watch` guarantees
+---
 
-The merge is one command, not prose a model re-types, so its rules hold whoever runs it:
+## Safety guarantees
 
-1. A conflicting PR is refused before watching: GitHub dispatches no workflow for it, so only
-   webhook checks would show and it would look green.
-2. It waits up to 5 minutes for `merge.anchorCheck` to register. Without an anchor configured it
-   requires at least one check.
-3. It never trusts the exit code of `gh pr checks --watch` (0 with a cancelled check): the gate is
-   the bucket of every check, `pass` or `skipping`.
-4. A green PR is merged only when `autonomy.mergeOnGreen` is on (or `--approved` was passed),
-   `merge.agentMerge` is not `never`, and no changed path, rename sources included, matches
-   `merge.holdPaths`. A PR whose files cannot be listed is not merged.
-5. A self-approval record gets its CI line before the merge.
-6. It merges with `--<merge.method> --delete-branch`, never `--auto`. When only the branch cleanup
-   fails (a worktree still holds the branch), it reports the merge as landed.
+Every destructive or external action is guarded in tested code (`tests/test_merge_watch.py`, `tests/test_board_and_task.py`, `tests/test_qstack.py`) rather than relying on model memory:
 
-`tests/test_merge_watch.py` covers each of these against a stand-in `gh`.
+### `merge-watch`
+1. **Refuses `CONFLICTING` PRs before watching** (GitHub dispatches no `pull_request` workflows on conflicts, so fast webhook checks would otherwise look green).
+2. **Waits up to 5 minutes for `merge.anchorCheck`** to register before evaluating greenness.
+3. **Never trusts `gh pr checks --watch`'s exit code** (which exits `0` on cancelled checks); gates strictly on every check bucket being `pass` or `skipping`.
+4. **Enforces holds mechanically:** checks `autonomy.mergeOnGreen` / `--approved`, `merge.agentMerge`, and `merge.holdPaths` across all changed files including rename sources (empty file list = held).
+5. **Completes high-risk self-approval CI lines** before merging (refuses if the record lacks its CI line).
+6. **Merges with `--<merge.method> --delete-branch`, never `--auto`.** Distinguishes local worktree branch-cleanup errors from failed merges so it never retries a landed merge.
 
-## What `board-sync`, `pull-main`, and `task` guarantee
+### `board-sync`
+1. **Read-only validation before any write.** Resolves the project (`gh project view` when explicit, avoiding `gh`'s 30-item cap), fetches all fields (auto-expanding past 30 fields), and runs the Sprint lookup + triple guard **before** executing `item-add`, `updateProjectV2Field`, or `item-edit`.
+2. **Triple-guarded Sprint creation.** Because `updateProjectV2Field` replaces the entire option list, `board-sync` verifies that the GraphQL `node` lookup returned a list, its count matches `field-list`, and every existing option `id` is preserved and non-empty. A partial or empty GraphQL response aborts with **zero board writes**. *(Caveat: GitHub's GraphQL API provides no server-side compare-and-swap token, so avoid parallel Sprint creations at sprint rollover or pre-create upcoming options.)*
 
-The other mechanical git/GitHub workflows are tested commands too, not multi-line prose snippets:
+### `pull-main`
+1. **Never uses `git pull`** (worktrees share one `FETCH_HEAD`) and **never resets, rebases, or force-updates**.
+2. **Fetches first and uses full refs** (`refs/remotes/origin/<default>`), preventing local branches named `origin/<default>` from shadowing the remote ref.
+3. **Protects ignored local files** with `git merge --ff-only --no-overwrite-ignore` (and skips dirty tracked trees; leaves ahead or diverged branches untouched and reported).
 
-1. **`board-sync` validates read-only first and triple-guards Sprint creation.** All project/field
-   lookups and the Sprint GraphQL guard run BEFORE any write (`item-add`, `updateProjectV2Field`,
-   `item-edit`). Before mutating, `board-sync` checks that the GraphQL lookup returned a list, that
-   its length equals `field-list`'s option count, and that every existing option `id` is preserved
-   and non-empty — a partial or empty response refuses with zero board writes. (Because GitHub's
-   `updateProjectV2Field` API has no server-side compare-and-swap token, avoid concurrent Sprint
-   creations at sprint rollover or pre-create upcoming Sprint options.)
-2. **`pull-main` never uses `git pull`, never resets, and protects ignored files.** It fetches
-   first, resolves `refs/remotes/origin/<default>` unambiguously, passes `--no-overwrite-ignore`
-   to `git merge --ff-only`, skips dirty trees, and leaves ahead or diverged default branches
-   untouched.
-3. **`task` parses flags strictly, scopes every `gh` call to `repo.slug`, and protects data.**
-   `argparse(..., allow_abbrev=False)` rejects abbreviated mutation flags and ensures boolean flags
-   never swallow positional text; every repo-scoped `gh` call passes `--repo`; board reads query
-   the exact configured `board.statusField` and project node ID via GraphQL; paginated comment
-   reads work without `--slurp` and reject non-array responses; `start` / `note` / `done` print the
-   resolved `#N <title>` before mutating; `done` verifies the PR actually belongs to the resolved
-   issue (and `--allow-merged` accepts a closed issue after `Closes #N`); and `done --archive`
-   rejects symlinks and uses a single-syscall exclusive directory rename (`renamex_np(RENAME_EXCL)`
-   on macOS, `renameat2(RENAME_NOREPLACE)` on Linux) so it never overwrites or splits a work folder.
+### `task` & `git-worktree`
+1. **Strict CLI parsing & repo scoping:** `argparse(..., allow_abbrev=False)` prevents abbreviated flags (`--arch`) and boolean flags (`--milestone`) from mis-parsing; every repo-scoped `gh` call passes `--repo <repo.slug>`.
+2. **Exact board reads:** queries the configured `board.statusField` and exact project node ID via GraphQL, distinguishing `No status` from `Not on the board` even when two projects share a title.
+3. **Safe worktree adoption & teardown:** desktop-app worktree adoption fast-forwards with `--no-overwrite-ignore` *before* renaming the branch; teardown scans separate `.claude/worktrees/*` so unarchived Claude Desktop sessions are never broken on disk, and record `head_sha` before removal so detached worktrees recover cleanly.
+4. **Verified PR close-out & atomic archive:** `task done` rejects mismatched cross-branch PRs, accepts closed issues under `--allow-merged` (normal after `Closes #N`), refuses symlinks, and uses a single-syscall exclusive directory rename (`renamex_np(RENAME_EXCL)` on macOS, `renameat2(RENAME_NOREPLACE)` on Linux) so it never splits or overwrites an existing archive directory.
+5. **Untrusted worktree protection:** `task status` skips running a `task.specStatusCommand` modified in a worktree relative to the main checkout unless `--trust-spec-command` is explicitly passed.
 
-`tests/test_board_and_task.py` covers each of these against real temporary git repositories and the
-stand-in `gh`.
+---
 
 ## Replacing the task or ship skill
 
-A project that keeps its own sets `task.skill` or `ship.skill` to that skill's bare name. `flow`
-expects:
+A project that keeps its own task or ship skill sets `task.skill` or `ship.skill` in `.claude/qstack.json` to that skill's bare name. `flow` expects:
 
-- **A task skill** with four subcommands: `start #n` (creates or reuses the issue's branch and
-  worktree and does the project's bookkeeping), `note` (posts the Done / Next / Blockers note to the
-  issue), `status` (reads the issue back), `done` (closes out the task once the PR is open).
-- **A ship skill** that commits with the project's convention, pushes, opens the PR from a body it
-  is handed, and leaves the merge to `qstack merge-watch`.
+- **A task skill** with `start #n`, `note`, `status`, and `done`.
+- **A ship skill** that commits with the project's convention, pushes, opens the PR from a handed body, and delegates merging to `qstack merge-watch`.
 
-`qstack doctor` warns when a configured skill is found only in the developer's own `~/.claude`
-(teammates would not have it).
+`qstack doctor` warns if a configured skill exists only under `~/.claude/` (teammates would not have it).
 
-## How the rules reach an agent
+---
 
-- **The main session** gets `rules/session.md` from the SessionStart hook, in an opted-in
-  repository only. It names `rules/pace.md` and `rules/autonomy.md` for the full text.
-- **A subagent** gets nothing automatically. The first line of every brief is
-  `Read <path printed by qstack worker-rules> before anything else.` The rendered file combines the
-  plugin's `rules/worker.md` with the project's `tests` and `shared.rules`.
-- **Codex** reads the repository's `AGENTS.md` on its own; the `codex-*` skills pass it the spec
-  paths and the project's test commands.
+## How rules reach an agent
 
-## Develop
+- **Main session:** `hooks/hooks.json` runs `qstack session-context` on `SessionStart` (`startup|clear|compact`) and injects `rules/session.md` (~2.4 KB) **only** inside repositories that have `.claude/qstack.json`. Outside opted-in repos it prints nothing.
+- **Subagents:** never inherit personal rules automatically. Every subagent brief starts with `Read <path printed by qstack worker-rules> before anything else.`, pointing to `<git common dir>/qstack/worker-rules.md` (rendered from `rules/worker.md` + `tests` + `shared.rules`, shared across all worktrees and never tracked).
+- **Codex:** reads the repository's `AGENTS.md` directly; `codex-*` skills pass the spec paths and project test commands explicitly.
+
+---
+
+## Repository layout & Development
+
+```text
+qstack/
+├── .claude-plugin/
+│   ├── plugin.json             # Plugin manifest (v0.4.0, MIT, zero external deps)
+│   └── marketplace.json        # Marketplace metadata
+├── bin/
+│   └── qstack                  # Python 3.9+ stdlib CLI
+├── defaults.json               # Layer-1 schema & default values
+├── hooks/hooks.json            # SessionStart hook -> qstack session-context
+├── rules/
+│   ├── session.md              # Compact always-on hook payload
+│   ├── pace.md                 # Incident-backed pace & budget rules
+│   ├── autonomy.md             # Autonomy switches & non-overridable holds
+│   └── worker.md               # Subagent worker-rules template
+├── skills/                     # 24 native skills (each with SKILL.md + companions)
+├── examples/dust-iq/           # Complete real-world team + personal config example
+├── tests/
+│   ├── fake_gh.py              # Strict stand-in `gh` CLI for deterministic testing
+│   ├── test_qstack.py          # Config layering, doctor, hold-check, skill self-checks
+│   ├── test_merge_watch.py     # Merge gate, anchor, holds, self-approval, sprint-name
+│   └── test_board_and_task.py  # board-sync, pull-main, task CLI against real git repos
+└── LICENSE                     # MIT + third-party notices
+```
+
+Run the full test suite and plugin validator before committing changes to `qstack`:
 
 ```bash
 python3 -m unittest discover -s tests -v
-```
-
-```bash
 claude plugin validate .
 ```
 
-Skill text refers to plugin files as `${CLAUDE_PLUGIN_ROOT}/...` (Claude Code substitutes it in
-skill bodies and hook commands). Text that is handed on to a subagent or to codex cannot use that
-variable: it gets an absolute path the calling skill fills in (`<WORKER_RULES>`, `{REFERENCES_DIR}`).
+> **Note on `${CLAUDE_PLUGIN_ROOT}`:** Claude Code expands `${CLAUDE_PLUGIN_ROOT}` in skill bodies and hook commands, but **not** inside prompts handed to subagents or `codex`. Always pass resolved absolute paths (`<WORKER_RULES>`, `{REFERENCES_DIR}`) to subagents and Codex.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `claude plugin marketplace add qinscode/qstack` fails | Private repo git auth not configured | Run `gh auth login` (or load an SSH key with no passphrase prompt) and verify read access to `qinscode/qstack`. |
+| `merge-watch` prints `anchor check '...' never registered` | Workflows didn't dispatch (billing, outage, conflict) or wrong check name | Check PR mergeability and GitHub Actions; verify `merge.anchorCheck` matches the exact check name from `gh pr checks <pr>`. |
+| `merge-watch` prints `GREEN - not merged: it changes paths...` | PR touched a path matching `merge.holdPaths` (including rename sources) | Expected safety hold — review and merge manually. |
+| `task done --allow-merged` fails after `merge-watch` deleted the worktree | Running inside a removed directory or from `main` without identifying the PR | Run from `cfg.repo.mainCheckout`: `qstack task done --issue <N> --allow-merged --pr <M> --archive`. |
+| `task status` says `skipped: task.specStatusCommand in this worktree differs` | Unreviewed branch changed `specStatusCommand` in `.claude/qstack.json` | Inspect the change first; pass `--trust-spec-command` if you trust it. |
+| `task start` warns `Local files NOT set up` | `worktree.localFilesScript` failed or missing on `origin/<default>` | Run `qstack:git-worktree` Step 2 on that worktree, then verify with Step 3. |
+| No `codex` CLI installed | `reviewers.codex.enabled` defaults to `true` | Set `"reviewers": { "codex": { "enabled": false } }` in `~/.claude/qstack.json`. |
+
+---
+
+## Release history
+
+- **`v0.4.0` (2026-11-24)** — Self-contained release: absorbed 14 engineering skills (`grilling`, `domain-modeling`, `to-spec`, `to-tickets`, `tdd`, `code-review`, `pr`, `implement-spec`, `triage`, `wayfinder`, `diagnosing-bugs`, `research`, `codebase-design`, `handoff`) natively wired to `.claude/qstack.json`; removed `qstack resolve`, `readThrough`, and the external `mattpocock-skills` dependency; added MIT `LICENSE`.
+- **`v0.3.0` (2026-11-24)** — Added deterministic `board-sync`, `pull-main`, and `task` (`list`/`start`/`status`/`note`/`done`) CLIs with full unit test coverage against real temporary git repos; hardened `merge.holdPaths` with `.agents/`; added `.claude/worktrees/` desktop-session protection to `git-worktree`.
+- **`v0.2.0` (2026-11-19)** — Added `git-commit`, `task`, `git-worktree` skills, `qstack merge-watch`, `sprint-name`, `worktree-leftovers`, and worktree fallback to main checkout config.
+- **`v0.1.0` (2026-11-19)** — Initial configurable `flow`, `codex-*`, `arena`, `swarm`, pace/autonomy/worker rules, and `bin/qstack` config engine.
+
+---
 
 ## Attribution
 
