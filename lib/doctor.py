@@ -1,15 +1,30 @@
 """Configuration and environment health checks (`qstack doctor`)."""
 
+import argparse
 import datetime
 import os
 import re
+import sys
 
 from lib.board import sprint_name
-from lib.common import PLUGIN_ROOT, TEAM_FILE, on_path
-from lib.reviewers import REVIEWER_BACKENDS, parse_reviewer_spec
+from lib.common import PLUGIN_ROOT, TEAM_FILE, on_path, run_cmd
+from lib.evidence import KIND_RE
+from lib.reviewers import REVIEWER_BACKENDS, parse_reviewer_spec, probe_reviewer
+from lib.worktree import parse_worktree_list_porcelain
 
 
-def cmd_doctor(cfg, _args):
+def cmd_doctor(cfg, args):
+    parser = argparse.ArgumentParser(prog="qstack doctor", allow_abbrev=False)
+    parser.add_argument("--probe", action="store_true", help="live-probe enabled default reviewers")
+    parser.add_argument("--probe-timeout", type=int, default=30, help="per-backend probe timeout seconds (default: 30)")
+    try:
+        ns = parser.parse_args(args)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+    if ns.probe_timeout < 5:
+        print("qstack: --probe-timeout must be at least 5 seconds", file=sys.stderr)
+        return 2
+
     results = []
 
     def add(level, text):
@@ -81,14 +96,20 @@ def cmd_doctor(cfg, _args):
     rev_cfg = data["reviewers"]
     default_specs = rev_cfg.get("default")
     default_backends = []
+    default_entries = {}
     if not isinstance(default_specs, list):
         add("FAIL", f"reviewers.default = {default_specs!r}: must be a list of reviewer specs")
     else:
         for raw in default_specs:
             try:
-                backend, _model = parse_reviewer_spec(raw)
+                backend, model_override = parse_reviewer_spec(raw)
                 if backend not in default_backends:
                     default_backends.append(backend)
+                    bcfg = rev_cfg.get(backend) or {}
+                    default_entries[backend] = {
+                        "backend": backend,
+                        "model": model_override if model_override is not None else bcfg.get("model"),
+                    }
             except ValueError as err:
                 add("FAIL", f"reviewers.default: {err}")
         if not default_specs:
@@ -100,6 +121,12 @@ def cmd_doctor(cfg, _args):
                 add("WARN", f"reviewer '{backend}' is in reviewers.default but reviewers.{backend}.enabled is false")
             elif on_path(meta["cli"]):
                 add("OK", f"reviewer '{backend}' ({meta['cli']} CLI) found")
+                if ns.probe:
+                    probe = probe_reviewer(default_entries[backend], timeout_seconds=ns.probe_timeout)
+                    if probe["ok"]:
+                        add("OK", f"reviewer '{backend}' live probe OK ({probe['latencyMs']}ms)")
+                    else:
+                        add("FAIL", f"reviewer '{backend}' live probe failed: {probe['error']}")
             else:
                 add("WARN", f"reviewer '{backend}' ({meta['cli']} CLI) not on PATH: peer-review-* skills will fail until installed or removed from reviewers.default")
         for backend, meta in REVIEWER_BACKENDS.items():
@@ -121,6 +148,26 @@ def cmd_doctor(cfg, _args):
             add("FAIL", f"merge.highRiskPaths: '{pattern}' is not a valid regular expression ({err})")
     if high_risk_patterns and not data["merge"].get("selfApproval"):
         add("WARN", "merge.highRiskPaths is set but merge.selfApproval is null: high-risk PRs will always hold")
+    req_evidence = data["merge"].get("requireEvidence")
+    if req_evidence is not None:
+        if not isinstance(req_evidence, list) or any(
+            not isinstance(k, str) or not KIND_RE.fullmatch(k.strip()) for k in req_evidence
+        ):
+            add("FAIL", f"merge.requireEvidence = {req_evidence!r}: must be a list of evidence kind strings (e.g. review, test)")
+        elif req_evidence:
+            add("OK", f"merge.requireEvidence = {', '.join(req_evidence)}")
+
+    if cfg.main_checkout:
+        wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=cfg.main_checkout)
+        if wt_out.returncode == 0:
+            real_main = os.path.realpath(cfg.main_checkout)
+            desktop_prefix = os.path.realpath(os.path.join(cfg.main_checkout, ".claude", "worktrees")) + os.sep
+            non_main = [w for w in parse_worktree_list_porcelain(wt_out.stdout) if os.path.realpath(w["path"]) != real_main]
+            if non_main:
+                desktop_n = sum(1 for w in non_main if os.path.realpath(w["path"]).startswith(desktop_prefix))
+                other_n = len(non_main) - desktop_n
+                hint = "; run `qstack worktree sweep` to inspect removable ones" if other_n else ""
+                add("OK", f"worktrees: {other_n} qstack/manual, {desktop_n} Desktop App{hint}")
 
     for level, text in results:
         print(f"{level:5} {text}")

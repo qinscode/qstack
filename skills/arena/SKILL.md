@@ -19,7 +19,7 @@ everywhere else stays one path and one review per PR.
 | Limit | Value | To exceed it |
 |---|---|---|
 | Candidates | `cfg.pace.arena.candidates` (default 3, minimum 2) | The developer names a number, at most `cfg.pace.arena.maxCandidates` (default 5) |
-| Judges | 1, codex, read-only | Never more |
+| Judges | 1, cross-vendor via `qstack reviewers`, read-only | Never more |
 | Fan-out budget | `cfg.pace.arena.budgetMinutes` (default 30) minutes from spawn to "all candidates back" | The developer names another budget |
 | Rounds | 1. No re-run of the whole arena | A re-run needs the developer's word |
 | Test runs | Candidates run only the check their brief names; the change's own test run happens once, in Verify | — |
@@ -42,9 +42,10 @@ Every candidate gets the same task text, so that text is the contract.
 2. **Write the rubric**: three to six criteria you can grade from the artifact, specific to this
    task ("handles a site with no data", "adds no new dependency", "the caller needs one call").
    The rubric is for the judge and for you. Candidates see only the task.
-3. **Pick the runners.** Three candidates on three models, so that they do not share one blind
-   spot: `model: "opus"`, `model: "sonnet"`, and one with `model` omitted (the session's model).
-   With two candidates, drop the `sonnet` seat. Repeat a model only when the developer asks.
+3. **Pick the runners.** Three candidates on distinct models so they do not share one blind
+   spot (for example in Claude Code: `model: "opus"`, `model: "sonnet"`, and default omitted;
+   in Codex or Antigravity, use the models supported by that host). With two candidates, keep two
+   distinct seats. Repeat a model only when the developer asks.
 4. **Commit or stash nothing for them.** A candidate worktree starts from a commit. If the task
    builds on uncommitted work, commit it on the task branch first and name that commit in the brief.
 
@@ -82,16 +83,25 @@ two usable candidates there is no arena: finish the task on the single path and 
 
 ## C. Cross-judge
 
-While you read the candidates yourself (phase D), one judge from another vendor scores them: codex,
-read-only, with the mechanics of the `codex-discuss` skill (plain `codex exec -s read-only`, the
-`perl -e 'alarm shift; exec @ARGV' 600` cap, `< /dev/null`, `-o <file>`, in the background; an
-empty output file is never a verdict). Give it the task text, the rubric, and each candidate by a
-neutral label (`candidate-1`, never the model name) with the path or `git diff <base>..<branch>`
-to read. Ask for a score per criterion per candidate, one line of reason each, and a recommended
-base.
+While you read the candidates yourself (phase D), one read-only cross-vendor judge scores them.
+Resolve the single judge via `qstack reviewers` (use `cfg.reviewers.default[0]` when cross-vendor
+for the host runtime, else `--select claude` or `--select antigravity` when running inside Codex,
+or `--select codex` otherwise):
 
-If codex fails at setup or hangs, retry once as that skill says, then skip the judge and say in
-the report that the pick had no cross-judge. The same when `cfg.reviewers.codex.enabled` is false.
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers [--select <backend>] --json
+```
+
+Invoke the resolved single backend in read-only mode using the exact command and waiting/triage
+rules in [../peer-review-code/backends.md](../peer-review-code/backends.md) (`qstack tree-snapshot`
+before/after whenever `readOnlySandbox` is false, `< /dev/null`, timeout cap, and empty `$OUT` is
+never a verdict). Give it the task text, the rubric, and each candidate by a neutral label
+(`candidate-1`, never the model name) with the path or `git diff <base>..<branch>` to read. Ask
+for a score per criterion per candidate, one line of reason each, and a recommended base.
+
+If `qstack reviewers` returns an empty list (`reviewers.default: []`) or errors (missing/disabled
+CLI), or if the single retry fails/hangs, skip the judge and say in the report that the pick had no
+cross-judge.
 
 The judge selects among candidates. It is not a review of the final change: a medium or large
 tier implementation still gets its one `peer-review-code` afterwards.

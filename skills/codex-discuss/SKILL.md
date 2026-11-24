@@ -29,9 +29,11 @@ own codex-* skills).
 
 ## Prerequisites
 
-- `codex` CLI installed (`which codex`). If missing, tell the user to install it and stop.
-- Default working dir is the current checkout's root (`git rev-parse --show-toplevel`); for a worktree target, Codex runs with `-C <worktree>`.
-- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess. The caps (`600` / `900` seconds here) and the effort (`high`) written below are the defaults of `cfg.reviewers.codex.timeoutSeconds`, `largeTimeoutSeconds` and `reasoningEffort`: use the configured values.
+- Default working dir is the current checkout's root (`git rev-parse --show-toplevel`); for a worktree target, run from `<worktree>` (`-C <worktree>` for Codex).
+- Resolve the backend CLI, model, timeout, and reasoning effort via `qstack reviewers`:
+  - Default Codex consult: `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select codex --json`
+  - Cross-vendor / multi-model one-shot consult (e.g. when running inside Codex or comparing `codex,claude,antigravity`): `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "<specs>" --json` and invoke non-Codex backends per [../peer-review-code/backends.md](../peer-review-code/backends.md) (including pre/post `qstack tree-snapshot` when `readOnlySandbox` is false).
+- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess. The defaults (`600` / `900` seconds, effort `high`) come from `qstack reviewers`.
 
 ## AGENTS.md awareness
 
@@ -90,14 +92,13 @@ that), and never invent details (drop the section instead):
   `peer-review-code` → Step 2, so Codex knows intent. Optional.
 - **QUESTIONS** — the specific things you want answered, if you can pin them down. Optional.
 
-### 4. Decide model and reasoning effort
+### 4. Resolve backend, model, and reasoning effort
 
-Discussion rewards strong reasoning. Default to the user's codex model with
-`-c model_reasoning_effort="high"`. Model availability depends on their
-`~/.codex/config.toml` — don't hardcode a model name; if the user wants a
-specific one (or wants to compare several models' opinions, like `codex-debug`'s
-fan-out), pass `-m <model>` and run one background task per model with the same
-prompt and per-model output files.
+Resolve via `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select codex --json` (or
+`--select "<backends>"` for cross-vendor / multi-model one-shot consults). When `model` is `null`,
+inherit the user's CLI default (`~/.codex/config.toml` for Codex) — don't hardcode a model name; if
+the user wants specific model(s), pass `<backend>:<model>` to `--select` (e.g. `--select codex:o3,claude:opus`)
+and run one background task per resolved entry with the same prompt and isolated output files.
 
 ### 5. Run Codex (read-only, background)
 
@@ -170,9 +171,10 @@ PROMPT
 
 Prefer the explicit `$SESSION_ID` over `resume --last`: `--last` grabs the newest
 session in the cwd across ALL codex uses, so an interleaved codex-debug/review
-steals it. `resume`'s sandbox is config-set (not enforced by `-s`), so treat
-read-only as belt-and-suspenders backed by the prompt's no-edit rule and verify
-the tree stayed clean afterward (`git -C "$DIR" status --porcelain`).
+steals it. `resume`'s sandbox is config-set (not enforced by `-s`), so capture
+`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR"` before and after
+to verify the tree stayed clean afterward. For shared waiting and capped-run rules see
+[../peer-review-code/backends.md](../peer-review-code/backends.md).
 
 Tell the user what was launched (topic, checkout, mode, output path) and that the
 opinion will surface when ready — then yield the foreground.

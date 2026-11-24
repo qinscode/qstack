@@ -7,6 +7,8 @@ import sys
 import tempfile
 
 from lib.common import gh_json, snooze
+from lib.events import emit_event
+from lib.evidence import check_evidence
 
 
 def held_paths(paths, patterns):
@@ -88,8 +90,19 @@ def cmd_merge_watch(cfg, args):
         print("usage: qstack merge-watch <pr-number> [--no-merge] [--approved]", file=sys.stderr)
         return 2
     n = numbers[0]
+    pr_int = int(n)
     merge_cfg = cfg.data["merge"]
     anchor = merge_cfg.get("anchorCheck")
+
+    def log_outcome(outcome, head_oid="", reasons=None, why=None, merge_sha=None):
+        emit_event(cfg, "merge_watch.result", {
+            "pr": pr_int,
+            "outcome": outcome,
+            "headOid": head_oid or None,
+            "reasons": list(reasons) if reasons else [],
+            "why": why,
+            "mergeSha": merge_sha,
+        })
 
     # 1. A conflicting PR dispatches no pull_request workflow, so only webhook checks would ever
     #    show and it would look green. Refuse before watching. Also pin headRefOid so a concurrent
@@ -98,24 +111,33 @@ def cmd_merge_watch(cfg, args):
     for _ in range(10):
         view = gh_json(["pr", "view", n, "--json", "mergeable,mergeStateStatus,state,headRefOid"])
         if view is None:
-            print("NOT MERGED - could not read the PR (gh failed; check `gh auth status`)")
+            why = "could not read the PR (gh failed; check `gh auth status`)"
+            print(f"NOT MERGED - {why}")
+            log_outcome("failed", why=why)
             return 1
         if view.get("state") != "OPEN":
-            print(f"NOT MERGED - the PR is {view.get('state')}")
+            why = f"the PR is {view.get('state')}"
+            print(f"NOT MERGED - {why}")
+            log_outcome("failed", why=why)
             return 1
         if view.get("mergeable") != "UNKNOWN":
             break
         snooze(30)
     if view.get("mergeable") == "CONFLICTING":
-        print("NOT MERGED - CONFLICTING: merge the default branch into the PR branch, resolve, push, then run this again. "
-              "Close/reopen or an empty commit does not dispatch the workflows.")
+        why = "CONFLICTING: merge the default branch into the PR branch, resolve, push, then run this again. Close/reopen or an empty commit does not dispatch the workflows."
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", why="CONFLICTING")
         return 1
     if view.get("mergeable") == "UNKNOWN":
-        print("NOT MERGED - GitHub still reports mergeable=UNKNOWN after 5 minutes")
+        why = "GitHub still reports mergeable=UNKNOWN after 5 minutes"
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", why=why)
         return 1
     head_oid = (view.get("headRefOid") or "").strip()
     if not head_oid:
-        print("NOT MERGED - could not determine the PR's head commit SHA")
+        why = "could not determine the PR's head commit SHA"
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", why=why)
         return 1
 
     def checks():
@@ -155,19 +177,24 @@ def cmd_merge_watch(cfg, args):
         print(f"NOT MERGED - {why} ({tally}):")
         for c in bad:
             print(f"{c.get('bucket')}\t{c.get('name')}\t{c.get('link')}")
+        log_outcome("failed", head_oid=head_oid, why=why)
         return 1
 
     # 4b. Re-verify head SHA did not move while watching checks (catches concurrent pushes before
     #     editing any self-approval body or attempting the merge).
     latest_head = ((gh_json(["pr", "view", n, "--json", "headRefOid"]) or {}).get("headRefOid") or "").strip()
     if not latest_head:
-        print("NOT MERGED - could not re-verify the PR's head commit SHA after checks settled")
+        why = "could not re-verify the PR's head commit SHA after checks settled"
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", head_oid=head_oid, why=why)
         return 1
     if latest_head != head_oid:
-        print(f"NOT MERGED - PR head changed while watching checks ({head_oid} -> {latest_head}); re-run merge-watch")
+        why = f"PR head changed while watching checks ({head_oid} -> {latest_head}); re-run merge-watch"
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", head_oid=head_oid, why="PR head changed while watching checks")
         return 1
 
-    # 5. Green. Merge only when the configuration and the holds allow it.
+    # 5. Green. Merge only when the configuration, evidence, and holds allow it.
     reasons = []
     if "--no-merge" in flags:
         reasons.append("--no-merge was passed")
@@ -175,6 +202,15 @@ def cmd_merge_watch(cfg, args):
         reasons.append("merge.agentMerge is 'never' for this project")
     elif not cfg.data["autonomy"].get("mergeOnGreen") and "--approved" not in flags:
         reasons.append("autonomy.mergeOnGreen is off")
+    req_evidence = merge_cfg.get("requireEvidence") or []
+    if req_evidence:
+        ev_res = check_evidence(cfg, sha=head_oid, required=req_evidence)
+        if not ev_res["ok"]:
+            unmet = [*ev_res["missing"], *(f"{k}=fail" for k in ev_res["failed"])]
+            reasons.append(
+                f"missing required evidence for {head_oid[:12]}: {', '.join(unmet)} "
+                "(record with 'qstack evidence record')"
+            )
     paths = pr_paths(cfg, n)
     if not paths:
         reasons.append("the PR's changed files could not be listed, so the hold check did not run")
@@ -204,6 +240,7 @@ def cmd_merge_watch(cfg, args):
                 )
     if reasons:
         print(f"GREEN ({tally}) - not merged: " + "; ".join(reasons))
+        log_outcome("held", head_oid=head_oid, reasons=reasons)
         return 0
 
     # 6. A self-approval record gets its CI line before the merge; one that cannot be completed refuses.
@@ -211,7 +248,9 @@ def cmd_merge_watch(cfg, args):
         line = f"{record['ciLinePrefix']} every check pass or skipping ({tally}), read from `gh pr checks` before the merge."
         new_body, count = re.subn(r"(?m)^" + re.escape(record["ciLinePrefix"]) + r".*$", lambda _m: line, body, count=1)
         if count != 1:
-            print(f"NOT MERGED - the self-approval record has no '{record['ciLinePrefix']}' line to fill in")
+            why = f"the self-approval record has no '{record['ciLinePrefix']}' line to fill in"
+            print(f"NOT MERGED - {why}")
+            log_outcome("failed", head_oid=head_oid, why=why)
             return 1
         tmp_path = None
         try:
@@ -223,7 +262,9 @@ def cmd_merge_watch(cfg, args):
             if tmp_path and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
         if edited.returncode != 0:
-            print("NOT MERGED - could not write the CI result into the self-approval record: " + edited.stderr.strip())
+            why = "could not write the CI result into the self-approval record: " + edited.stderr.strip()
+            print(f"NOT MERGED - {why}")
+            log_outcome("failed", head_oid=head_oid, why="could not write self-approval CI line")
             return 1
 
     # 7. Merge. Never --auto: without required status checks on the target branch it merges at once with checks pending.
@@ -235,10 +276,14 @@ def cmd_merge_watch(cfg, args):
     )
     after = gh_json(["pr", "view", n, "--json", "state,mergeCommit"]) or {}
     if after.get("state") == "MERGED":
-        print(f"MERGED {(after.get('mergeCommit') or {}).get('oid', '')} ({tally})")
+        merge_sha = (after.get("mergeCommit") or {}).get("oid", "")
+        print(f"MERGED {merge_sha} ({tally})")
         if merged.returncode != 0:
             # --delete-branch fails when a worktree still holds the branch; the merge has landed.
             print("The merge landed; only the local branch cleanup failed. Do not re-run the merge. " + merged.stderr.strip())
+        log_outcome("merged", head_oid=head_oid, merge_sha=merge_sha)
         return 0
-    print("NOT MERGED - `gh pr merge` failed: " + (merged.stderr.strip() or merged.stdout.strip()))
+    why = "`gh pr merge` failed: " + (merged.stderr.strip() or merged.stdout.strip())
+    print(f"NOT MERGED - {why}")
+    log_outcome("failed", head_oid=head_oid, why="`gh pr merge` failed")
     return 1

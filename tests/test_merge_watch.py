@@ -255,6 +255,42 @@ class MergeWatchTest(unittest.TestCase):
         self.assertIn("merge.selfApproval is not configured", out.stdout)
         self.assertEqual(self.merge_calls(), [])
 
+    def test_require_evidence_holds_until_matching_head_passes(self):
+        team = {"requireEvidence": ["review", "test"]}
+        # Missing evidence for PR head deadbeef1111 holds cleanly.
+        out = self.watch({"checks": GREEN, "view": {"headRefOid": "deadbeef1111"}}, team=team)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("GREEN", out.stdout)
+        self.assertIn("missing required evidence for deadbeef1111: review, test", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+        env = dict(os.environ, HOME=self.home)
+        rec = lambda args: subprocess.run(
+            [sys.executable, "-I", QSTACK, "evidence", "record", *args],
+            cwd=self.repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        # Stale SHA does not unblock deadbeef1111.
+        rec(["--sha", "aaaa1111", "--kind", "review", "--summary", "ok"])
+        rec(["--sha", "aaaa1111", "--kind", "test", "--summary", "ok"])
+        # Latest failed test for deadbeef1111 still holds.
+        rec(["--sha", "deadbeef1111", "--kind", "review", "--summary", "lgtm"])
+        rec(["--sha", "deadbeef1111", "--kind", "test", "--status", "fail", "--summary", "unit failed"])
+        out = self.watch({"checks": GREEN, "view": {"headRefOid": "deadbeef1111"}}, team=team)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("test=fail", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+        # Recording a fresh pass for test on deadbeef1111 satisfies the gate and merges.
+        rec(["--sha", "deadbeef1111", "--kind", "test", "--status", "pass", "--summary", "unit passed"])
+        out = self.watch({"checks": GREEN, "view": {"headRefOid": "deadbeef1111"}}, team=team)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("MERGED", out.stdout)
+        self.assertEqual(len(self.merge_calls()), 1)
+
 
 class SprintNameTest(unittest.TestCase):
     def name(self, day, **over):

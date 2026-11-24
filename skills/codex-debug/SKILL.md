@@ -24,9 +24,9 @@ Dispatch Codex to independently investigate a bug and return a root-cause report
 
 ## Prerequisites
 
-- `codex` CLI installed (`which codex`). If missing, tell the user to install it and stop.
+- Resolve backend availability, model, timeout, and reasoning effort via `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select codex --large --json`. Codex (`-s workspace-write`) is the default live-repro debugger; for read-only multi-vendor second opinions (no test/build edits needed), resolve additional backends via `--select codex,claude` or `antigravity` and invoke per [../peer-review-code/backends.md](../peer-review-code/backends.md).
 - Default target checkout is cwd (`git rev-parse --show-toplevel`); for a worktree target, Codex runs with `-C <worktree>`. Never run `-s workspace-write` against `cfg.repo.mainCheckout` (isolate writable runs in an existing or disposable worktree per Step 1 / Step 3).
-- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess. The caps (`1800` seconds for a debug run, `600` / `900` for a review) and the effort (`high`) written below are the defaults of `cfg.reviewers.codex.timeoutSeconds`, `largeTimeoutSeconds` and `reasoningEffort`: use the configured values.
+- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess. The debug cap is `1800`s (or `max(1800, resolved.timeoutSeconds)` from `qstack reviewers --large`).
 
 ## AGENTS.md + worktree awareness (debug often runs IN a worktree)
 
@@ -78,10 +78,7 @@ Build these pieces for the prompt template. Take what the user gave; fill gaps w
 
 ### 3. Decide models and sandbox extras
 
-**Models.** Default: one run on the model set in `~/.codex/config.toml` — do NOT pass `-m`; pin only the reasoning effort (`-c model_reasoning_effort="high"`). A hardcoded model goes stale (a model the account cannot use fails with `400 … model is not supported`), so the developer's config choice is the source of truth. Fan out to multiple models when the user asks ("用不同模型诊断") or a first diagnosis failed to hold up:
-
-- Ask the user which models to use if they haven't named them — model availability depends on their codex provider config (`~/.codex/config.toml`); do not hardcode or guess model names.
-- One background `codex exec` per model, identical prompt, per-model output file. 2–3 models is the sweet spot; they run concurrently and independently.
+**Models & backends.** Resolve via `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select codex --large --json` (do NOT hardcode or pass `-m` unless configured or requested — hardcoded models fail with `400`). To fan out ("用不同模型诊断" or cross-vendor opinions), pass `--select "codex:<m1>,codex:<m2>"` or add `claude` / `antigravity` (read-only static diagnosis via [../peer-review-code/backends.md](../peer-review-code/backends.md)): one background task per resolved entry, identical prompt, separate `RUN_DIR`.
 
 **Sandbox.** Base invocation is `-s workspace-write` (only against a non-main worktree or disposable `$DEBUG_WT` — never against `cfg.repo.mainCheckout`) so Codex can run tests/builds (they write `bin/obj`, node caches, etc.). Opt-ins:
 
@@ -144,7 +141,7 @@ diff -u "$RUN_DIR/tree-before.txt" "$RUN_DIR/tree-after.txt"
 
 If Codex left edits or new untracked files behind, show the user the diff and revert the leftovers (`git -C "$DIR" checkout -- <files>`, remove untracked debris) — its edits are never the deliverable. With multiple runs against the same `<DIR>`, do this once after the last one finishes. If an output file is empty, read that run's `$LOG` before concluding anything: `UserPromptSubmit Blocked` → a stale project hook in `.codex/hooks.json`; `code-mode host is disabled` → someone passed `features.code_mode_host=false`; tool calls and narrative but no report → it hit the cap while working (harvest the partial diagnosis from `$LOG`, see `peer-review-code/backends.md`'s capped-run triage). Never report "nothing found".
 
-If you created a disposable `$DEBUG_WT` in Step 1: once `diff -u` is clean (or leftovers are intentionally reverted), check ignored build outputs with `qstack worktree-leftovers "$DEBUG_WT"`, unlink any Step 2 symlinks and clean ignored files (`git -C "$DEBUG_WT" clean -fdX` per `qstack:git-worktree` Step 4a–4b), then remove it with `git worktree remove "$DEBUG_WT"` (never `--force`; report if anything unexpected prevents safe removal).
+If you created a disposable `$DEBUG_WT` in Step 1: once `diff -u` is clean (or leftovers are intentionally reverted), check ignored build outputs with `qstack worktree-leftovers "$DEBUG_WT"`, unlink any Step 2 symlinks and clean ignored files (`git -C "$DEBUG_WT" clean -fdX` per `qstack:git-worktree` Step 4a–4b), then remove it with `git worktree remove "$DEBUG_WT"` (never `--force`; report if anything unexpected prevents safe removal). Or run `qstack worktree sweep --apply` once ready if cleaning multiple merged/clean worktrees.
 
 > Multi-model caveat: parallel runs share the same working tree. That's fine for read/analyze and for repros that only write build artifacts, but if the repro itself mutates tracked files, run models sequentially or accept the noise — don't create extra worktrees just for this unless the user asks.
 

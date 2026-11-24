@@ -13,10 +13,16 @@ Usage (run from any checkout or worktree of the project):
                                 the always-on rules a SessionStart hook injects
   qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]
                                 install a ~/.local/bin/qstack shim and wire Codex SessionStart hook
+  qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--no-shim] [--no-hooks] [--dry-run]
+                                generate live Antigravity skill wrappers and wire .agents/hooks.json
   qstack hold-check <pr>        does this PR touch a path the agent must not merge? exit 1 = held
   qstack merge-watch <pr>       wait for the PR's checks, then merge only when the gate and the
                                 configuration allow it; --no-merge watches only; --approved stands
                                 for the developer's own word when autonomy.mergeOnGreen is off
+  qstack evidence <record|list|check> [...]
+                                SHA-bound verification evidence ledger for HEAD / PR commits
+  qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
+                                summarize workflow events and arena/swarm trials
   qstack board-sync [--issue <N>] [--pr <M>]
                                 add issue/PR to the project board, set Status, ensure and set the
                                 active Sprint (triple-guarded against partial GraphQL responses)
@@ -31,6 +37,8 @@ Usage (run from any checkout or worktree of the project):
   qstack worktree-leftovers <path>
                                 ignored files in a worktree that are NOT regenerable per the
                                 worktree section; exit 1 when there are any (do not remove it)
+  qstack worktree sweep [--apply] [--no-fetch] [--json]
+                                classify linked worktrees and safely tear down REMOVABLE ones
 
 Layers, later wins:
   1. <plugin>/defaults.json
@@ -50,7 +58,7 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if PLUGIN_ROOT not in sys.path:
     sys.path.insert(0, PLUGIN_ROOT)
 
-from lib.adapters import cmd_session_context, cmd_setup_codex  # noqa: E402
+from lib.adapters import cmd_session_context, cmd_setup_codex, cmd_sync_antigravity  # noqa: E402
 from lib.board import cmd_board_sync, cmd_sprint_name, sprint_name  # noqa: E402,F401 (sprint_name imported by tests)
 from lib.config import (  # noqa: E402
     Config,
@@ -61,12 +69,14 @@ from lib.config import (  # noqa: E402
     cmd_worker_rules,
 )
 from lib.doctor import cmd_doctor  # noqa: E402
+from lib.events import cmd_stats  # noqa: E402
+from lib.evidence import cmd_evidence  # noqa: E402
 from lib.merge import cmd_hold_check, cmd_merge_watch  # noqa: E402
 from lib.pull_main import cmd_pull_main  # noqa: E402
 from lib.reviewers import cmd_reviewers  # noqa: E402
 from lib.task import cmd_task  # noqa: E402
 from lib.tree import cmd_tree_snapshot  # noqa: E402
-from lib.worktree import cmd_worktree_leftovers  # noqa: E402
+from lib.worktree import cmd_worktree, cmd_worktree_leftovers  # noqa: E402
 
 COMMANDS = {
     "config": cmd_config,
@@ -77,8 +87,11 @@ COMMANDS = {
     "worker-rules": cmd_worker_rules,
     "session-context": cmd_session_context,
     "setup-codex": cmd_setup_codex,
+    "sync-antigravity": cmd_sync_antigravity,
     "hold-check": cmd_hold_check,
     "merge-watch": cmd_merge_watch,
+    "evidence": cmd_evidence,
+    "stats": cmd_stats,
     "board-sync": cmd_board_sync,
     "pull-main": cmd_pull_main,
     "task": cmd_task,
@@ -86,6 +99,7 @@ COMMANDS = {
     "sprint-name": cmd_sprint_name,
     "tree-snapshot": cmd_tree_snapshot,
     "worktree-leftovers": cmd_worktree_leftovers,
+    "worktree": cmd_worktree,
 }
 
 

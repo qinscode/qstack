@@ -7,6 +7,7 @@ import re
 import sys
 
 from lib.common import must_run, parse_positive_int
+from lib.events import emit_event
 
 
 def sprint_name(sprint, day):
@@ -332,6 +333,13 @@ def cmd_board_sync(cfg, args):
             f"Board: #{board['number']} {board['title']} | Status: {status_opt['name']} "
             f"| Sprint: {target_sprint or '(none)'}{suffix}"
         )
+        emit_event(cfg, "board.sync", {
+            "issue": issue_num,
+            "pr": pr_num,
+            "board": board["number"],
+            "sprint": target_sprint,
+            "sprintCreated": sprint_created,
+        })
         return 0
     except (RuntimeError, ValueError, KeyError) as err:
         print(f"qstack: {err}", file=sys.stderr)

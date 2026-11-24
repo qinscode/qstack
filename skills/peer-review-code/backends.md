@@ -97,7 +97,7 @@ perl -e 'alarm shift; exec @ARGV' "$CAP" codex exec -s read-only --color never \
   --disallowedTools "Edit,Write,NotebookEdit" \
   --allowedTools "Read,Glob,Grep,Bash(git status*),Bash(git diff*),Bash(git show*),Bash(git log*),Bash(rg *)" \
   ${MODEL:+--model "$MODEL"} --effort "$EFFORT" \
-  "$(cat "$PROMPT_FILE")" < /dev/null > "$OUT" 2> "$LOG")
+  -- "$(cat "$PROMPT_FILE")" < /dev/null > "$OUT" 2> "$LOG")
 ```
 
 **Non-negotiable `claude` rules:**

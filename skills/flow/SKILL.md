@@ -164,7 +164,7 @@ one flow run per sub-issue, in blocker order.
      in one of `cfg.spec.acceptanceIdFormats`.
   3. Run the targeted tests for every touched project (`cfg.tests.targeted`) plus the cheap gates
      (`cfg.tests.gates`) once after the last edit, and never a command in `cfg.tests.never`: CI
-     runs the whole suites.
+     runs the whole suites. Record test evidence on the resulting commit (`qstack evidence record --kind test --command "<cmd>" --summary "<result>"`).
   4. Give `qstack:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec files
      from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards` and
      spec alignment); do not add extra reviewer or lens agents beyond this and step F's
@@ -179,7 +179,9 @@ one flow run per sub-issue, in blocker order.
 
 Run it over the branch against `origin/<cfg.repo.defaultBranch>`, with the spec files from step B
 as its requirements. It handles its findings per `cfg.autonomy.actOnReviewFindings`
-(`rules/autonomy.md`); after any fixes, re-run the build and the affected tests once.
+(`rules/autonomy.md`); after any fixes, re-run the build and the affected tests once and re-record
+SHA-bound evidence (`qstack evidence record --kind test ...` and `qstack evidence record --kind review ...`)
+if any fix commits moved `HEAD` (so `merge.requireEvidence` stays bound to the pushed commit).
 
 ### G. Reconcile (large)
 

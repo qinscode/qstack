@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.7.0` (2026-11-24) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.8.0` (2026-11-24) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -78,7 +78,7 @@ flowchart LR
 
 ## Requirements
 
-- **Claude Code** or **Codex CLI / Desktop** with plugin support (Claude plugins do not load in `claude.ai/code` cloud sessions or WSL sessions of the desktop app).
+- **Claude Code**, **Codex CLI / Desktop**, or **Antigravity** (Claude plugins do not load in `claude.ai/code` cloud sessions or WSL sessions of the desktop app).
 - **`git`**, **`gh`** (authenticated via `gh auth login`; `2.45+` recommended for GitHub Projects v2 and `subIssuesSummary`), and **`python3` 3.9+** (standard library only — no `pip install` or `venv`).
 - **Zero external plugin dependencies** — install `qstack` alone.
 - **Optional: `codex`, `agy` (Antigravity CLI), and/or `claude`** for `peer-review-code`, `peer-review-prd`, `codex-discuss`, and `codex-debug`. Configure which reviewer(s) run by default via `reviewers.default` (default `["codex"]`; set `["claude"]`, `["antigravity"]`, `["codex", "claude"]`, or `[]` to disable).
@@ -141,6 +141,14 @@ python3 -I ~/.codex/plugins/cache/qstack/qstack/*/bin/qstack setup-codex
 ```
 
 `qstack setup-codex` creates a stable `~/.local/bin/qstack` shim and idempotently registers `qstack session-context --runtime codex --format codex-hook` in `~/.codex/hooks.json` (preserving existing hooks). When running inside Codex as the main runtime, prefer `--select claude` or `--select antigravity` (or set `reviewers.default` in personal config) so peer review stays cross-vendor.
+
+### Install / Sync on Antigravity
+
+Generate live `.agents/skills/` wrappers for the 18 model-invocable skills (automatically skipping and cleaning the 6 `disable-model-invocation: true` outward-writing skills because Antigravity has no invocation lock yet) and idempotently wire `qstack` into `.agents/hooks.json`:
+
+```bash
+python3 -I ~/.claude/plugins/cache/qstack/qstack/*/bin/qstack sync-antigravity --repo /path/to/repo
+```
 
 ---
 
@@ -307,6 +315,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `tests.targeted`, `tests.gates`, `tests.never`, `tests.wholeProjectWhen` | Targeted test commands, cheap lint/typecheck gates, forbidden whole-repo commands, and exceptions. Rendered into worker rules. | see [`examples/dust-iq/qstack.json`](examples/dust-iq/qstack.json) |
 | `merge.method`, `merge.anchorCheck`, `merge.agentMerge` | `merge`/`squash`/`rebase`; CI check that must register before green; `allowed` or `never`. | `"merge"`, `"semgrep/ci"`, `"allowed"` |
 | `merge.holdPaths`, `merge.highRiskPaths` | Python regexes for paths held unconditionally vs paths requiring a populated `merge.selfApproval` record before merge (rename sources included). | `["^\\.claude/", "^\\.agents/"]`, `["^\\.github/"]` |
+| `merge.requireEvidence` | Required SHA-bound `qstack evidence` kinds (`review`, `test`, …) checked against `headRefOid` by `merge-watch` (`[]` disables). | `["review", "test"]` |
 | `merge.selfApproval`, `merge.notes` | Optional `{heading, ciLinePrefix, statementLinePrefix}` filled & verified by `merge-watch`; repo merge rules. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**", "statementLinePrefix": "- **Author's statement:**"}` |
 | `shared.rules` | Shared-resource safety rules (shared test DB, read-only prod) rendered into every subagent's worker rules. | `"Production is read-only."` |
 
@@ -325,7 +334,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `pace.specBudgetMinutes`, `pace.prBudgetMinutes` | `90`, `90` | Stage budget tripwires at which the agent stops and reports options. |
 | `pace.specGateRounds` | `2` | Maximum grilling rounds per spec gate. |
 | `pace.announceOverMinutes` | `20` | Announce expected finish time when launching runs longer than this. |
-| `pace.arena.*`, `pace.swarm.*`, `pace.trialLog` | 3 / 30m, 6 / 20m, `~/.claude/qstack/trial-log.tsv` | Fan-out caps and cost/outcome log path. |
+| `pace.arena.*`, `pace.swarm.*`, `pace.trialLog`, `pace.eventLog` | 3 / 30m, 6 / 20m, `~/.claude/qstack/trial-log.tsv`, `~/.claude/qstack/events.jsonl` | Fan-out caps, trial log, and append-only telemetry event log path (`QSTACK_EVENT_LOG` overrides). |
 
 Every autonomy switch defaults to `false` (the agent does the work, shows what it would do, and waits). See [`rules/autonomy.md`](rules/autonomy.md) for exact behaviour and holds.
 
@@ -354,20 +363,24 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack config` | Merged 4-layer configuration as JSON (warnings on stderr). | `0` |
 | `qstack get [--lines] <dotted.key>` | Print one value (`--lines` prints list elements one per line). | `0` ok, `1` unset/unknown, `2` usage |
 | `qstack sources` | Show every config layer path and whether it was read or absent. | `0` |
-| `qstack doctor` | Validate config paths, regexes, sprint format, skills, and CLIs. | `0` ok, `1` any `FAIL` |
+| `qstack doctor [--probe] [--probe-timeout S]` | Validate config paths, regexes, sprint format, skills, CLIs, and worktrees (`--probe` live-tests default reviewers). | `0` ok, `1` any `FAIL` |
 | `qstack init` | Write starter `.claude/qstack.json` (never overwrites). | `0` created, `1` exists |
 | `qstack worker-rules [--print]` | Render `<git common dir>/qstack/worker-rules.md` for subagents and print its path. | `0` ok, `1` not in git |
-| `qstack session-context [--runtime claude\|codex] [--format text\|codex-hook]` | Emit compact SessionStart rules (`codex` runtime appends `rules/codex.md`; `codex-hook` reads stdin `cwd` and emits Codex hook JSON). | `0` |
+| `qstack session-context [--runtime claude\|codex\|antigravity] [--format text\|codex-hook\|antigravity-hook]` | Emit compact SessionStart rules (`codex` / `antigravity` append runtime adapters and emit hook JSON). | `0` |
 | `qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]` | Install `~/.local/bin/qstack` shim and idempotently register `SessionStart` in `~/.codex/hooks.json`. | `0` ok, `1` error |
+| `qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--no-shim] [--no-hooks] [--dry-run]` | Sync live `.agents/skills/` wrappers (omitting locked skills) and `.agents/hooks.json`. | `0` ok, `1` error |
 | `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
-| `qstack merge-watch <pr> [--no-merge] [--approved]` | Wait for anchor + all checks, enforce holds/high-risk self-approval/autonomy, fill self-approval CI line, merge. | `0` merged or green-held, `1` not green/failed |
+| `qstack merge-watch <pr> [--no-merge] [--approved]` | Wait for anchor + all checks, enforce holds/evidence/high-risk self-approval/autonomy, fill self-approval CI line, merge. | `0` merged or green-held, `1` not green/failed |
+| `qstack evidence <record\|list\|check> [...]` | Record, list, or verify SHA-bound verification evidence (`review`, `test`, `build`, `verify`). | `0` ok, `1` missing/failed, `2` usage |
+| `qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]` | Summarize append-only workflow events (`events.jsonl`) and arena/swarm trials (`trial-log.tsv`). | `0` ok, `2` usage |
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
-| `qstack reviewers [--select <spec>[,...]] [--large] [--json]` | Resolve configured or ad-hoc peer reviewers (`codex`, `antigravity`, `claude`, `<backend>:<model>`) and check CLI availability. | `0` ok, `1` unavailable/disabled, `2` invalid spec |
+| `qstack reviewers [--select <spec>[,...]] [--large] [--probe] [--probe-timeout S] [--json]` | Resolve peer reviewers (`codex`, `antigravity`, `claude`, `<backend>:<model>`), check `PATH`, and optionally live-probe (`--probe`). | `0` ok, `1` unavailable/failed, `2` invalid spec |
 | `qstack sprint-name [--date YYYY-MM-DD]` | Print today's (or given date's) Sprint name from `board.sprint`. | `0` ok, `1` unconfigured |
 | `qstack tree-snapshot [path]` | Print a SHA-256 snapshot of staged/unstaged diffs and untracked files for pre/post clean-tree verification. | `0` ok, `2` error |
 | `qstack worktree-leftovers <path>` | List ignored files in a worktree not covered by `regenerable`, `linked`, or `copied`. | `0` clean, `1` leftovers, `2` error |
+| `qstack worktree sweep [--apply] [--no-fetch] [--json]` | Classify all linked worktrees (`REMOVABLE`, `KEEP`, `DESKTOP-APP`, `MISSING`) and safely remove `REMOVABLE` ones under `--apply`. | `0` ok, `1` error |
 
 ---
 
@@ -414,7 +427,7 @@ A project that keeps its own task or ship skill sets `task.skill` or `ship.skill
 
 ## How rules reach an agent
 
-- **Main session:** `hooks/hooks.json` (Claude Code) and `~/.codex/hooks.json` via `qstack setup-codex` (Codex) run `qstack session-context` on `SessionStart` and inject `rules/session.md` (plus `rules/codex.md` on Codex) **only** inside repositories that have `.claude/qstack.json`. Outside opted-in repos it prints nothing (`{}` under `--format codex-hook`).
+- **Main session:** `hooks/hooks.json` (Claude Code), `~/.codex/hooks.json` via `qstack setup-codex` (Codex), and `<repo>/.agents/hooks.json` via `qstack sync-antigravity` (Antigravity) run `qstack session-context` on `SessionStart` and inject `rules/session.md` (plus `rules/codex.md` or `rules/antigravity.md`) **only** inside repositories that have `.claude/qstack.json`. Outside opted-in repos it prints nothing (`{}` under hook formats).
 - **Subagents:** never inherit personal rules automatically. Every subagent brief starts with `Read <path printed by qstack worker-rules> before anything else.`, pointing to `<git common dir>/qstack/worker-rules.md` (rendered from `rules/worker.md` + `tests` + `shared.rules`, shared across all worktrees and never tracked).
 - **Codex & cross-vendor reviewers:** Codex reads the repository's `AGENTS.md` directly and loads qstack skills natively via `.codex-plugin/plugin.json`; `peer-review-*` and `codex-*` skills pass spec paths and project test commands explicitly, and Codex sessions can use `--select claude` or `--select antigravity` for cross-vendor peer review.
 
@@ -425,19 +438,21 @@ A project that keeps its own task or ship skill sets `task.skill` or `ship.skill
 ```text
 qstack/
 ├── .claude-plugin/
-│   ├── plugin.json             # Claude plugin manifest (v0.7.0, MIT, zero external deps)
+│   ├── plugin.json             # Claude plugin manifest (v0.8.0, MIT, zero external deps)
 │   └── marketplace.json        # Claude marketplace metadata
 ├── .codex-plugin/
-│   └── plugin.json             # Codex plugin manifest (v0.7.0)
+│   └── plugin.json             # Codex plugin manifest (v0.8.0)
 ├── .agents/plugins/
 │   └── marketplace.json        # Codex marketplace metadata
 ├── bin/
-│   └── qstack                  # Python 3.9+ stdlib CLI
+│   └── qstack                  # Python 3.9+ stdlib CLI dispatcher (python3 -I safe)
+├── lib/                        # Flat stdlib modules backing bin/qstack
 ├── defaults.json               # Layer-1 schema & default values
 ├── hooks/hooks.json            # Claude SessionStart hook -> qstack session-context
 ├── rules/
 │   ├── session.md              # Compact always-on hook payload
 │   ├── codex.md                # Codex runtime adapter overlay (--runtime codex)
+│   ├── antigravity.md          # Antigravity runtime adapter overlay (--runtime antigravity)
 │   ├── pace.md                 # Incident-backed pace & budget rules
 │   ├── autonomy.md             # Autonomy switches & non-overridable holds
 │   └── worker.md               # Subagent worker-rules template
@@ -447,7 +462,8 @@ qstack/
 │   ├── fake_gh.py              # Strict stand-in `gh` CLI for deterministic testing
 │   ├── test_qstack.py          # Config layering, doctor, hold-check, skill self-checks
 │   ├── test_merge_watch.py     # Merge gate, anchor, holds, self-approval, sprint-name
-│   └── test_board_and_task.py  # board-sync, pull-main, task CLI against real git repos
+│   ├── test_board_and_task.py  # board-sync, pull-main, task CLI against real git repos
+│   └── test_evolution.py       # probe, evidence, events/stats, worktree sweep, sync-antigravity
 └── LICENSE                     # MIT + third-party notices
 ```
 
@@ -478,6 +494,7 @@ claude plugin validate .
 
 ## Release history
 
+- **`v0.8.0` (2026-11-24)** — Modular CLI (`lib/`), live reviewer probing (`reviewers --probe`, `doctor --probe`), SHA-bound evidence ledger (`qstack evidence` + `merge.requireEvidence`), append-only event telemetry & `qstack stats` (`pace.eventLog`), guarded `qstack worktree sweep`, thin Antigravity adapter (`rules/antigravity.md`, `--runtime antigravity`, `--format antigravity-hook`, `qstack sync-antigravity` omitting locked skills), and unified `qstack reviewers` dispatch across `arena`, `codex-discuss`, and `codex-debug` (plus `backends.md` `--` fix for `claude -p`).
 - **`v0.7.0` (2026-11-24)** — First-class Codex runtime support & cross-vendor Claude reviewer: added native Codex plugin/marketplace manifests (`.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`) and `agents/openai.yaml` metadata across all 24 skills (locking `flow`, `arena`, and `swarm` alongside the 6 outward-writing skills); added `rules/codex.md`, `qstack session-context --runtime codex --format codex-hook`, and `qstack setup-codex` (creates `~/.local/bin/qstack` shim and idempotently wires `~/.codex/hooks.json`); added read-only `claude` reviewer backend to `defaults.json`, `bin/qstack`, `backends.md`, and `peer-review-*`.
 - **`v0.6.0` (2026-11-24)** — Enforced `merge.highRiskPaths` and populated `merge.selfApproval.statementLinePrefix` in `merge-watch` (plus `doctor` validation and `try/finally` temp-file cleanup); added deterministic `qstack tree-snapshot` and wired it into `peer-review-code`, `peer-review-prd`, and `codex-debug`; isolated `codex-debug` from `mainCheckout` via disposable detached worktrees; added GitHub Actions CI (`.github/workflows/ci.yml` on Python 3.9 & 3.12); aligned `README.md` and `examples/dust-iq/qstack.json`.
 - **`v0.5.0` (2026-11-24)** — Multi-model peer review: renamed `codex-review-code` / `codex-review-prd` to `peer-review-code` / `peer-review-prd` with configurable multi-backend dispatch (`codex`, `antigravity` via `agy`, or parallel multi-model runs with consensus/disagreement synthesis); added `reviewers.default` & `reviewers.antigravity` config, `qstack reviewers` CLI, shared `backends.md` (with pre/post clean-tree verification for non-read-only sandboxes), and updated `qstack doctor`.

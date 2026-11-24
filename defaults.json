@@ -96,6 +96,7 @@
       "(^|/)(AGENTS|CLAUDE)\\.md$"
     ],
     "highRiskPaths": [],
+    "requireEvidence": [],
     "notes": [],
     "selfApproval": null
   },
@@ -148,6 +149,7 @@
       "maxWorkers": 10,
       "budgetMinutes": 20
     },
-    "trialLog": "~/.claude/qstack/trial-log.tsv"
+    "trialLog": "~/.claude/qstack/trial-log.tsv",
+    "eventLog": "~/.claude/qstack/events.jsonl"
   }
 }

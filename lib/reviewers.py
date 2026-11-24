@@ -2,7 +2,12 @@
 
 import argparse
 import json
+import os
+import re
+import subprocess
 import sys
+import tempfile
+import time
 
 from lib.common import on_path
 
@@ -12,6 +17,7 @@ REVIEWER_BACKENDS = {
     "claude": {"cli": "claude", "readOnlySandbox": False},
 }
 REVIEWER_ALIASES = {"agy": "antigravity"}
+PROBE_PROMPT = "Reply with exactly OK and nothing else."
 
 
 def parse_reviewer_spec(raw):
@@ -84,8 +90,96 @@ def resolve_reviewers(cfg, select_specs=None, large=False):
     return resolved, errors
 
 
+def _first_diagnostic_line(*texts):
+    lines = []
+    for text in texts:
+        for raw_line in (text or "").splitlines():
+            line = raw_line.strip()
+            if line:
+                lines.append(line)
+    if not lines:
+        return None
+    non_warning = [line for line in lines if not line.lower().startswith("warning: this sign-in")]
+    chosen = (non_warning or lines)[0]
+    return chosen if len(chosen) <= 200 else chosen[:197] + "..."
+
+
+def probe_reviewer(entry, timeout_seconds=30):
+    """Run a minimal read-only live probe against a reviewer CLI backend."""
+    backend = entry["backend"]
+    model = entry.get("model")
+    started = time.monotonic()
+
+    def elapsed_ms():
+        return int((time.monotonic() - started) * 1000)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_file = os.path.join(tmpdir, "reply.txt")
+            if backend == "codex":
+                cmd = [
+                    "codex", "exec", "--skip-git-repo-check", "-s", "read-only", "--color", "never",
+                    *(["-m", model] if model else []),
+                    "-c", 'model_reasoning_effort="low"',
+                    "-o", out_file, "-C", tmpdir, PROBE_PROMPT,
+                ]
+            elif backend == "antigravity":
+                cmd = [
+                    "agy", "--sandbox",
+                    *(["--model", model] if model else []),
+                    "--print-timeout", f"{timeout_seconds}s",
+                    "--print", PROBE_PROMPT,
+                ]
+            elif backend == "claude":
+                cmd = [
+                    "claude", "-p",
+                    "--permission-mode", "plan",
+                    "--permission-prompts", "none",
+                    "--no-session-persistence",
+                    "--output-format", "text",
+                    "--disallowedTools", "Edit,Write,NotebookEdit",
+                    "--allowedTools", "Read",
+                    *(["--model", model] if model else []),
+                    "--", PROBE_PROMPT,
+                ]
+            else:
+                return {"ok": False, "latencyMs": elapsed_ms(), "error": f"unsupported backend: {backend}", "reply": None}
+
+            res = subprocess.run(
+                cmd,
+                cwd=tmpdir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+            )
+            if backend == "codex":
+                reply = ""
+                if os.path.isfile(out_file):
+                    with open(out_file, encoding="utf-8", errors="replace") as fh:
+                        reply = fh.read().strip()
+            else:
+                reply = (res.stdout or "").strip()
+
+            if res.returncode != 0:
+                diag = _first_diagnostic_line(res.stderr, res.stdout, reply) or f"exit {res.returncode}"
+                return {"ok": False, "latencyMs": elapsed_ms(), "error": diag, "reply": reply or None}
+            if not reply:
+                diag = _first_diagnostic_line(res.stderr, res.stdout)
+                err = f"empty output ({diag})" if diag else "empty output"
+                return {"ok": False, "latencyMs": elapsed_ms(), "error": err, "reply": None}
+            if not re.search(r"\bOK\b", reply, re.IGNORECASE):
+                snippet = _first_diagnostic_line(reply) or "(no text)"
+                return {"ok": False, "latencyMs": elapsed_ms(), "error": f"unexpected reply: {snippet}", "reply": reply}
+            return {"ok": True, "latencyMs": elapsed_ms(), "error": None, "reply": reply}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "latencyMs": elapsed_ms(), "error": f"timed out after {timeout_seconds}s", "reply": None}
+    except OSError as err:
+        return {"ok": False, "latencyMs": elapsed_ms(), "error": str(err), "reply": None}
+
+
 def cmd_reviewers(cfg, args):
-    """Resolve peer reviewers from config or --select and check CLI availability."""
+    """Resolve peer reviewers from config or --select and check CLI availability or live liveness."""
     parser = argparse.ArgumentParser(prog="qstack reviewers", allow_abbrev=False)
     parser.add_argument(
         "--select",
@@ -94,16 +188,28 @@ def cmd_reviewers(cfg, args):
         help="comma-separated reviewer specs (e.g. codex,antigravity,claude or claude:opus)",
     )
     parser.add_argument("--large", action="store_true", help="use largeTimeoutSeconds")
+    parser.add_argument("--probe", action="store_true", help="run a minimal live prompt against each reviewer")
+    parser.add_argument("--probe-timeout", type=int, default=30, help="per-backend probe timeout seconds (default: 30)")
     parser.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
     try:
         ns = parser.parse_args(args)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
+    if ns.probe_timeout < 5:
+        print("qstack: --probe-timeout must be at least 5 seconds", file=sys.stderr)
+        return 2
     try:
         resolved, errors = resolve_reviewers(cfg, select_specs=ns.select, large=ns.large)
     except ValueError as err:
         print(f"qstack: {err}", file=sys.stderr)
         return 2
+    if ns.probe:
+        for r in resolved:
+            if r["enabled"] and r["available"]:
+                probe = probe_reviewer(r, timeout_seconds=ns.probe_timeout)
+                r["probe"] = probe
+                if not probe["ok"]:
+                    errors.append(f"reviewer '{r['spec']}' probe failed: {probe['error']}")
     cfg.emit_warnings()
     if ns.as_json:
         payload = {
@@ -125,11 +231,16 @@ def cmd_reviewers(cfg, args):
         if not resolved:
             print("(none: peer review disabled because reviewers.default is empty)")
         for r in resolved:
-            state = "OK" if (r["enabled"] and r["available"]) else "FAIL"
+            probe = r.get("probe")
+            is_ok = r["enabled"] and r["available"] and (probe["ok"] if probe is not None else True)
+            state = "OK" if is_ok else "FAIL"
             model_txt = r["model"] or "(cli default)"
             extra = f" effort={r['reasoningEffort']}" if "reasoningEffort" in r else ""
             sandbox = "read-only" if r["readOnlySandbox"] else "sandbox+clean-check"
-            print(f"{state:5} {r['backend']:12} cli={r['cli']:6} model={model_txt} timeout={r['timeoutSeconds']}s{extra} [{sandbox}]")
+            probe_txt = ""
+            if probe is not None:
+                probe_txt = f" probe=OK ({probe['latencyMs']}ms)" if probe["ok"] else f" probe=FAIL ({probe['error']})"
+            print(f"{state:5} {r['backend']:12} cli={r['cli']:6} model={model_txt} timeout={r['timeoutSeconds']}s{extra} [{sandbox}]{probe_txt}")
         for err in errors:
             print(f"ERROR {err}", file=sys.stderr)
     return 1 if errors else 0

@@ -18,6 +18,7 @@ from lib.board import (
     set_board_status,
 )
 from lib.common import TEAM_FILE, must_run, parse_comment_list, parse_positive_int, read_json, run_cmd
+from lib.events import emit_event
 from lib.worktree import parse_worktree_list_porcelain
 
 DATE_BRANCH_RE = re.compile(r"^(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])-")
@@ -493,6 +494,7 @@ def task_start(cfg, ns):
         _board, board_status = set_board_status(cfg, repo_slug, owner, num, ns.project)
         print(f"#{num} board {cfg.data['board']['statusField']}: {board_status}")
     print(f"Worktree: {wt}   Branch: {branch}   Work folder: {work_folder}")
+    emit_event(cfg, "task.start", {"issue": num, "action": action, "branch": branch})
     return 0
 
 
@@ -731,6 +733,11 @@ def task_done(cfg, ns):
         print(f"Archived to {archived_to}")
     if note_res:
         print(f"Final note posted: {note_res['url']}")
+    emit_event(cfg, "task.done", {
+        "issue": cur["number"],
+        "archived": bool(archived_to),
+        "hasNote": bool(note_res),
+    })
     return 0
 
 

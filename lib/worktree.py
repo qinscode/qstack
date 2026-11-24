@@ -1,10 +1,13 @@
 """Worktree inspection, leftover detection, and guarded worktree sweep."""
 
+import argparse
 import fnmatch
+import json
 import os
 import sys
 
 from lib.common import run_cmd
+from lib.events import emit_event
 
 
 def parse_worktree_list_porcelain(output):
@@ -16,8 +19,12 @@ def parse_worktree_list_porcelain(output):
         if line == "":
             current = None
         elif line.startswith("worktree "):
-            current = {"path": line[len("worktree "):], "branch": None}
+            current = {"path": line[len("worktree "):], "branch": None, "head": None, "bare": False}
             entries.append(current)
+        elif line.startswith("HEAD ") and current is not None:
+            current["head"] = line[len("HEAD "):]
+        elif line == "bare" and current is not None:
+            current["bare"] = True
         elif line.startswith("branch ") and current is not None:
             ref = line[len("branch "):]
             current["branch"] = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
@@ -55,15 +62,11 @@ def _dir_may_contain_allowed(dir_path, worktree_cfg):
     return False
 
 
-def cmd_worktree_leftovers(cfg, args):
-    """Exit 0: every ignored file is regenerable, a link or a copy. Exit 1: leftovers printed."""
-    if len(args) != 1:
-        print("usage: qstack worktree-leftovers <worktree-path>", file=sys.stderr)
-        return 2
-    out = run_cmd(["git", "status", "--porcelain", "-z", "--ignored=matching"], cwd=args[0])
+def find_worktree_leftovers(cfg, wt_path):
+    """Return ignored paths inside `wt_path` that are NOT regenerable, linked, or copied."""
+    out = run_cmd(["git", "status", "--porcelain", "-z", "--ignored=matching"], cwd=wt_path)
     if out.returncode != 0:
-        print(f"qstack: {args[0]} is not a git worktree", file=sys.stderr)
-        return 2
+        raise ValueError(f"{wt_path} is not a git worktree")
     tokens = out.stdout.split("\x00")
     ignored = []
     idx = 0
@@ -78,7 +81,7 @@ def cmd_worktree_leftovers(cfg, args):
         idx += 2 if code[0] in ("R", "C") or code[1] in ("R", "C") else 1
 
     wt_cfg = cfg.data["worktree"]
-    wt_root = os.path.realpath(args[0])
+    wt_root = os.path.realpath(wt_path)
     leftovers = []
     for p in ignored:
         if classify_ignored(p, wt_cfg) is not None:
@@ -118,9 +121,274 @@ def cmd_worktree_leftovers(cfg, args):
                     leftovers.extend(dir_leftovers)
                 continue
         leftovers.append(p)
+    return leftovers
+
+
+def cmd_worktree_leftovers(cfg, args):
+    """Exit 0: every ignored file is regenerable, a link or a copy. Exit 1: leftovers printed."""
+    if len(args) != 1:
+        print("usage: qstack worktree-leftovers <worktree-path>", file=sys.stderr)
+        return 2
+    try:
+        leftovers = find_worktree_leftovers(cfg, args[0])
+    except ValueError as err:
+        print(f"qstack: {err}", file=sys.stderr)
+        return 2
 
     for path in leftovers:
         print(path)
     if not leftovers:
         print("(none: every ignored file is regenerable, a link or a copy)")
     return 1 if leftovers else 0
+
+
+def scan_worktrees(cfg, fetch=True):
+    """Scan all linked worktrees and classify each as REMOVABLE, KEEP, DESKTOP-APP, or MISSING."""
+    if not cfg.main_checkout:
+        raise RuntimeError("not inside a git checkout")
+    main_checkout = cfg.main_checkout
+    default_branch = cfg.data["repo"]["defaultBranch"]
+    remote_ref = f"refs/remotes/origin/{default_branch}"
+
+    if fetch:
+        fetched = run_cmd(["git", "fetch", "origin", default_branch, "--quiet"], cwd=main_checkout)
+        if fetched.returncode != 0:
+            err = (fetched.stderr or fetched.stdout or f"exit {fetched.returncode}").strip()
+            print(f"qstack: warning: git fetch origin {default_branch} failed ({err}); using local {remote_ref}", file=sys.stderr)
+
+    ref_check = run_cmd(["git", "rev-parse", "--verify", f"{remote_ref}^{{commit}}"], cwd=main_checkout)
+    if ref_check.returncode != 0:
+        raise RuntimeError(
+            f"remote tracking ref 'origin/{default_branch}' not found; run 'git fetch origin {default_branch}' or check repo.defaultBranch"
+        )
+
+    wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
+    if wt_out.returncode != 0:
+        raise RuntimeError((wt_out.stderr or wt_out.stdout or "git worktree list failed").strip())
+
+    real_main = os.path.realpath(main_checkout)
+    desktop_prefix = os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
+    entries = []
+    for raw in parse_worktree_list_porcelain(wt_out.stdout):
+        wt_path = raw["path"]
+        if os.path.realpath(wt_path) == real_main:
+            continue
+        branch = raw.get("branch")
+        label = branch or "(detached)"
+        if not os.path.isdir(wt_path):
+            entries.append({
+                "path": wt_path,
+                "branch": branch,
+                "label": label,
+                "status": "MISSING",
+                "merged": False,
+                "dirty": 0,
+                "ahead": None,
+                "leftovers": [],
+                "reasons": ["directory missing on disk (run 'git worktree prune')"],
+            })
+            continue
+
+        cur_branch_res = run_cmd(["git", "branch", "--show-current"], cwd=wt_path)
+        if cur_branch_res.returncode == 0 and cur_branch_res.stdout.strip():
+            branch = cur_branch_res.stdout.strip()
+            label = branch
+        ref = branch or "HEAD"
+
+        merged = run_cmd(["git", "merge-base", "--is-ancestor", ref, remote_ref], cwd=wt_path).returncode == 0
+        dirty_res = run_cmd(["git", "status", "--porcelain"], cwd=wt_path)
+        dirty_count = len([ln for ln in dirty_res.stdout.splitlines() if ln.strip()]) if dirty_res.returncode == 0 else -1
+        ahead_res = run_cmd(["git", "rev-list", "--count", f"{remote_ref}..{ref}"], cwd=wt_path)
+        ahead = int(ahead_res.stdout.strip()) if ahead_res.returncode == 0 and ahead_res.stdout.strip().isdigit() else None
+        try:
+            leftovers = find_worktree_leftovers(cfg, wt_path)
+        except ValueError as err:
+            leftovers = [f"(unreadable: {err})"]
+
+        real_wt = os.path.realpath(wt_path)
+        if real_wt.startswith(desktop_prefix):
+            entries.append({
+                "path": wt_path,
+                "branch": branch,
+                "label": label,
+                "status": "DESKTOP-APP",
+                "merged": merged,
+                "dirty": dirty_count,
+                "ahead": ahead,
+                "leftovers": leftovers,
+                "reasons": ["owned by Claude Desktop (.claude/worktrees/*); archive in app"],
+            })
+            continue
+
+        reasons = []
+        if not merged:
+            reasons.append(f"not merged into origin/{default_branch}")
+        if dirty_count < 0:
+            reasons.append("git status failed")
+        elif dirty_count > 0:
+            reasons.append(f"{dirty_count} dirty file(s)")
+        if ahead is None:
+            reasons.append(f"could not count commits ahead of origin/{default_branch}")
+        elif ahead > 0:
+            reasons.append(f"{ahead} commit(s) ahead of origin/{default_branch}")
+        if leftovers:
+            reasons.append(f"{len(leftovers)} non-regenerable leftover(s)")
+
+        status = "REMOVABLE" if not reasons else "KEEP"
+        entries.append({
+            "path": wt_path,
+            "branch": branch,
+            "label": label,
+            "status": status,
+            "merged": merged,
+            "dirty": dirty_count,
+            "ahead": ahead,
+            "leftovers": leftovers,
+            "reasons": reasons,
+        })
+    return entries
+
+
+def apply_worktree_sweep(cfg, entries):
+    """Safely remove ONLY `REMOVABLE` non-desktop worktrees without `--force` or `branch -D`."""
+    main_checkout = cfg.main_checkout
+    linked_paths = list((cfg.data.get("worktree") or {}).get("linked") or [])
+    removed = []
+    failed = []
+    desktop_count = sum(1 for e in entries if e["status"] == "DESKTOP-APP")
+    kept_count = sum(1 for e in entries if e["status"] in ("KEEP", "MISSING"))
+
+    for entry in entries:
+        if entry["status"] != "REMOVABLE":
+            continue
+        wt = entry["path"]
+        branch = entry.get("branch")
+        real_wt = os.path.realpath(wt)
+        try:
+            leftovers = find_worktree_leftovers(cfg, wt)
+        except ValueError as err:
+            failed.append({"path": wt, "branch": branch, "error": str(err)})
+            continue
+        if leftovers:
+            failed.append({
+                "path": wt,
+                "branch": branch,
+                "error": f"non-regenerable leftovers appeared: {', '.join(leftovers[:5])}",
+            })
+            continue
+
+        link_err = None
+        for rel in linked_paths:
+            full = os.path.join(wt, rel)
+            if os.path.islink(full):
+                parent_real = os.path.realpath(os.path.dirname(full))
+                if not (parent_real == real_wt or parent_real.startswith(real_wt + os.sep)):
+                    link_err = f"linked path '{rel}' escapes worktree via parent symlink"
+                    break
+                os.unlink(full)
+            elif os.path.lexists(full):
+                link_err = f"linked path '{rel}' is not a symlink; refusing to delete"
+                break
+        if link_err:
+            failed.append({"path": wt, "branch": branch, "error": link_err})
+            continue
+
+        cleaned = run_cmd(["git", "clean", "-fdX"], cwd=wt)
+        if cleaned.returncode != 0:
+            err = (cleaned.stderr or cleaned.stdout or f"exit {cleaned.returncode}").strip()
+            failed.append({"path": wt, "branch": branch, "error": f"git clean -fdX failed: {err}"})
+            continue
+
+        remaining = run_cmd(["git", "status", "--porcelain", "--ignored=matching"], cwd=wt)
+        if remaining.returncode != 0 or remaining.stdout.strip():
+            details = (remaining.stdout or remaining.stderr).strip().replace("\n", "; ")
+            failed.append({"path": wt, "branch": branch, "error": f"worktree still not clean after clean -fdX: {details}"})
+            continue
+
+        rem_res = run_cmd(["git", "worktree", "remove", wt], cwd=main_checkout)
+        if rem_res.returncode != 0:
+            err = (rem_res.stderr or rem_res.stdout or f"exit {rem_res.returncode}").strip()
+            failed.append({"path": wt, "branch": branch, "error": f"git worktree remove failed: {err}"})
+            continue
+
+        branch_deleted = False
+        branch_note = None
+        if branch:
+            del_res = run_cmd(["git", "branch", "-d", branch], cwd=main_checkout)
+            if del_res.returncode == 0:
+                branch_deleted = True
+            else:
+                branch_note = (del_res.stderr or del_res.stdout or f"exit {del_res.returncode}").strip()
+
+        removed.append({
+            "path": wt,
+            "branch": branch,
+            "branchDeleted": branch_deleted,
+            "branchNote": branch_note,
+        })
+
+    emit_event(cfg, "worktree.sweep", {
+        "removed": len(removed),
+        "failed": len(failed),
+        "kept": kept_count,
+        "desktopApp": desktop_count,
+    })
+    return {"removed": removed, "failed": failed}
+
+
+def cmd_worktree(cfg, args):
+    parser = argparse.ArgumentParser(prog="qstack worktree", allow_abbrev=False)
+    sub = parser.add_subparsers(dest="subcmd")
+
+    p_sweep = sub.add_parser("sweep", help="classify and safely tear down merged/clean worktrees", allow_abbrev=False)
+    p_sweep.add_argument("--apply", action="store_true", help="remove REMOVABLE non-desktop worktrees (never .claude/worktrees/*)")
+    p_sweep.add_argument("--no-fetch", action="store_true", help="skip git fetch origin <defaultBranch>")
+    p_sweep.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
+
+    try:
+        ns = parser.parse_args(args)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
+    if ns.subcmd != "sweep":
+        parser.print_help(sys.stderr)
+        return 2
+
+    cfg.emit_warnings()
+    try:
+        entries = scan_worktrees(cfg, fetch=not ns.no_fetch)
+    except RuntimeError as err:
+        print(f"qstack: {err}", file=sys.stderr)
+        return 1
+
+    apply_res = apply_worktree_sweep(cfg, entries) if ns.apply else None
+    counts = {k: sum(1 for e in entries if e["status"] == k) for k in ("REMOVABLE", "KEEP", "DESKTOP-APP", "MISSING")}
+
+    if ns.as_json:
+        payload = {"worktrees": entries, "counts": counts}
+        if apply_res is not None:
+            payload["applied"] = apply_res
+        json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+        print()
+    else:
+        if not entries:
+            print("(no linked worktrees outside the main checkout)")
+        for e in entries:
+            why = f" — {'; '.join(e['reasons'])}" if e["reasons"] else ""
+            if e["leftovers"]:
+                why += f" [{', '.join(e['leftovers'][:3])}{'...' if len(e['leftovers']) > 3 else ''}]"
+            print(f"{e['status']:11} {e['path']} ({e['label']}) merged={'yes' if e['merged'] else 'no'} dirty={e['dirty']} ahead={e['ahead']}{why}")
+        print(
+            f"Summary: removable={counts['REMOVABLE']} keep={counts['KEEP']} "
+            f"desktop-app={counts['DESKTOP-APP']} missing={counts['MISSING']}"
+        )
+        if apply_res is not None:
+            print(f"Applied: removed={len(apply_res['removed'])} failed={len(apply_res['failed'])}")
+            for r in apply_res["removed"]:
+                note = f" (note: {r['branchNote']})" if r.get("branchNote") else (" (branch deleted)" if r["branchDeleted"] else "")
+                print(f"  REMOVED {r['path']}{note}")
+            for f in apply_res["failed"]:
+                print(f"  FAILED  {f['path']}: {f['error']}", file=sys.stderr)
+    if apply_res and apply_res["failed"]:
+        return 1
+    return 0
