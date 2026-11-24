@@ -48,6 +48,7 @@
       ".codex/config.toml"
     ],
     "copied": [
+      ".agents/rules/claude-local.md",
       "apps/*/.env.local",
       "apps/*/.env.development.local",
       "apps/web/e2e/.env.test",
@@ -60,12 +61,17 @@
       "bin",
       "obj",
       "dist",
+      "dist-warehouse",
       "build",
       ".vite",
+      ".expo",
+      "expo-env.d.ts",
       "coverage",
       "test-results",
       "playwright-report",
+      "e2e/.auth",
       ".husky/_",
+      "__pycache__",
       "*.tsbuildinfo",
       ".DS_Store"
     ]
@@ -222,12 +228,13 @@
     "agentMerge": "allowed",
     "holdPaths": [
       "^\\.claude/",
+      "^\\.agents/",
       "(^|/)(AGENTS|CLAUDE)\\.md$",
       "^CODING_STANDARDS\\.md$",
       "^docs/(agents|standards)/"
     ],
     "notes": [
-      "Never `gh pr merge --auto`: main is unprotected, so it merges immediately with checks still pending.",
+      "Never `gh pr merge --auto`: auto-merge is disabled at the repository level (`allow_auto_merge: false`), so `--auto` fails outright; `main` enforces `deletion` and `non_fast_forward` via ruleset `#27960970` (`bypass_actors: []`), with no required status checks yet (pending ADR-018), so checks must still be watched explicitly before merging.",
       "`--merge` only; squash is disabled on this repository.",
       "Gate on the check buckets, never on the exit code of `gh pr checks --watch` (it exits 0 with a cancelled check). A PR is green only when the `semgrep/ci` check is present and every check is `pass` or `skipping`."
     ],

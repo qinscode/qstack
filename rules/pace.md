@@ -54,12 +54,13 @@ text, this file wins. None of them relaxes a rule of the project (`AGENTS.md`, t
   If the default branch is red on the same test, do not re-run: wait for or make the fix, merge
   the default branch in, push. One re-run at most for anything else. Why: a PR was re-run on a
   flake the default branch already had, failed again, and only moved 45 minutes later.
-- **One review per PR, one test run per change.** The one review of an implementation is
-  `codex-review-code` (or, with codex off, the project's own review step). Do not add reviewer or
-  "lens" agents on top of it. Each test run the change calls for happens once, after the last
-  edit, by the main session or one named agent; no other agent repeats it. Why: one layer ran the
-  same 7-to-12-minute test projects in the implementer, a verify agent, a fix agent, a re-verify
-  agent and the main session.
+- **One review pass per PR, one test run per change.** Outside the project workflow's own review
+  (`code-review`) and `codex-review-code` (or, with codex off, the project's own review step), do
+  not add extra reviewer or "lens" agents. None of these rules relaxes the project's workflow
+  document. Each test run the change calls for happens once, after the last edit, by the main
+  session or one named agent; no other agent repeats it. Why: one layer ran the same 7-to-12-minute
+  test projects in the implementer, a verify agent, a fix agent, a re-verify agent and the main
+  session.
 - **Every subagent brief starts with the worker rules.** Run `qstack worker-rules`; the first line
   of every prompt handed to a subagent or a Workflow agent is
   `Read <the path it printed> before anything else.` The rest of the brief is the goal, the

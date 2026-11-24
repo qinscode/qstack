@@ -114,57 +114,20 @@ Search before creating:
 
 ## 5. Update the project board
 
-Skip this step when `cfg.board.enabled` is false.
+Skip this step when `cfg.board.enabled` is false. Run the deterministic command:
 
-1. The project: `cfg.board.number`, or with that `null`, the owner's only open project from
-   `gh project list --owner <owner> --format json` (more than one: ask which). Keep its number and id.
-2. Add both items and **capture the returned item id directly**. `item-add` is idempotent, and a
-   later `item-list` paginates and can miss a freshly added item:
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" board-sync --issue <issue-number> --pr <pr-number>
+```
 
-   ```bash
-   ISSUE_ITEM=$(gh project item-add <num> --owner <owner> --url <issue-url> --format json --jq .id)
-   PR_ITEM=$(gh project item-add <num> --owner <owner> --url <pr-url> --format json --jq .id)
-   ```
-3. Field and option ids in ONE call: `gh project field-list <num> --owner <owner> --format json`
-   returns every field with its single-select options. Take the id of the field named
-   `cfg.board.statusField` and of its option named `cfg.board.inProgress` (and, for step 5, the
-   sprint field and its options).
-4. Set both items to that status (the item stays there while the PR is open):
+What it does:
 
-   ```bash
-   gh project item-edit --id <item-id> --project-id <proj-id> --field-id <status-field-id> --single-select-option-id <option-id>
-   ```
-5. **Sprint**, only when `cfg.board.sprint` is set (a single-select field named
-   `cfg.board.sprint.field`):
-   1. Today's sprint name: `qstack sprint-name`.
-   2. If the field has an option with that name, use its id.
-   3. If it has none, create it yourself; never skip the sprint because the option is missing.
-      GitHub has no "add one option" mutation: `updateProjectV2Field` with `singleSelectOptions`
-      **replaces the whole option list**. Resubmit every existing option WITH its `id`, name, colour
-      and description (the `id` keeps the option and the items assigned to it) and append the new
-      one without an `id`. Omitting an existing option, or its `id`, deletes it and unassigns live items.
+1. Resolves the project (`cfg.board.number`, or the owner's only open project).
+2. Adds both the issue and PR idempotently (`gh project item-add`) and captures their returned item ids directly.
+3. Fetches fields in one `gh project field-list` call and sets `cfg.board.statusField` to `cfg.board.inProgress`.
+4. When `cfg.board.sprint` is configured, computes today's sprint (`qstack sprint-name`). If the option does not exist yet, it runs all read-only lookups first (zero board writes on failure), fetches the full existing option list via GraphQL, and **triple-guards** that the returned list is an array whose length and every option `id` match `field-list` before calling `updateProjectV2Field` with every existing option's `id` preserved plus the new option. Because GitHub's `updateProjectV2Field` API has no server-side compare-and-swap token, avoid concurrent Sprint creations at sprint rollover (or pre-create upcoming Sprint options).
 
-      ```bash
-      OPTS=$(mktemp) && gh api graphql -f query='{ node(id: "<sprint-field-id>") { ... on ProjectV2SingleSelectField { options { id name color description } } } }' > "$OPTS" \
-        && python3 - "<sprint-field-id>" "<sprint-name>" "$OPTS" <<'PY'
-      import json, subprocess, sys
-      field_id, new_name, path = sys.argv[1:4]
-      opts = json.load(open(path))['data']['node']['options']
-      parts = ['{id: %s, name: %s, color: %s, description: %s}' % (
-          json.dumps(o['id']), json.dumps(o['name']), o['color'], json.dumps(o['description'] or '')) for o in opts]
-      parts.append('{name: %s, color: GRAY, description: %s}' % (json.dumps(new_name), json.dumps('Current sprint')))
-      mutation = ('mutation { updateProjectV2Field(input: { fieldId: %s singleSelectOptions: [%s] }) '
-                  '{ projectV2Field { ... on ProjectV2SingleSelectField { options { id name } } } } }'
-                  ) % (json.dumps(field_id), ', '.join(parts))
-      res = json.loads(subprocess.run(['gh', 'api', 'graphql', '-f', 'query=' + mutation], capture_output=True, text=True).stdout)
-      if 'errors' in res:
-          print('ERROR:', res['errors']); sys.exit(1)
-      new = next(o for o in res['data']['updateProjectV2Field']['projectV2Field']['options'] if o['name'] == new_name)
-      print('CREATED', new['id'], new['name'])
-      PY
-      ```
-   4. Assign both items to the sprint option with `gh project item-edit`, as in 4.
-6. Read `cfg.board.notes` for the project's own board rules. On merge, `Closes #N` moves the item on.
+Read `cfg.board.notes` for the project's own board rules. On merge, `Closes #N` moves the item on.
 
 ## 6. Watch CI and merge on green
 
@@ -214,18 +177,24 @@ failing test with the default branch first (`${CLAUDE_PLUGIN_ROOT}/rules/pace.md
 with everything else green means the workflows never dispatched (an outage, billing, a conflict):
 report the PR as open and unverified. Read `cfg.merge.notes` for the project's own merge rules.
 
-After a merge, update the default branch in the main checkout (`cfg.repo.mainCheckout`), not in the
-task worktree (`--delete-branch` may already have removed it). On the default branch with a clean
-tree: `git fetch origin && git merge --ff-only origin/<default>` (not `git pull`: worktrees share
-one `FETCH_HEAD`). On any other branch: `git fetch origin <default>:<default>`. Always
-`--ff-only`. If the local branch is ahead of or has diverged from origin, leave it and report it:
-never reset, rebase or force it.
+After a merge, update the default branch from `cfg.repo.mainCheckout` (capture `cfg.repo.mainCheckout`
+before `merge-watch`, because `--delete-branch` may have removed the task worktree you started in):
+
+```bash
+cd "<cfg.repo.mainCheckout>" && python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" pull-main
+```
+
+It fetches first, uses unambiguous `refs/remotes/origin/<default>`, passes `--no-overwrite-ignore`
+so fast-forwards never overwrite ignored local files, skips dirty trees, never uses `git pull`
+(worktrees share one `FETCH_HEAD`), and leaves ahead or diverged branches untouched and reported.
 
 ## 7. Close out the task
 
 Only on an issue branch (`cfg.task.branchPattern`). As soon as the PR is open, while step 6's watch
-runs, run the `done` subcommand of the task skill (`cfg.task.skill`). If the PR has already merged,
-run only its archive and final-note steps.
+runs, run the `done` subcommand of the task skill (`cfg.task.skill`). If the PR has already merged
+(and `Closes #N` closed the issue or `--delete-branch` removed the worktree), run from
+`cfg.repo.mainCheckout` with `--issue <N> --allow-merged --pr <pr-number>` so it verifies the merged
+PR, archives the work folder, and posts the final note.
 
 ## Failure handling
 

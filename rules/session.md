@@ -19,8 +19,9 @@ None of these rules relaxes a rule in the project's own `AGENTS.md` or workflow 
 - **Every subagent brief starts with the worker rules:** run
   `python3 -I "{{PLUGIN_ROOT}}/bin/qstack" worker-rules`, and make the first line of the brief
   `Read <the path it printed> before anything else.`
-- **One review per PR, one test run per change.** No reviewer or "lens" agents on top of the one
-  review; the change's test run happens once, after the last edit.
+- **One review pass per PR, one test run per change.** No extra reviewer or "lens" agents beyond
+  the workflow's own review and `codex-review-code`; the change's test run happens once, after the
+  last edit.
 - **Never go idle on a background run without a wake-up** armed at its expected finish time. When
   launching anything expected to run over {{ANNOUNCE}} minutes, say what it does and when it should finish.
 - **Stage budgets are tripwires:** issue opened to spec PR open, {{SPEC_BUDGET}} minutes; starting a

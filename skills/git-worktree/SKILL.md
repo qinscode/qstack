@@ -166,11 +166,17 @@ All later file operations use <WT>/… absolute paths.
 ## Step 4: Teardown (on request only: worktrees are never cleaned up automatically)
 
 Each worktree carries its own dependencies and build output, so they add up. When asked to clean
-up, scan from the main checkout. A worktree is removable ONLY when all three hold:
+up, scan from the main checkout. A worktree is removable ONLY when all four hold:
 
-1. its branch is merged into `origin/<default>`,
+1. its branch (or detached `HEAD`) is merged into `origin/<default>`,
 2. `git status --porcelain` is empty,
-3. it has no commits ahead of `origin/<default>`.
+3. it has no commits ahead of `origin/<default>`,
+4. **it is not owned by an active external session.** Worktrees under `.claude/worktrees/` belong to
+   Claude Desktop and may still be attached to unarchived sessions even when their branch is merged
+   and clean — deleting their folder breaks those sessions in the app. Report `.claude/worktrees/*`
+   separately and tell the user to archive those sessions in the desktop app (which cleans up the
+   worktree itself), rather than deleting them from disk, unless the user explicitly confirms a
+   specific directory has no session attached.
 
 Anything else → **KEEP and report**; never delete. Uncommitted work has been found parked in
 worktrees whose branch was already merged.
@@ -182,14 +188,20 @@ MAIN_REPO="$(git rev-parse --show-toplevel)"
 git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | while IFS= read -r wt; do
   [ "$wt" = "$MAIN_REPO" ] && continue
   b=$(git -C "$wt" branch --show-current)
+  ref="${b:-HEAD}"; label="${b:-(detached)}"
   dirty=$(git -C "$wt" status --porcelain | wc -l | tr -d ' ')
-  merged=no; git merge-base --is-ancestor "$b" "origin/$DEFAULT" 2>/dev/null && merged=yes
-  ahead=$(git rev-list --count "origin/$DEFAULT..$b" 2>/dev/null || echo "?")
-  if [ "$merged" = yes ] && [ "$dirty" = 0 ] && [ "$ahead" = 0 ]; then
-    echo "REMOVABLE: $wt ($b)"
-  else
-    echo "KEEP: $wt ($b) merged=$merged dirty=$dirty ahead=$ahead"
-  fi
+  merged=no; git -C "$wt" merge-base --is-ancestor "$ref" "origin/$DEFAULT" 2>/dev/null && merged=yes
+  ahead=$(git -C "$wt" rev-list --count "origin/$DEFAULT..$ref" 2>/dev/null || echo "?")
+  case "$wt" in
+    "$MAIN_REPO/.claude/worktrees/"*)
+      echo "DESKTOP-APP (archive in app, do not rm): $wt ($label) merged=$merged dirty=$dirty ahead=$ahead" ;;
+    *)
+      if [ "$merged" = yes ] && [ "$dirty" = 0 ] && [ "$ahead" = 0 ]; then
+        echo "REMOVABLE: $wt ($label)"
+      else
+        echo "KEEP: $wt ($label) merged=$merged dirty=$dirty ahead=$ahead"
+      fi ;;
+  esac
 done
 ```
 
@@ -230,11 +242,13 @@ git -C "$wt" clean -fdX                              # ignored files only; 4a co
 git -C "$wt" status --porcelain --ignored=matching   # must print nothing before continuing
 ```
 
-**4c. Remove with the guards still live.**
+**4c. Record HEAD, then remove with the guards still live.**
 
 ```bash
+head_sha=$(git -C "$wt" rev-parse HEAD) || exit 1
+b=$(git -C "$wt" branch --show-current)
 git worktree remove "$wt"   # NEVER --force; if it still refuses, go back to 4a
-git branch -d "$b"          # -d refuses unmerged; NEVER -D
+[ -n "$b" ] && git branch -d "$b"   # -d refuses unmerged; NEVER -D; skipped for detached HEAD
 ```
 
 **4d. A failed `git worktree remove` can leave the worktree half-removed.** It may delete the
@@ -242,18 +256,18 @@ worktree's `.git` file and deregister it while leaving what it could not delete.
 
 - `git -C "$wt" …` resolves up to the **main** repository and reports the main checkout's state.
   Do not read it as the worktree's.
-- The guard is gone. Before deleting the leftovers, diff each against the branch commit:
+- The guard is gone. Before deleting the leftovers, diff each against the `head_sha` captured in 4c:
 
   ```bash
   while IFS= read -r f; do
     rel="${f#$wt/}"
-    git cat-file -e "$b:$rel" 2>/dev/null \
-      && { git show "$b:$rel" | cmp -s - "$f" || echo "DIFFERS: $rel"; } \
+    git cat-file -e "$head_sha:$rel" 2>/dev/null \
+      && { git show "$head_sha:$rel" | cmp -s - "$f" || echo "DIFFERS: $rel"; } \
       || echo "NOT IN COMMIT: $rel"
   done < <(find "$wt" -type f)
   ```
 
-  Only when that prints nothing: `rm -rf "$wt" && git worktree prune`, then `git branch -d "$b"`.
+  Only when that prints nothing: `rm -rf "$wt" && git worktree prune`, then `[ -n "$b" ] && git branch -d "$b"`.
 
 `gh pr merge --delete-branch` run inside a worktree removes that worktree itself; there is nothing
 left to tear down then.

@@ -92,6 +92,7 @@
     "agentMerge": "allowed",
     "holdPaths": [
       "^\\.claude/",
+      "^\\.agents/",
       "(^|/)(AGENTS|CLAUDE)\\.md$"
     ],
     "notes": [],
@@ -104,12 +105,9 @@
     "plugin": "mattpocock-skills",
     "cache": "~/.claude/plugins/cache/claude-plugins-official/mattpocock-skills",
     "skills": [
-      "grill-with-docs",
       "to-spec",
       "to-tickets",
-      "implement",
       "implement-spec",
-      "retro",
       "triage",
       "wayfinder"
     ]

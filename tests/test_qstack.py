@@ -51,6 +51,17 @@ class QstackTest(unittest.TestCase):
         self.assertEqual(cfg["repo"]["defaultBranch"], "main")
         self.assertEqual(os.path.realpath(cfg["repo"]["mainCheckout"]), os.path.realpath(self.repo))
         self.assertFalse(cfg["autonomy"]["mergeOnGreen"])
+        self.assertIn("^\\.agents/", cfg["merge"]["holdPaths"])
+        self.assertEqual(
+            cfg["readThrough"]["skills"],
+            ["to-spec", "to-tickets", "implement-spec", "triage", "wayfinder"],
+        )
+
+    def test_default_hold_paths_include_dot_agents(self):
+        self.write(".claude/qstack.json", {"version": 1})
+        held = run(["hold-check", "--stdin"], self.repo, self.home, stdin="src/app.ts\n.agents/rules/local.md\n")
+        self.assertEqual(held.returncode, 1)
+        self.assertEqual(held.stdout.split(), [".agents/rules/local.md"])
 
     def test_team_file_overrides_defaults_and_objects_merge(self):
         self.write(".claude/qstack.json", {"merge": {"anchorCheck": "ci/build"}, "pace": {"arena": {"candidates": 2}}})

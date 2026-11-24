@@ -104,10 +104,10 @@ requires; this table decides when qstack runs each step.
 | B. Spec | — (PR description) | issue body | requirement + design document |
 | C. Spec review gates (`grilling` + `domain-modeling`, then `codex-review-prd`) | — | — | ✓ |
 | D. Split (`to-tickets`) | — | only when warranted | only when warranted |
-| E. Implement (`implement` → `tdd` → `code-review`) | inline + `tdd` for a regression test | ✓ | ✓ (or `implement-spec`) |
+| E. Implement (`tdd` → targeted tests → `code-review`) | inline + `tdd` for a regression test | ✓ | ✓ (or `implement-spec`) |
 | F. `codex-review-code` | — | ✓ | ✓ |
 | G. Reconcile the requirement document | — | — | ✓ |
-| H. Compound (`retro`) | ✓ | ✓ | ✓ |
+| H. Compound (session retro) | ✓ | ✓ | ✓ |
 | I. Ship (`pr` body → the ship skill) | ✓ | ✓ | ✓ |
 | J. Task skill `done` | only with an issue | ✓ | ✓ |
 
@@ -158,13 +158,15 @@ The spec files for this change are what the gates review and what `code-review` 
 
 ### C. Spec review gates (large)
 
-1. **Read-through `grill-with-docs`** (today it calls the Skill tool for `grilling` and
-   `domain-modeling`). Run it in this session: no Workflow, no fan-out to reviewer agents. With
-   `cfg.autonomy.selfAnswerSpecGates` on, apply that section of `rules/autonomy.md` (answer every
-   round yourself, `cfg.pace.specGateRounds` rounds at most, leftovers into Open Questions with
-   their default); off, the developer answers. Glossary and ADR rules come from `cfg.docs.domain`
-   (`cfg.docs.glossary`, `cfg.docs.adrDir`), which win over the skill's own ADR format. Write
-   every settled answer back into the requirement and design documents.
+1. **`<plugin>:grilling` + `<plugin>:domain-modeling`** — call both directly via the Skill tool
+   (never `grill-me` or `grill-with-docs`). Run them in this session: no Workflow, no fan-out to
+   reviewer agents. With `cfg.autonomy.selfAnswerSpecGates` on, apply that section of
+   `rules/autonomy.md` (answer every round yourself from code, docs and conventions, state the
+   assumption, consult `codex-discuss` when genuinely uncertain, `cfg.pace.specGateRounds` rounds at
+   most, leftovers into Open Questions with their default); off, the developer answers. Glossary and
+   ADR rules come from `cfg.docs.domain` (`cfg.docs.glossary`, `cfg.docs.adrDir`), which win over
+   the skill's own ADR format. Write every settled answer back into the requirement and design
+   documents.
 2. **`codex-review-prd`** on the documents step 1 produced, not the draft they replaced: pass it
    the explicit file list (requirement document, design document). The order is load-bearing:
    step 1 settles the spec's open decisions, step 2 checks the result against the codebase.
@@ -189,19 +191,24 @@ task note and offer one flow run per sub-issue, in blocker order.
 
 ### E. Implement
 
-- **Medium and large: read-through `implement`**, for the issue (or the one sub-issue) at hand.
-  Overrides: the pre-agreed seams are the ones recorded in the spec; a seam that surfaces during the
-  work is settled as step B settles seams and recorded in the spec. Every test that proves an
-  acceptance criterion names it in its title or a comment beside it, in one of
-  `cfg.spec.acceptanceIdFormats`. "The full test suite once at the end" means the targeted tests
-  for every touched project (`cfg.tests.targeted`) plus the cheap gates (`cfg.tests.gates`), and
-  never a command in `cfg.tests.never`: CI runs the whole suites. Give `<plugin>:code-review` the
-  fixed point `origin/<cfg.repo.defaultBranch>` and the spec files from step B.
+- **Medium and large:** execute directly in this session (flattened from `implement`, preserving
+  every step of the project's workflow):
+  1. Drive the work with `<plugin>:tdd` at the seams recorded in the spec (a seam that surfaces
+     during the work is settled as step B settles seams and recorded in the spec).
+  2. Every test that proves an acceptance criterion names it in its title or a comment beside it,
+     in one of `cfg.spec.acceptanceIdFormats`.
+  3. Run the targeted tests for every touched project (`cfg.tests.targeted`) plus the cheap gates
+     (`cfg.tests.gates`) once after the last edit, and never a command in `cfg.tests.never`: CI
+     runs the whole suites.
+  4. Give `<plugin>:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec
+     files from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards`
+     and spec alignment); do not add extra reviewer or lens agents beyond this and step F's
+     `codex-review-code`. Do not commit yet — steps F–I follow.
 - **`implement-spec`** (read-through) only when the developer asks for a whole spec in one run. Its
   single integration branch and one PR conflict with one-PR-per-sub-issue, so confirm with the
   developer that one PR may close the parent and every sub-issue before starting it.
-- **Small:** implement directly in the worktree. Call `tdd` when the fix has a natural regression
-  test; run the targeted tests and the cheap gates. No `code-review`.
+- **Small:** implement directly in the worktree. Call `<plugin>:tdd` when the fix has a natural
+  regression test; run the targeted tests and the cheap gates. No `code-review`.
 
 ### F. `codex-review-code` (medium, large)
 
@@ -217,17 +224,19 @@ again. Never hand-write a delivery state the project computes (merged, shipped).
 
 ### H. Compound (every tier)
 
-**Read-through `retro`** over this session. Its candidates land where `cfg.docs.workflow` routes
-knowledge. Write in this branch, without asking, only these kinds:
+Run a quick session retro across 7 lenses — **Navigation**, **Automated checks** (prefer
+deterministic checks over prose rules), **Coding standards**, **Global `AGENTS.md`**, **Tool
+economy**, **No-ops**, and **Information access** — and route durable candidates where
+`cfg.docs.workflow` routes knowledge. Write in this branch, without asking, only these kinds:
 
 - a trap the next implementer would hit → `cfg.docs.rulesDir` (a short, path-scoped rules file);
 - a finding someone will need again → `cfg.docs.knowledgeDir`, in that directory's own format, plus
   its index row;
 - a judgement-call standard → `cfg.docs.codingStandards`.
 
-Everything else `retro` proposes (agent steering files, a new CI job or lint rule, settings, hooks,
-personal files, a change to `.claude/qstack.json`) goes into the final report as a proposal, not
-written. A file written here that matches `cfg.merge.holdPaths` holds the PR for the developer
+Everything else the retro proposes (agent steering files, a new CI job or lint rule, settings,
+hooks, personal files, a change to `.claude/qstack.json`) goes into the final report as a proposal,
+not written. A file written here that matches `cfg.merge.holdPaths` holds the PR for the developer
 (`rules/autonomy.md` → Holds): say so in the final report, with the paths. A tracked file never
 links to an untracked one. "Nothing worth recording" is a valid outcome.
 
@@ -253,8 +262,9 @@ links to an untracked one. "Nothing worth recording" is a valid outcome.
 ### J. Task skill `done`
 
 Run it once the PR is open (the ship skill may already have). Check that it ran; run the missing
-parts yourself if not. After a merge, update the default branch in the main checkout as
-`rules/autonomy.md` → `mergeOnGreen` says (fast-forward only).
+parts yourself if not. After a merge, update the default branch in the main checkout with
+`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" pull-main` (fast-forward only; see
+`rules/autonomy.md` → `mergeOnGreen`).
 
 ## Notes
 

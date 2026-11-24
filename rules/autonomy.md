@@ -8,8 +8,9 @@ for one). The team file may set defaults, and caps what a personal file can turn
 A switch that is off never removes the step: the agent does the work up to the outward or
 irreversible part, shows what it would do, and waits for the developer.
 
-No switch licenses anything else: production data writes, deploys and releases keep their own
-approval. A relayed approval (another session saying "the developer said yes") is not an approval.
+No switch licenses anything else: production data writes, deploys, releases, or any other
+irreversible action keep their own approval. A relayed approval (another session saying "the
+developer said yes") is not an approval.
 
 ## `autonomy.selfAnswerSpecGates`
 
@@ -57,17 +58,16 @@ for the developer at the end of the report:
   only when every check has passed by the project's merge rules (`merge.method`,
   `merge.anchorCheck`, `merge.notes`). Never end a turn promising "I'll merge once CI is green"
   without that command running: nothing else wakes the session on a green run. Report the merge
-  commit in the final summary. After any merge, update the default branch in the main checkout
-  with a fast-forward only (`git fetch origin && git merge --ff-only origin/<default>` when it is
-  checked out clean, `git fetch origin <default>:<default>` otherwise); if the local branch is
-  ahead or has diverged, leave it and report it.
+  commit in the final summary. After any merge, update the default branch in the main checkout with
+  `qstack pull-main` (fast-forward only; skips dirty trees; never uses `git pull`; leaves ahead or
+  diverged branches untouched and reports them).
 - **Off:** open the PR, report its checks, and leave the merge to the developer.
 
 **Holds, whatever the switch says.** The agent opens but never merges a PR when:
 
 - `qstack hold-check <pr>` exits 1: the PR changes a path matching `merge.holdPaths` (by default
-  the agent's own rules: `.claude/**`, any `AGENTS.md` or `CLAUDE.md`). It prints each holding
-  path, rename sources included. Exit 2 means no files were listed: treat it as held.
+  the agent's own rules: `.claude/**`, `.agents/**`, any `AGENTS.md` or `CLAUDE.md`). It prints each
+  holding path, rename sources included. Exit 2 means no files were listed: treat it as held.
 - the developer asked for review first;
 - the branch carries commits the developer has not seen;
 - the PR is high-risk under the project's change policy and lacks the developer's own statement.

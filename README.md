@@ -5,8 +5,8 @@ from one configuration file. The skills hold the process; `.claude/qstack.json` 
 holds what is true of that repository (where its documents live, how its tests run, how it merges);
 each developer's personal file holds how far the agent goes without asking.
 
-Status: 0.2.0, extracted from one team's working setup on 2026-11-19. The repository is
-`qinscode/qstack` on GitHub (private).
+Status: 0.3.0, updated 2026-11-24 (extracted from one team's working setup on 2026-11-19). The
+repository is `qinscode/qstack` on GitHub (private).
 
 ## What is in it
 
@@ -16,8 +16,8 @@ Status: 0.2.0, extracted from one team's working setup on 2026-11-19. The reposi
 | `skills/codex-review-code` | An independent code review of a diff by the `codex` CLI, against the issue or requirement document. Every finding carries a check you can run. |
 | `skills/codex-review-prd` | The same reviewer over a spec, cross-checked against the code. |
 | `skills/codex-discuss`, `skills/codex-debug` | A second opinion on a decision; an independent root-cause hunt. |
-| `skills/git-commit` | The ship skill: commit with the project's scopes → issue → PR → board → `qstack merge-watch` → task close-out. |
-| `skills/task` | Task management on GitHub Issues and the project board: `list`, `start #n`, `note`, `status`, `done`. |
+| `skills/git-commit` | The ship skill: commit with the project's scopes → issue → PR → `qstack board-sync` → `qstack merge-watch` → `qstack pull-main` → task close-out. |
+| `skills/task` | Task management on GitHub Issues and the project board via `qstack task`: `list`, `start #n`, `note`, `status`, `done`. |
 | `skills/git-worktree` | A worktree with the project's gitignored local files and dependencies, and a guarded teardown. |
 | `skills/arena`, `skills/swarm` | Capped fan-outs (several candidates at one task; one worker per independent slice). Only when asked for by name. |
 | `rules/pace.md` | The pace rules (stage budgets, one review per PR, no idle waits), each with the incident behind it. |
@@ -31,7 +31,8 @@ keep its own in place of qstack's: see [Replacing the task or ship skill](#repla
 
 ## Requirements
 
-- Claude Code with plugin support; `git`, `gh` (authenticated), `python3` 3.9 or newer.
+- Claude Code with plugin support; `git`, `gh` (authenticated; 2.45+ recommended for Projects v2 and
+  `subIssuesSummary`), `python3` 3.9 or newer.
 - The `mattpocock-skills` plugin from `claude-plugins-official` (declared as a dependency in
   `.claude-plugin/plugin.json`). `flow` reads its skills at run time and stops if one is missing.
 - The `codex` CLI for the `codex-*` skills. Without it, set `reviewers.codex.enabled` to `false` in
@@ -130,7 +131,7 @@ Four layers, later wins. `qstack sources` shows which were read; `qstack config`
 | `spec.acceptanceIdFormats` | The ways a test may name the acceptance criterion it proves. | `["#<issue> AC-nn"]` |
 | `spec.maxRequirementLines`, `spec.maxDesignLines` | The spec sizes at which `flow` stops and splits. | `400`, `800` |
 | `task.skill` | The skill that starts, notes and closes an issue's task. A bare name is the project's or the developer's own skill; `qstack:task` is this plugin's. | `"qstack:task"` |
-| `task.branchPattern`, `task.workDir` | Issue branch name; the folder under the main checkout that holds one work folder per issue. | `"<issue>-<slug>"`, `".work"` |
+| `task.branchPattern`, `task.workDir` | Documented issue branch convention (`qstack task` creates and parses `<issue>-<slug>`, also recognizing `<prefix>/<issue>-<slug>`); the folder under the main checkout that holds one work folder per issue. | `"<issue>-<slug>"`, `".work"` |
 | `task.specStatusCommand` | A command that reports on an issue's requirement document; `<issue>` is replaced by the number. | `"node scripts/requirements.mjs status \"#<issue>\" --spec"` |
 | `worktree.dir` | Where worktrees go, under the main checkout. | `".worktree"` |
 | `worktree.localFilesScript`, `worktree.installCommand`, `worktree.depsProbe` | What makes a fresh worktree usable: the project's script that links or copies the gitignored local files (called as `<script> <worktree>`), the dependency install, and a file that shows the install ran. | `"pnpm install --frozen-lockfile"` |
@@ -150,7 +151,7 @@ Four layers, later wins. `qstack sources` shows which were read; `qstack config`
 | `merge.method` | `merge`, `squash` or `rebase`. | `"merge"` |
 | `merge.anchorCheck` | A check present on every PR. A PR is green only when it is present and every check passed: this stops a merge on webhook checks alone, before the Actions checks have registered. | `"semgrep/ci"` |
 | `merge.agentMerge` | `allowed`, or `never` (forces every developer's `autonomy.mergeOnGreen` off). | `"allowed"` |
-| `merge.holdPaths` | Regular expressions (Python `re.search`) for paths the agent never merges unreviewed. Default: the agent's own rules. | `["^\\.claude/", "(^|/)(AGENTS|CLAUDE)\\.md$"]` |
+| `merge.holdPaths` | Regular expressions (Python `re.search`) for paths the agent never merges unreviewed. Default: the agent's own rules. | `["^\\.claude/", "^\\.agents/", "(^|/)(AGENTS|CLAUDE)\\.md$"]` |
 | `merge.selfApproval` | `null`, or the record a high-risk PR carries: `{heading, ciLinePrefix}`. `merge-watch` fills the CI line before merging and refuses when the record has none. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**"}` |
 | `merge.notes` | The project's merge rules in sentences, for the ship skill and the reader. | `"Never gh pr merge --auto: ..."` |
 | `shared.rules` | Rules about shared resources (a shared test database, production). Rendered into the worker rules. | `"Production is read-only."` |
@@ -203,6 +204,9 @@ run to a merged PR:
 | `qstack session-context` | The always-on rules; empty outside an opted-in project. | 0 |
 | `qstack hold-check <pr>` | Each changed path (rename sources included) that matches `merge.holdPaths`. `--stdin` tests a list of paths instead. | 1 held, 2 no files listed, 0 clear |
 | `qstack merge-watch <pr>` | Waits for the PR's checks, then merges only when the gate passes and nothing holds the PR. Prints `MERGED <sha>`, `GREEN … - not merged: <why>` or `NOT MERGED - <why>` with the failing checks. `--no-merge` watches only; `--approved` stands for the developer's own word when `autonomy.mergeOnGreen` is off. | 0 merged or green, 1 not green |
+| `qstack board-sync [--issue <N>] [--pr <M>]` | Adds the issue and/or PR to the project board, sets `board.statusField` to `board.inProgress`, and ensures & assigns today's Sprint option (triple-guarded against partial GraphQL responses before mutating). | 0 synced or skipped, 1 failed |
+| `qstack pull-main` | Fast-forwards `repo.defaultBranch` in the main checkout safely (`git fetch origin` + `merge --ff-only`, or `fetch origin <default>:<default>` when on another branch). Skips dirty trees; leaves ahead or diverged branches untouched. | 0 synced/skipped, 1 failed |
+| `qstack task <list\|start\|status\|note\|done>` | Deterministic task management CLI backing `skills/task`: lists open `@me` issues by board Status, creates/reuses/adopts `<n>-<slug>` worktrees, prints status/ACs/spec/notes across paginated comments, updates status or appends `--milestone` notes, and verifies PRs + atomically archives work folders without overwriting. | 0 ok, 1 failed, 2 usage |
 | `qstack sprint-name` | Today's sprint name from `board.sprint` (`--date YYYY-MM-DD` for another day). | 1 when no sprint is configured |
 | `qstack worktree-leftovers <path>` | The ignored files in a worktree that are not regenerable, linked or copied per the `worktree` section. | 1 when there are any |
 | `qstack resolve <skill>...` | The `SKILL.md` and companion files of read-through plugin skills; `--check` for all of them. | 1 when a file is missing |
@@ -225,6 +229,34 @@ The merge is one command, not prose a model re-types, so its rules hold whoever 
    fails (a worktree still holds the branch), it reports the merge as landed.
 
 `tests/test_merge_watch.py` covers each of these against a stand-in `gh`.
+
+## What `board-sync`, `pull-main`, and `task` guarantee
+
+The other mechanical git/GitHub workflows are tested commands too, not multi-line prose snippets:
+
+1. **`board-sync` validates read-only first and triple-guards Sprint creation.** All project/field
+   lookups and the Sprint GraphQL guard run BEFORE any write (`item-add`, `updateProjectV2Field`,
+   `item-edit`). Before mutating, `board-sync` checks that the GraphQL lookup returned a list, that
+   its length equals `field-list`'s option count, and that every existing option `id` is preserved
+   and non-empty — a partial or empty response refuses with zero board writes. (Because GitHub's
+   `updateProjectV2Field` API has no server-side compare-and-swap token, avoid concurrent Sprint
+   creations at sprint rollover or pre-create upcoming Sprint options.)
+2. **`pull-main` never uses `git pull`, never resets, and protects ignored files.** It fetches
+   first, resolves `refs/remotes/origin/<default>` unambiguously, passes `--no-overwrite-ignore`
+   to `git merge --ff-only`, skips dirty trees, and leaves ahead or diverged default branches
+   untouched.
+3. **`task` parses flags strictly, scopes every `gh` call to `repo.slug`, and protects data.**
+   `argparse(..., allow_abbrev=False)` rejects abbreviated mutation flags and ensures boolean flags
+   never swallow positional text; every repo-scoped `gh` call passes `--repo`; board reads query
+   the exact configured `board.statusField` and project node ID via GraphQL; paginated comment
+   reads work without `--slurp` and reject non-array responses; `start` / `note` / `done` print the
+   resolved `#N <title>` before mutating; `done` verifies the PR actually belongs to the resolved
+   issue (and `--allow-merged` accepts a closed issue after `Closes #N`); and `done --archive`
+   rejects symlinks and uses a single-syscall exclusive directory rename (`renamex_np(RENAME_EXCL)`
+   on macOS, `renameat2(RENAME_NOREPLACE)` on Linux) so it never overwrites or splits a work folder.
+
+`tests/test_board_and_task.py` covers each of these against real temporary git repositories and the
+stand-in `gh`.
 
 ## Replacing the task or ship skill
 
