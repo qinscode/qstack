@@ -9,7 +9,15 @@ import sys
 from lib.board import sprint_name
 from lib.common import PLUGIN_ROOT, TEAM_FILE, on_path, run_cmd
 from lib.evidence import KIND_RE
-from lib.reviewers import REVIEWER_BACKENDS, parse_reviewer_spec, probe_reviewer
+from lib.reviewers import (
+    HOST_RUNTIMES,
+    REVIEWER_BACKENDS,
+    normalize_runtime,
+    parse_candidate_specs,
+    parse_reviewer_spec,
+    probe_reviewer,
+    resolve_reviewers_detailed,
+)
 from lib.worktree import parse_worktree_list_porcelain
 
 
@@ -94,12 +102,91 @@ def cmd_doctor(cfg, args):
 
     add("OK" if on_path("gh") else "WARN", "gh CLI " + ("found" if on_path("gh") else "not on PATH: issue, PR and hold-check steps will fail"))
     rev_cfg = data["reviewers"]
+    prio_val = rev_cfg.get("priority")
+    prio_ok = True
+    if prio_val is not None:
+        try:
+            parse_candidate_specs(prio_val, "reviewers.priority")
+        except ValueError as err:
+            add("FAIL", f"reviewers.priority: {err}")
+            prio_ok = False
+    by_rt_val = rev_cfg.get("priorityByRuntime")
+    by_rt_ok = True
+    if by_rt_val is not None:
+        if not isinstance(by_rt_val, dict):
+            add("FAIL", f"reviewers.priorityByRuntime = {by_rt_val!r}: must be an object")
+            by_rt_ok = False
+        else:
+            for rt_key, rt_specs in by_rt_val.items():
+                try:
+                    canon_rt = normalize_runtime(rt_key)
+                except ValueError as err:
+                    add("FAIL", f"reviewers.priorityByRuntime: {err}")
+                    by_rt_ok = False
+                    continue
+                if canon_rt is None or rt_key not in HOST_RUNTIMES:
+                    add("FAIL", f"reviewers.priorityByRuntime: unsupported runtime key '{rt_key}'")
+                    by_rt_ok = False
+                    continue
+                if rt_specs is not None:
+                    try:
+                        parse_candidate_specs(rt_specs, f"reviewers.priorityByRuntime.{canon_rt}")
+                    except ValueError as err:
+                        add("FAIL", f"reviewers.priorityByRuntime.{canon_rt}: {err}")
+                        by_rt_ok = False
+
     default_specs = rev_cfg.get("default")
-    default_backends = []
-    default_entries = {}
+    is_auto = (
+        isinstance(default_specs, list)
+        and len(default_specs) == 1
+        and isinstance(default_specs[0], str)
+        and default_specs[0].strip().lower() == "auto"
+    )
     if not isinstance(default_specs, list):
         add("FAIL", f"reviewers.default = {default_specs!r}: must be a list of reviewer specs")
+    elif not default_specs:
+        add("OK", "reviewers.default is empty: external peer review disabled")
+    elif is_auto:
+        printed_backends = []
+        if prio_ok and by_rt_ok:
+            resolved_auto, auto_errors, auto_meta = resolve_reviewers_detailed(cfg)
+            for err in auto_errors:
+                add("WARN", err)
+            for r in resolved_auto:
+                backend = r["backend"]
+                printed_backends.append(backend)
+                add("OK", f"reviewer '{backend}' ({r['cli']} CLI) found")
+                if ns.probe:
+                    probe = probe_reviewer(r, timeout_seconds=ns.probe_timeout)
+                    if probe["ok"]:
+                        add("OK", f"reviewer '{backend}' live probe OK ({probe['latencyMs']}ms)")
+                    else:
+                        add("FAIL", f"reviewer '{backend}' live probe failed: {probe['error']}")
+            ready_count = sum(
+                1
+                for name, meta in REVIEWER_BACKENDS.items()
+                if (rev_cfg.get(name) or {}).get("enabled", True) and on_path(meta["cli"])
+            )
+            if ready_count < 2:
+                add(
+                    "WARN",
+                    f"only {ready_count} reviewer CLI enabled/installed; install a second reviewer CLI "
+                    "or run 'qstack reviewers setup' for cross-vendor review",
+                )
+            if not getattr(cfg, "personal_reviewers_configured", False):
+                add(
+                    "OK",
+                    "reviewers: auto cross-vendor mode (customize priority/availability with 'qstack reviewers setup')",
+                )
+        for backend, meta in REVIEWER_BACKENDS.items():
+            if backend in printed_backends:
+                continue
+            bcfg = rev_cfg.get(backend) or {}
+            if bcfg.get("enabled", True) and on_path(meta["cli"]):
+                add("OK", f"optional reviewer '{backend}' ({meta['cli']} CLI) found")
     else:
+        default_backends = []
+        default_entries = {}
         for raw in default_specs:
             try:
                 backend, model_override = parse_reviewer_spec(raw)
@@ -112,8 +199,6 @@ def cmd_doctor(cfg, args):
                     }
             except ValueError as err:
                 add("FAIL", f"reviewers.default: {err}")
-        if not default_specs:
-            add("OK", "reviewers.default is empty: external peer review disabled")
         for backend in default_backends:
             meta = REVIEWER_BACKENDS[backend]
             bcfg = rev_cfg.get(backend) or {}
@@ -129,6 +214,13 @@ def cmd_doctor(cfg, args):
                         add("FAIL", f"reviewer '{backend}' live probe failed: {probe['error']}")
             else:
                 add("WARN", f"reviewer '{backend}' ({meta['cli']} CLI) not on PATH: peer-review-* skills will fail until installed or removed from reviewers.default")
+        if default_backends and prio_ok and by_rt_ok:
+            try:
+                _, _, static_meta = resolve_reviewers_detailed(cfg)
+                for warn in static_meta["warnings"]:
+                    add("WARN", warn)
+            except ValueError:
+                pass
         for backend, meta in REVIEWER_BACKENDS.items():
             if backend in default_backends:
                 continue

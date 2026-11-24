@@ -7,23 +7,30 @@ Authoritative invocation, waiting, clean-tree, and capped-run triage reference s
 Every invocation resolves its active reviewer list through `qstack reviewers` before launching anything:
 
 ```bash
-# Default reviewers from cfg.reviewers.default (merged from defaults -> .claude/qstack.json -> ~/.claude/qstack.json -> .claude/qstack.local.json)
+# Automatic cross-vendor selection (default `["auto"]`, honoring priority / priorityByRuntime / enabled)
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --json
+
+# Simulate or override the detected host runtime (claude, antigravity, codex, or none)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --host-runtime claude --json
 
 # Ad-hoc per-run override (single backend, specific model, or multi-model fan-out)
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "antigravity" --json
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "claude" --json
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "codex,antigravity,claude" --json
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "antigravity:Claude Opus 5.5 (High),codex" --large --json
+
+# Guided configuration wizard / non-interactive setup for priority and availability
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers setup
 ```
 
 **Selection rules:**
-- No backend/model named by the user → omit `--select`; runs `cfg.reviewers.default` (default `["codex"]`). Developers override the default anytime in `.claude/qstack.local.json` or `~/.claude/qstack.json`. When running inside **Codex** as the main runtime and `cfg.reviewers.default` is `["codex"]`, prefer `--select claude` or `--select antigravity` (or override `reviewers.default` personally) so peer review stays cross-vendor.
+- No backend/model named by the user → omit `--select`. With `reviewers.default: ["auto"]`, `qstack reviewers` detects the current host (`ANTIGRAVITY_AGENT`, `CLAUDECODE`, `CODEX_*`), skips backends matching the host runtime, skips disabled (`enabled: false`) or uninstalled CLIs, and returns the highest-priority eligible backend from `priorityByRuntime.<runtime>` or `priority`.
+- When `configured` is `false` or resolution fails with no eligible cross-vendor backend, list `availableBackends` (installed vs disabled/missing) and guide the user to run `qstack reviewers setup` (or run `qstack reviewers setup --mode auto --priority ... --enable ... --yes` once they state their preference).
 - User names a backend (`antigravity` / `agy` / `codex` / `claude`) → `--select "<backend>"`.
 - User names a specific model (e.g. `antigravity:Claude Opus 5.5 (High)`, `codex:o3`, `claude:opus`) → `--select "<backend>:<model>"`.
 - User asks for multi-model review ("多模型 review", "用 codex 和 antigravity 一起审", "multi-model review") → `--select "codex,antigravity"` (or the exact list requested).
-- If `qstack reviewers` returns `reviewers: []` (because `reviewers.default` is `[]`), external peer review is disabled by config: skip the run and report that plainly.
-- If `qstack reviewers` exits non-zero (missing CLI, disabled backend, or unknown backend), stop and report its error verbatim; never silently fall back or pretend the review ran.
+- If `qstack reviewers` returns `reviewers: []` with exit `0` (because `reviewers.default` is `[]`), external peer review is disabled by config: skip the run and report that plainly.
+- If `qstack reviewers` exits non-zero (no eligible cross-vendor CLI, missing CLI, disabled backend, or unknown backend), stop and report its error + setup guidance verbatim; never silently fall back to same-vendor review or pretend the review ran.
 
 ## 2. Supported backends
 

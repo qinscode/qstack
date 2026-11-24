@@ -4,6 +4,16 @@
     "selfAnswerSpecGates": true,
     "actOnReviewFindings": true,
     "commitWhenVerified": true,
-    "mergeOnGreen": true
+    "mergeOnGreen": true,
+    "cleanupWorktreeOnMerge": false
+  },
+  "reviewers": {
+    "default": ["auto"],
+    "priority": ["codex", "claude", "antigravity"],
+    "priorityByRuntime": {
+      "claude": ["codex", "antigravity"],
+      "antigravity": ["claude", "codex"],
+      "codex": ["claude", "antigravity"]
+    }
   }
 }
