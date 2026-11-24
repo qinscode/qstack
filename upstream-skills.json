@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "sources": {
+    "mattpocock-skills": {
+      "repo": "mattpocock/skills",
+      "track": "releases",
+      "branch": "main",
+      "pinnedRef": "v1.3.1",
+      "pinnedSha": "24fe0ef7737efae15c87225755e9f6f5965e4888",
+      "exclude": [
+        "agents/openai.yaml"
+      ],
+      "skills": {
+        "code-review": {
+          "localDir": "skills/code-review",
+          "upstreamDir": "skills/engineering/code-review"
+        },
+        "codebase-design": {
+          "localDir": "skills/codebase-design",
+          "upstreamDir": "skills/engineering/codebase-design"
+        },
+        "diagnosing-bugs": {
+          "localDir": "skills/diagnosing-bugs",
+          "upstreamDir": "skills/engineering/diagnosing-bugs"
+        },
+        "domain-modeling": {
+          "localDir": "skills/domain-modeling",
+          "upstreamDir": "skills/engineering/domain-modeling"
+        },
+        "grilling": {
+          "localDir": "skills/grilling",
+          "upstreamDir": "skills/productivity/grilling"
+        },
+        "handoff": {
+          "localDir": "skills/handoff",
+          "upstreamDir": "skills/productivity/handoff"
+        },
+        "implement-spec": {
+          "localDir": "skills/implement-spec",
+          "upstreamDir": "skills/engineering/implement-spec"
+        },
+        "pr": {
+          "localDir": "skills/pr",
+          "upstreamDir": "skills/engineering/pr"
+        },
+        "research": {
+          "localDir": "skills/research",
+          "upstreamDir": "skills/engineering/research"
+        },
+        "tdd": {
+          "localDir": "skills/tdd",
+          "upstreamDir": "skills/engineering/tdd"
+        },
+        "to-spec": {
+          "localDir": "skills/to-spec",
+          "upstreamDir": "skills/engineering/to-spec"
+        },
+        "to-tickets": {
+          "localDir": "skills/to-tickets",
+          "upstreamDir": "skills/engineering/to-tickets"
+        },
+        "triage": {
+          "localDir": "skills/triage",
+          "upstreamDir": "skills/engineering/triage"
+        },
+        "wayfinder": {
+          "localDir": "skills/wayfinder",
+          "upstreamDir": "skills/engineering/wayfinder"
+        }
+      }
+    }
+  }
+}
