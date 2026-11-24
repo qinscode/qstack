@@ -18,7 +18,10 @@ Usage (run from any checkout or worktree of the project):
   qstack hold-check <pr>        does this PR touch a path the agent must not merge? exit 1 = held
   qstack merge-watch <pr>       wait for the PR's checks, then merge only when the gate and the
                                 configuration allow it; --no-merge watches only; --approved stands
-                                for the developer's own word when autonomy.mergeOnGreen is off
+                                for the developer's own word when autonomy.mergeOnGreen is off;
+                                --cleanup-worktree / --no-cleanup-worktree overrides post-merge cleanup
+  qstack verify --kind <k> -- <cmd...>
+                                run a command cleanly and record exitCode + durationMs evidence
   qstack evidence <record|list|check> [...]
                                 SHA-bound verification evidence ledger for HEAD / PR commits
   qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
@@ -70,7 +73,7 @@ from lib.config import (  # noqa: E402
 )
 from lib.doctor import cmd_doctor  # noqa: E402
 from lib.events import cmd_stats  # noqa: E402
-from lib.evidence import cmd_evidence  # noqa: E402
+from lib.evidence import cmd_evidence, cmd_verify  # noqa: E402
 from lib.merge import cmd_hold_check, cmd_merge_watch  # noqa: E402
 from lib.pull_main import cmd_pull_main  # noqa: E402
 from lib.reviewers import cmd_reviewers  # noqa: E402
@@ -90,6 +93,7 @@ COMMANDS = {
     "sync-antigravity": cmd_sync_antigravity,
     "hold-check": cmd_hold_check,
     "merge-watch": cmd_merge_watch,
+    "verify": cmd_verify,
     "evidence": cmd_evidence,
     "stats": cmd_stats,
     "board-sync": cmd_board_sync,

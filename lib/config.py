@@ -15,6 +15,7 @@ from lib.common import (
     deep_merge,
     git,
     read_json,
+    run_cmd,
     slug_from_remote,
 )
 
@@ -109,6 +110,77 @@ class Config:
     def emit_warnings(self):
         for line in self.warnings:
             print(f"qstack: warning: {line}", file=sys.stderr)
+
+
+def _read_trusted_layer_from_main(main_dir):
+    path = os.path.join(main_dir, TEAM_FILE)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        raw = read_json(path)
+    except (OSError, ValueError) as err:
+        raise RuntimeError(f"trusted team config {path} is invalid ({err})")
+    if not isinstance(raw, dict):
+        raise RuntimeError(f"trusted team config {path} must be a JSON object")
+    return {k: v for k, v in raw.items() if k not in META_KEYS}
+
+
+def load_trusted_team_config(cfg, fetch=False):
+    """Load merged defaults + trusted team policy, ignoring worktree edits and QSTACK_TEAM_FILE.
+
+    Prefers `<origin>/<defaultBranch>:.claude/qstack.json`. Only when that ref does not exist
+    or does not track `.claude/qstack.json` (solo untracked setup) does it fall back to
+    `<mainCheckout>/.claude/qstack.json`. Invalid JSON in the trusted config fails closed.
+    """
+    main_dir = cfg.main_checkout or cfg.checkout
+    data = copy.deepcopy(cfg.defaults)
+    source = "defaults"
+    if not main_dir:
+        return data, source
+
+    head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=main_dir)
+    if head and "/" in head:
+        default_branch = head.split("/", 1)[1]
+    else:
+        main_layer = _read_trusted_layer_from_main(main_dir)
+        default_branch = ((main_layer.get("repo") or {}).get("defaultBranch")) or "main"
+
+    remote_ref = f"refs/remotes/origin/{default_branch}"
+    has_remote_ref = run_cmd(["git", "rev-parse", "--verify", f"{remote_ref}^{{commit}}"], cwd=main_dir).returncode == 0
+    if has_remote_ref and fetch and os.environ.get("QSTACK_NO_FETCH") != "1":
+        fetched = run_cmd(["git", "fetch", "origin", default_branch, "--quiet"], cwd=main_dir)
+        if fetched.returncode != 0:
+            err = (fetched.stderr or fetched.stdout or f"exit {fetched.returncode}").strip()
+            print(f"qstack: warning: git fetch origin {default_branch} failed ({err}); using cached {remote_ref}", file=sys.stderr)
+
+    team_layer = {}
+    if has_remote_ref and run_cmd(["git", "cat-file", "-e", f"{remote_ref}:{TEAM_FILE}"], cwd=main_dir).returncode == 0:
+        shown = run_cmd(["git", "show", f"{remote_ref}:{TEAM_FILE}"], cwd=main_dir)
+        if shown.returncode != 0:
+            err = (shown.stderr or shown.stdout or f"exit {shown.returncode}").strip()
+            raise RuntimeError(f"could not read trusted team config from {remote_ref}:{TEAM_FILE}: {err}")
+        try:
+            raw = json.loads(shown.stdout)
+        except ValueError as err:
+            raise RuntimeError(f"trusted team config {remote_ref}:{TEAM_FILE} is not valid JSON ({err})")
+        if not isinstance(raw, dict):
+            raise RuntimeError(f"trusted team config {remote_ref}:{TEAM_FILE} must be a JSON object")
+        team_layer = {k: v for k, v in raw.items() if k not in META_KEYS}
+        source = f"origin/{default_branch}"
+    else:
+        team_layer = _read_trusted_layer_from_main(main_dir)
+        source = "main"
+
+    data = deep_merge(data, team_layer)
+    repo = data["repo"]
+    if not repo.get("slug"):
+        repo["slug"] = slug_from_remote(git("remote", "get-url", "origin", cwd=main_dir))
+    if not repo.get("defaultBranch"):
+        repo["defaultBranch"] = default_branch
+    repo["checkout"] = cfg.checkout
+    repo["mainCheckout"] = cfg.main_checkout
+    data["pluginRoot"] = PLUGIN_ROOT
+    return data, source
 
 
 def cmd_config(cfg, _args):

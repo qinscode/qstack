@@ -1,4 +1,4 @@
-"""Worktree inspection, leftover detection, and guarded worktree sweep."""
+"""Worktree inspection, leftover detection, guarded sweep, and post-merge cleanup."""
 
 import argparse
 import fnmatch
@@ -6,7 +6,8 @@ import json
 import os
 import sys
 
-from lib.common import run_cmd
+from lib.common import git, run_cmd
+from lib.config import load_trusted_team_config
 from lib.events import emit_event
 
 
@@ -62,7 +63,7 @@ def _dir_may_contain_allowed(dir_path, worktree_cfg):
     return False
 
 
-def find_worktree_leftovers(cfg, wt_path):
+def find_worktree_leftovers(cfg, wt_path, worktree_cfg=None):
     """Return ignored paths inside `wt_path` that are NOT regenerable, linked, or copied."""
     out = run_cmd(["git", "status", "--porcelain", "-z", "--ignored=matching"], cwd=wt_path)
     if out.returncode != 0:
@@ -80,7 +81,7 @@ def find_worktree_leftovers(cfg, wt_path):
             ignored.append(entry[3:])
         idx += 2 if code[0] in ("R", "C") or code[1] in ("R", "C") else 1
 
-    wt_cfg = cfg.data["worktree"]
+    wt_cfg = worktree_cfg if worktree_cfg is not None else load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
     wt_root = os.path.realpath(wt_path)
     leftovers = []
     for p in ignored:
@@ -131,7 +132,7 @@ def cmd_worktree_leftovers(cfg, args):
         return 2
     try:
         leftovers = find_worktree_leftovers(cfg, args[0])
-    except ValueError as err:
+    except (ValueError, RuntimeError) as err:
         print(f"qstack: {err}", file=sys.stderr)
         return 2
 
@@ -142,21 +143,22 @@ def cmd_worktree_leftovers(cfg, args):
     return 1 if leftovers else 0
 
 
-def scan_worktrees(cfg, fetch=True):
+def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
     """Scan all linked worktrees and classify each as REMOVABLE, KEEP, DESKTOP-APP, or MISSING."""
     if not cfg.main_checkout:
         raise RuntimeError("not inside a git checkout")
     main_checkout = cfg.main_checkout
-    default_branch = cfg.data["repo"]["defaultBranch"]
+    trusted_data, _source = load_trusted_team_config(cfg, fetch=fetch)
+    wt_cfg = worktree_cfg if worktree_cfg is not None else trusted_data["worktree"]
+    default_branch = trusted_data["repo"]["defaultBranch"]
     remote_ref = f"refs/remotes/origin/{default_branch}"
 
-    if fetch:
-        fetched = run_cmd(["git", "fetch", "origin", default_branch, "--quiet"], cwd=main_checkout)
-        if fetched.returncode != 0:
-            err = (fetched.stderr or fetched.stdout or f"exit {fetched.returncode}").strip()
-            print(f"qstack: warning: git fetch origin {default_branch} failed ({err}); using local {remote_ref}", file=sys.stderr)
-
     ref_check = run_cmd(["git", "rev-parse", "--verify", f"{remote_ref}^{{commit}}"], cwd=main_checkout)
+    if ref_check.returncode != 0:
+        if fetch:
+            fetched = run_cmd(["git", "fetch", "origin", default_branch, "--quiet"], cwd=main_checkout)
+            if fetched.returncode == 0:
+                ref_check = run_cmd(["git", "rev-parse", "--verify", f"{remote_ref}^{{commit}}"], cwd=main_checkout)
     if ref_check.returncode != 0:
         raise RuntimeError(
             f"remote tracking ref 'origin/{default_branch}' not found; run 'git fetch origin {default_branch}' or check repo.defaultBranch"
@@ -168,6 +170,7 @@ def scan_worktrees(cfg, fetch=True):
 
     real_main = os.path.realpath(main_checkout)
     desktop_prefix = os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
+    antigravity_prefix = os.path.realpath(os.path.expanduser(os.path.join("~", ".gemini", "antigravity", "worktrees"))) + os.sep
     entries = []
     for raw in parse_worktree_list_porcelain(wt_out.stdout):
         wt_path = raw["path"]
@@ -201,7 +204,7 @@ def scan_worktrees(cfg, fetch=True):
         ahead_res = run_cmd(["git", "rev-list", "--count", f"{remote_ref}..{ref}"], cwd=wt_path)
         ahead = int(ahead_res.stdout.strip()) if ahead_res.returncode == 0 and ahead_res.stdout.strip().isdigit() else None
         try:
-            leftovers = find_worktree_leftovers(cfg, wt_path)
+            leftovers = find_worktree_leftovers(cfg, wt_path, worktree_cfg=wt_cfg)
         except ValueError as err:
             leftovers = [f"(unreadable: {err})"]
 
@@ -217,6 +220,20 @@ def scan_worktrees(cfg, fetch=True):
                 "ahead": ahead,
                 "leftovers": leftovers,
                 "reasons": ["owned by Claude Desktop (.claude/worktrees/*); archive in app"],
+            })
+            continue
+
+        if real_wt.startswith(antigravity_prefix):
+            entries.append({
+                "path": wt_path,
+                "branch": branch,
+                "label": label,
+                "status": "KEEP",
+                "merged": merged,
+                "dirty": dirty_count,
+                "ahead": ahead,
+                "leftovers": leftovers,
+                "reasons": ["owned by Antigravity swarm (~/.gemini/antigravity/worktrees/*)"],
             })
             continue
 
@@ -249,10 +266,72 @@ def scan_worktrees(cfg, fetch=True):
     return entries
 
 
-def apply_worktree_sweep(cfg, entries):
-    """Safely remove ONLY `REMOVABLE` non-desktop worktrees without `--force` or `branch -D`."""
+def remove_worktree_safely(cfg, wt, branch, worktree_cfg):
+    """Guarded teardown of a verified-clean worktree: unlink links, clean -fdX, remove (no --force), branch -d."""
     main_checkout = cfg.main_checkout
-    linked_paths = list((cfg.data.get("worktree") or {}).get("linked") or [])
+    linked_paths = list(worktree_cfg.get("linked") or [])
+    real_wt = os.path.realpath(wt)
+
+    try:
+        leftovers = find_worktree_leftovers(cfg, wt, worktree_cfg=worktree_cfg)
+    except ValueError as err:
+        return {"ok": False, "error": str(err)}
+    if leftovers:
+        return {"ok": False, "error": f"non-regenerable leftovers: {', '.join(leftovers[:5])}"}
+
+    for rel in linked_paths:
+        full = os.path.join(wt, rel)
+        if os.path.islink(full):
+            parent_real = os.path.realpath(os.path.dirname(full))
+            if not (parent_real == real_wt or parent_real.startswith(real_wt + os.sep)):
+                return {"ok": False, "error": f"linked path '{rel}' escapes worktree via parent symlink"}
+            os.unlink(full)
+        elif os.path.lexists(full):
+            return {"ok": False, "error": f"linked path '{rel}' is not a symlink; refusing to delete"}
+
+    cleaned = run_cmd(["git", "clean", "-fdX"], cwd=wt)
+    if cleaned.returncode != 0:
+        err = (cleaned.stderr or cleaned.stdout or f"exit {cleaned.returncode}").strip()
+        return {"ok": False, "error": f"git clean -fdX failed: {err}"}
+
+    remaining = run_cmd(["git", "status", "--porcelain", "--ignored=matching"], cwd=wt)
+    if remaining.returncode != 0 or remaining.stdout.strip():
+        details = (remaining.stdout or remaining.stderr).strip().replace("\n", "; ")
+        return {"ok": False, "error": f"worktree still not clean after clean -fdX: {details}"}
+
+    try:
+        cur_wd = os.path.realpath(os.getcwd())
+        if cur_wd == real_wt or cur_wd.startswith(real_wt + os.sep):
+            os.chdir(main_checkout)
+    except OSError:
+        pass
+
+    rem_res = run_cmd(["git", "worktree", "remove", wt], cwd=main_checkout)
+    if rem_res.returncode != 0:
+        err = (rem_res.stderr or rem_res.stdout or f"exit {rem_res.returncode}").strip()
+        return {"ok": False, "error": f"git worktree remove failed: {err}"}
+
+    branch_deleted = False
+    branch_note = None
+    if branch:
+        del_res = run_cmd(["git", "branch", "-d", branch], cwd=main_checkout)
+        if del_res.returncode == 0:
+            branch_deleted = True
+        else:
+            branch_note = (del_res.stderr or del_res.stdout or f"exit {del_res.returncode}").strip()
+
+    return {
+        "ok": True,
+        "path": wt,
+        "branch": branch,
+        "branchDeleted": branch_deleted,
+        "branchNote": branch_note,
+    }
+
+
+def apply_worktree_sweep(cfg, entries, worktree_cfg=None):
+    """Safely remove ONLY `REMOVABLE` non-desktop worktrees without `--force` or `branch -D`."""
+    wt_cfg = worktree_cfg if worktree_cfg is not None else load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
     removed = []
     failed = []
     desktop_count = sum(1 for e in entries if e["status"] == "DESKTOP-APP")
@@ -261,71 +340,16 @@ def apply_worktree_sweep(cfg, entries):
     for entry in entries:
         if entry["status"] != "REMOVABLE":
             continue
-        wt = entry["path"]
-        branch = entry.get("branch")
-        real_wt = os.path.realpath(wt)
-        try:
-            leftovers = find_worktree_leftovers(cfg, wt)
-        except ValueError as err:
-            failed.append({"path": wt, "branch": branch, "error": str(err)})
-            continue
-        if leftovers:
-            failed.append({
-                "path": wt,
-                "branch": branch,
-                "error": f"non-regenerable leftovers appeared: {', '.join(leftovers[:5])}",
+        res = remove_worktree_safely(cfg, entry["path"], entry.get("branch"), wt_cfg)
+        if res["ok"]:
+            removed.append({
+                "path": res["path"],
+                "branch": res["branch"],
+                "branchDeleted": res["branchDeleted"],
+                "branchNote": res["branchNote"],
             })
-            continue
-
-        link_err = None
-        for rel in linked_paths:
-            full = os.path.join(wt, rel)
-            if os.path.islink(full):
-                parent_real = os.path.realpath(os.path.dirname(full))
-                if not (parent_real == real_wt or parent_real.startswith(real_wt + os.sep)):
-                    link_err = f"linked path '{rel}' escapes worktree via parent symlink"
-                    break
-                os.unlink(full)
-            elif os.path.lexists(full):
-                link_err = f"linked path '{rel}' is not a symlink; refusing to delete"
-                break
-        if link_err:
-            failed.append({"path": wt, "branch": branch, "error": link_err})
-            continue
-
-        cleaned = run_cmd(["git", "clean", "-fdX"], cwd=wt)
-        if cleaned.returncode != 0:
-            err = (cleaned.stderr or cleaned.stdout or f"exit {cleaned.returncode}").strip()
-            failed.append({"path": wt, "branch": branch, "error": f"git clean -fdX failed: {err}"})
-            continue
-
-        remaining = run_cmd(["git", "status", "--porcelain", "--ignored=matching"], cwd=wt)
-        if remaining.returncode != 0 or remaining.stdout.strip():
-            details = (remaining.stdout or remaining.stderr).strip().replace("\n", "; ")
-            failed.append({"path": wt, "branch": branch, "error": f"worktree still not clean after clean -fdX: {details}"})
-            continue
-
-        rem_res = run_cmd(["git", "worktree", "remove", wt], cwd=main_checkout)
-        if rem_res.returncode != 0:
-            err = (rem_res.stderr or rem_res.stdout or f"exit {rem_res.returncode}").strip()
-            failed.append({"path": wt, "branch": branch, "error": f"git worktree remove failed: {err}"})
-            continue
-
-        branch_deleted = False
-        branch_note = None
-        if branch:
-            del_res = run_cmd(["git", "branch", "-d", branch], cwd=main_checkout)
-            if del_res.returncode == 0:
-                branch_deleted = True
-            else:
-                branch_note = (del_res.stderr or del_res.stdout or f"exit {del_res.returncode}").strip()
-
-        removed.append({
-            "path": wt,
-            "branch": branch,
-            "branchDeleted": branch_deleted,
-            "branchNote": branch_note,
-        })
+        else:
+            failed.append({"path": entry["path"], "branch": entry.get("branch"), "error": res["error"]})
 
     emit_event(cfg, "worktree.sweep", {
         "removed": len(removed),
@@ -334,6 +358,89 @@ def apply_worktree_sweep(cfg, entries):
         "desktopApp": desktop_count,
     })
     return {"removed": removed, "failed": failed}
+
+
+def cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=None):
+    """Guard-checked removal of the single managed worktree matching a newly merged PR."""
+    main_checkout = cfg.main_checkout
+    if not main_checkout:
+        return {"status": "skipped", "path": None, "reason": "no main checkout"}
+    wt_cfg = worktree_cfg if worktree_cfg is not None else load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
+    managed_rel = wt_cfg.get("dir") or ".worktree"
+    managed_prefix = os.path.realpath(os.path.join(main_checkout, managed_rel)) + os.sep
+    real_main = os.path.realpath(main_checkout)
+    desktop_prefix = os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
+    antigravity_prefix = os.path.realpath(os.path.expanduser(os.path.join("~", ".gemini", "antigravity", "worktrees"))) + os.sep
+
+    wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
+    if wt_out.returncode != 0:
+        err = (wt_out.stderr or wt_out.stdout or "git worktree list failed").strip()
+        return {"status": "kept", "path": None, "reason": err}
+
+    match = None
+    for raw in parse_worktree_list_porcelain(wt_out.stdout):
+        wt_path = raw["path"]
+        if not os.path.isdir(wt_path):
+            continue
+        real_wt = os.path.realpath(wt_path)
+        if real_wt == real_main:
+            continue
+        if head_branch and raw.get("branch") == head_branch:
+            match = raw
+            break
+        if (
+            not raw.get("branch")
+            and head_oid
+            and raw.get("head")
+            and raw["head"].lower() == head_oid.lower()
+            and real_wt.startswith(managed_prefix)
+        ):
+            match = raw
+            break
+
+    if match is None:
+        return {"status": "absent", "path": None, "reason": "no matching local worktree"}
+
+    wt_path = match["path"]
+    branch = match.get("branch")
+    real_wt = os.path.realpath(wt_path)
+
+    # Guard 1: only clean managed `<mainCheckout>/<worktree.dir>/*`, never Desktop/Antigravity/external.
+    if real_wt.startswith(desktop_prefix):
+        return {"status": "kept", "path": wt_path, "reason": "owned by Claude Desktop (.claude/worktrees/*)"}
+    if real_wt.startswith(antigravity_prefix):
+        return {"status": "kept", "path": wt_path, "reason": "owned by Antigravity swarm"}
+    if not real_wt.startswith(managed_prefix):
+        return {"status": "kept", "path": wt_path, "reason": f"outside managed worktree dir '{managed_rel}'"}
+
+    # Guard 2: worktree HEAD must match the exact merged PR headRefOid.
+    live_head = git("rev-parse", "--verify", "HEAD", cwd=wt_path)
+    if not live_head or (head_oid and live_head.lower() != head_oid.lower()):
+        return {
+            "status": "kept",
+            "path": wt_path,
+            "reason": f"worktree HEAD ({(live_head or '?')[:12]}) differs from merged SHA ({head_oid[:12]})",
+        }
+
+    # Guard 3: working tree must be clean (tracked & untracked).
+    dirty_res = run_cmd(["git", "status", "--porcelain"], cwd=wt_path)
+    if dirty_res.returncode != 0 or dirty_res.stdout.strip():
+        return {"status": "kept", "path": wt_path, "reason": "worktree has uncommitted changes"}
+
+    # Guard 4 & 5: zero non-regenerable leftovers + guarded removal (no --force, no -D).
+    res = remove_worktree_safely(cfg, wt_path, branch, wt_cfg)
+    if not res["ok"]:
+        return {"status": "kept", "path": wt_path, "reason": res["error"]}
+
+    # Post-merge delete of remote-merged branch if local main lagged origin/main:
+    # remove_worktree_safely already tried `git branch -d` without `-D`; report its note cleanly.
+    return {
+        "status": "removed",
+        "path": wt_path,
+        "branch": branch,
+        "branchDeleted": res["branchDeleted"],
+        "branchNote": res["branchNote"],
+    }
 
 
 def cmd_worktree(cfg, args):
@@ -356,12 +463,14 @@ def cmd_worktree(cfg, args):
 
     cfg.emit_warnings()
     try:
-        entries = scan_worktrees(cfg, fetch=not ns.no_fetch)
+        trusted_data, _source = load_trusted_team_config(cfg, fetch=False)
+        wt_cfg = trusted_data["worktree"]
+        entries = scan_worktrees(cfg, fetch=not ns.no_fetch, worktree_cfg=wt_cfg)
     except RuntimeError as err:
         print(f"qstack: {err}", file=sys.stderr)
         return 1
 
-    apply_res = apply_worktree_sweep(cfg, entries) if ns.apply else None
+    apply_res = apply_worktree_sweep(cfg, entries, worktree_cfg=wt_cfg) if ns.apply else None
     counts = {k: sum(1 for e in entries if e["status"] == k) for k in ("REMOVABLE", "KEEP", "DESKTOP-APP", "MISSING")}
 
     if ns.as_json:

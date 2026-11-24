@@ -33,8 +33,8 @@ Who asked decides how far this goes:
 - Format the modified files with the project's formatter: for each entry of `cfg.commit.formatters`
   whose `paths` match a changed file, run its `command`. Never run one area's formatter on another
   area's files.
-- When tests or builds ran to verify the change, record SHA-bound evidence on `HEAD` right after committing/re-verifying so `merge.requireEvidence` (when enabled) stays satisfied for the pushed commit:
-  `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" evidence record --kind test --command "<cmd>" --summary "<result>"`.
+- After committing and re-verifying on a clean working tree, prefer `qstack verify` so the CLI captures the real exit code and duration onto `HEAD`:
+  `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" verify --kind test -- <cmd>` (or `evidence record --kind review` for peer reviews; dirty working trees require `--allow-dirty` and never satisfy `merge-watch`).
 - Inspect `git status` and stage files by path: never `git add -A` / `git add .`.
 - Split into logical commits when the diff spans unrelated concerns (feature vs refactor vs test vs
   docs) **or unrelated areas** of `cfg.commit.scopes`: one commit does not touch two of them unless it
@@ -149,15 +149,16 @@ What it does, so that you do not re-implement any of it by hand:
 3. Blocks until the checks settle. The exit code of `gh pr checks --watch` is not a gate: it is 0
    with a cancelled check.
 4. The gate: the anchor is present and every check is `pass` or `skipping`.
-5. When green, it merges only if nothing holds the PR: `cfg.autonomy.mergeOnGreen` is on,
+5. When green, it merges only if nothing holds the PR (enforced against **trusted** `origin/<default>:.claude/qstack.json`, never a PR branch's edits): `cfg.autonomy.mergeOnGreen` is on,
    `cfg.merge.agentMerge` is not `never`, no changed path (rename sources included) matches
-   `cfg.merge.holdPaths`, any required `cfg.merge.requireEvidence` kinds have a `pass` record for
+   `cfg.merge.holdPaths`, any required `cfg.merge.requireEvidence` kinds have a clean (`dirty=false`) `pass` record for
    `headRefOid` (`qstack evidence check`), and if any changed path matches `cfg.merge.highRiskPaths`
    (or a `cfg.merge.selfApproval` section is present), the self-approval record exists and has a
    populated `cfg.merge.selfApproval.statementLinePrefix` author statement.
 6. Fills the CI line of a self-approval record (`cfg.merge.selfApproval`) before the merge, and
    refuses when the record has no such line.
-7. Merges with `gh pr merge --<cfg.merge.method> --delete-branch`. Never `--auto`.
+7. Merges with `gh pr merge --<cfg.merge.method> --delete-branch`, never `--auto`.
+8. When `cfg.autonomy.cleanupWorktreeOnMerge` is true (or `--cleanup-worktree` is passed), safely tears down the matching clean managed `.worktree/*` after `MERGED` (protecting `.claude/worktrees/*` and `~/.gemini/antigravity/worktrees/*`).
 
 Flags:
 
@@ -166,6 +167,7 @@ Flags:
 - `--approved`: stands for the developer's own word when `cfg.autonomy.mergeOnGreen` is off. Pass
   it only when the developer, in this conversation, told you to merge this PR. It does not override
   a held path or `agentMerge: never`.
+- `--cleanup-worktree` / `--no-cleanup-worktree`: override `cfg.autonomy.cleanupWorktreeOnMerge` for this run.
 
 Wait for the background completion notification: do not poll, and do not run anything else against
 the branch meanwhile. Read the OUTPUT, not the notification's exit code:

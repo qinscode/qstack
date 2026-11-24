@@ -165,7 +165,7 @@ All later file operations use <WT>/… absolute paths.
 
 ## Step 4: Teardown (on request only: worktrees are never cleaned up automatically)
 
-> **Automated option:** Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep` to scan and classify every worktree against all four rules below (`DESKTOP-APP`, `REMOVABLE`, `KEEP`), wait for explicit user confirmation on the `REMOVABLE` list, then run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep --apply` to perform steps 4a–4c safely without touching `.claude/worktrees/*` or using `--force` / `-D`.
+> **Automated option:** Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep` to scan and classify every worktree against all four rules below (`DESKTOP-APP`, `REMOVABLE`, `KEEP` including `~/.gemini/antigravity/worktrees/*`), wait for explicit user confirmation on the `REMOVABLE` list, then run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep --apply` to perform steps 4a–4c safely without touching `.claude/worktrees/*` or using `--force` / `-D`. Setting `autonomy.cleanupWorktreeOnMerge: true` also cleans each newly merged managed worktree automatically inside `qstack merge-watch`.
 
 Each worktree carries its own dependencies and build output, so they add up. When asked to clean
 up, scan from the main checkout. A worktree is removable ONLY when all four hold:

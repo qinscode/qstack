@@ -17,11 +17,19 @@ from lib.board import (
     resolve_repo_slug,
     set_board_status,
 )
-from lib.common import TEAM_FILE, must_run, parse_comment_list, parse_positive_int, read_json, run_cmd
+from lib.common import (
+    DATE_BRANCH_RE,
+    TEAM_FILE,
+    must_run,
+    parse_comment_list,
+    parse_positive_int,
+    read_json,
+    run_cmd,
+)
+from lib.config import load_trusted_team_config
 from lib.events import emit_event
 from lib.worktree import parse_worktree_list_porcelain
 
-DATE_BRANCH_RE = re.compile(r"^(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])-")
 SINGLE_SEGMENT_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -499,24 +507,13 @@ def task_start(cfg, ns):
 
 
 def _spec_command_is_untrusted_worktree_override(cfg, spec_cmd):
-    """True when running inside a non-main worktree whose .claude/qstack.json overrides specStatusCommand."""
-    if os.environ.get("QSTACK_TEAM_FILE"):
-        return False
-    if not cfg.checkout or not cfg.main_checkout:
-        return False
-    if os.path.realpath(cfg.checkout) == os.path.realpath(cfg.main_checkout):
-        return False
-    wt_team = os.path.join(cfg.checkout, TEAM_FILE)
-    if not os.path.isfile(wt_team):
-        return False
-    main_team = os.path.join(cfg.main_checkout, TEAM_FILE)
-    main_cmd = None
-    if os.path.isfile(main_team):
-        try:
-            main_cmd = (read_json(main_team).get("task") or {}).get("specStatusCommand")
-        except (OSError, ValueError):
-            main_cmd = None
-    return spec_cmd != main_cmd
+    """Compare configured `task.specStatusCommand` against trusted baseline (`origin/<default>` or main)."""
+    try:
+        trusted_data, source = load_trusted_team_config(cfg, fetch=False)
+    except RuntimeError:
+        return True, "trusted baseline (unreadable)"
+    trusted_cmd = (trusted_data.get("task") or {}).get("specStatusCommand")
+    return (spec_cmd != trusted_cmd), source
 
 
 def task_status(cfg, ns):
@@ -545,9 +542,11 @@ def task_status(cfg, ns):
     spec_cmd = cfg.data["task"].get("specStatusCommand")
     if spec_cmd:
         out.extend(["", "Requirement document:"])
-        if not ns.trust_spec_command and _spec_command_is_untrusted_worktree_override(cfg, spec_cmd):
+        is_untrusted, baseline_source = _spec_command_is_untrusted_worktree_override(cfg, spec_cmd)
+        if not ns.trust_spec_command and is_untrusted:
+            label = "the main checkout" if baseline_source == "main" else f"{baseline_source} (trusted baseline)"
             out.append(
-                "  (skipped: task.specStatusCommand in this worktree differs from the main checkout; "
+                f"  (skipped: task.specStatusCommand in this worktree differs from {label}; "
                 "pass --trust-spec-command to run it)"
             )
         else:
