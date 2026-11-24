@@ -1,6 +1,6 @@
 ---
 name: codex-discuss
-description: Consult Codex (codex CLI) as an independent peer engineer to discuss a technical question or decision and get its opinion — architecture choices, design tradeoffs, "approach A vs B", sanity-checking a plan, or a second opinion before you commit to a direction. You (Claude) package the topic + the context Codex needs, launch it read-only in the background, then relay and critically evaluate its recommendation. Supports one-shot consults and multi-round back-and-forth (resuming the same Codex session) — pick based on context. Use when the user says "和 codex 讨论一下", "问问 codex 的意见", "让 codex 看看这个方案", "run this by codex", "get a second opinion from codex", "codex 觉得呢", or "discuss X with codex". NOT for hunting a bug's root cause (use codex-debug), NOT for reviewing a diff (use codex-review-code), NOT for reviewing planning docs (use codex-review-prd).
+description: Consult Codex (codex CLI) as an independent peer engineer to discuss a technical question or decision and get its opinion — architecture choices, design tradeoffs, "approach A vs B", sanity-checking a plan, or a second opinion before you commit to a direction. You (Claude) package the topic + the context Codex needs, launch it read-only in the background, then relay and critically evaluate its recommendation. Supports one-shot consults and multi-round back-and-forth (resuming the same Codex session) — pick based on context. Use when the user says "和 codex 讨论一下", "问问 codex 的意见", "让 codex 看看这个方案", "run this by codex", "get a second opinion from codex", "codex 觉得呢", or "discuss X with codex". NOT for hunting a bug's root cause (use codex-debug), NOT for reviewing a diff (use peer-review-code), NOT for reviewing planning docs (use peer-review-prd).
 ---
 
 # Codex Discuss
@@ -45,7 +45,7 @@ from AGENTS.md).
 
 Most discussions are about the current work, so `<DIR>` is usually cwd. If the
 topic concerns code that lives in a worktree (an issue's `<n>-*` branch), point `-C`
-there so Codex reads the right tree — same resolution rules as `codex-review-code`
+there so Codex reads the right tree — same resolution rules as `peer-review-code`
 Step 1 (explicit path → verify with `git -C <DIR> rev-parse --show-toplevel`; issue
 number → the `<n>-*` worktree from `git worktree list --porcelain`; ambiguous → ask). A purely
 conceptual question with no code to read can just use the repo root. Record `<DIR>`
@@ -87,7 +87,7 @@ that), and never invent details (drop the section instead):
 - **SCOPE_HINTS** — the files/modules/apps that ground the question, so Codex
   reads real code. Name the monorepo app(s) in play. Omit if purely conceptual.
 - **TASK_DOCS** — the issue file and any requirement/design document, resolved exactly as
-  `codex-review-code` → Step 2, so Codex knows intent. Optional.
+  `peer-review-code` → Step 2, so Codex knows intent. Optional.
 - **QUESTIONS** — the specific things you want answered, if you can pin them down. Optional.
 
 ### 4. Decide model and reasoning effort
@@ -109,7 +109,7 @@ whole thing as the `codex exec` prompt.
 - **Always redirect stdin: `< /dev/null`.** A non-tty stdin makes Codex block on EOF forever.
 - **Never pipe stdout through `tail`/`head`** — pipe buffering hides progress. Use `-o <file>` for the final message.
 - **Hard timeout wrapper is mandatory** — `perl -e 'alarm shift; exec @ARGV' 600 …` (macOS has no `timeout`). It caps a hung run (the network-hang signature: child in `S` state at ~0% CPU, no new session jsonl, empty `$OUT`, well past normal runtime). `600` sits above the normal runtime; drop to `420` for a quick topic.
-- **Background, always.** Launch with `run_in_background: true` and continue (or end the turn). Never foreground-poll with `sleep N && …` (the harness blocks it) and don't use Monitor — the completion notification is the signal. Follow the **"Waiting for codex to finish"** section of `codex-review-code` verbatim; it is the single source of truth.
+- **Background, always.** Launch with `run_in_background: true` and continue (or end the turn). Never foreground-poll with `sleep N && …` (the harness blocks it) and don't use Monitor — the completion notification is the signal. Follow the **"Waiting for reviewers to finish"** section of `peer-review-code/backends.md` verbatim; it is the single source of truth.
 - **An empty `$OUT` after exit 0 is never a real "no opinion".** Read the log and triage it as below.
 
 **Isolate output per checkout AND per run.** This skill often runs in several
@@ -180,7 +180,7 @@ opinion will surface when ready — then yield the foreground.
 **If the run finishes with an empty `$OUT` (cap hit or hang), that is a failure, not a "no opinion."**
 The perl-alarm cap self-terminates a hung run, leaving `$OUT` empty — never read that
 as "Codex had nothing to say." Recover:
-1. Look at `$ERR` and `$JSON_LOG` for the cause (a stale project hook in `.codex/hooks.json` prints `UserPromptSubmit Blocked`; a network hang leaves `$JSON_LOG` with no `thread.completed`/`turn.completed` event; a stream of command/tool events with no final message means it was healthy but hit the cap — harvest its partial reasoning and retry once with `900` + the budget paragraph from `codex-review-code` → "Capped run triage").
+1. Look at `$ERR` and `$JSON_LOG` for the cause (a stale project hook in `.codex/hooks.json` prints `UserPromptSubmit Blocked`; a network hang leaves `$JSON_LOG` with no `thread.completed`/`turn.completed` event; a stream of command/tool events with no final message means it was healthy but hit the cap — harvest its partial reasoning and retry once with `900` + the budget paragraph from `peer-review-code/backends.md` → "Capped run triage").
 2. Stop any lingering wrapper/child by its background task id or exact PID (never `pkill -f "codex exec"`: it kills every other session's codex run), fix the cause if obvious, then **retry ONCE**.
 3. If it hangs again, **proceed WITHOUT the Codex opinion and say so explicitly** — never fabricate or imply an opinion that never arrived.
 

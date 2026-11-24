@@ -16,8 +16,10 @@ def read(path):
         return fh.read()
 
 
-def run(args, cwd, home, stdin=None):
+def run(args, cwd, home, stdin=None, extra_env=None):
     env = dict(os.environ, HOME=home)
+    if extra_env:
+        env.update(extra_env)
     return subprocess.run([sys.executable, "-I", QSTACK, *args], cwd=cwd, env=env, input=stdin, capture_output=True, text=True)
 
 
@@ -59,6 +61,10 @@ class QstackTest(unittest.TestCase):
         skills_dir = os.path.join(ROOT, "skills")
         dirs = sorted(d for d in os.listdir(skills_dir) if os.path.isdir(os.path.join(skills_dir, d)))
         self.assertGreaterEqual(len(dirs), 24)
+        self.assertIn("peer-review-code", dirs)
+        self.assertIn("peer-review-prd", dirs)
+        self.assertNotIn("codex-review-code", dirs)
+        self.assertNotIn("codex-review-prd", dirs)
         link_re = re.compile(r"\]\(([^)\s]+)\)")
         for name in dirs:
             skill_md = os.path.join(skills_dir, name, "SKILL.md")
@@ -68,6 +74,8 @@ class QstackTest(unittest.TestCase):
             self.assertNotIn("/setup-matt-pocock-skills", text, skill_md)
             self.assertNotIn("mattpocock-skills:", text, skill_md)
             self.assertNotIn("qstack resolve", text, skill_md)
+            self.assertNotIn("codex-review-code", text, skill_md)
+            self.assertNotIn("codex-review-prd", text, skill_md)
             # Check relative markdown links resolve inside the skill folder.
             cleaned = re.sub(r"(?ms)^```.*?^```[^\n]*$", "", text)
             cleaned = re.sub(r"`[^`\n]*`", "", cleaned)
@@ -242,6 +250,103 @@ class QstackTest(unittest.TestCase):
         starter = json.loads(read(os.path.join(self.repo, ".claude", "qstack.json")))
         self.assertNotIn("autonomy", starter)
         self.assertEqual(run(["init"], self.repo, self.home).returncode, 1)
+
+    def _make_fake_bin(self, *names):
+        bindir = tempfile.mkdtemp(dir=self.tmp.name)
+        for name in names:
+            p = os.path.join(bindir, name)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(p, 0o755)
+        return bindir
+
+    def test_reviewers_default_personal_override_select_and_errors(self):
+        self.write(".claude/qstack.json", {"version": 1})
+        both_bin = self._make_fake_bin("codex", "agy")
+        env_both = {"PATH": both_bin + os.pathsep + "/usr/bin:/bin"}
+
+        # Default is ["codex"] with model=null.
+        out = run(["reviewers", "--json"], self.repo, self.home, extra_env=env_both)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        data = json.loads(out.stdout)
+        self.assertEqual([r["backend"] for r in data["reviewers"]], ["codex"])
+        self.assertIsNone(data["reviewers"][0]["model"])
+        self.assertEqual(data["reviewers"][0]["timeoutSeconds"], 600)
+        self.assertTrue(data["reviewers"][0]["readOnlySandbox"])
+
+        # Personal override in .claude/qstack.local.json switches default and model.
+        self.write(".claude/qstack.local.json", {
+            "reviewers": {
+                "default": ["antigravity"],
+                "antigravity": {"model": "Claude Opus 5.5 (High)"},
+            }
+        })
+        out = run(["reviewers", "--json"], self.repo, self.home, extra_env=env_both)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        data = json.loads(out.stdout)
+        self.assertEqual(len(data["reviewers"]), 1)
+        self.assertEqual(data["reviewers"][0]["backend"], "antigravity")
+        self.assertEqual(data["reviewers"][0]["cli"], "agy")
+        self.assertEqual(data["reviewers"][0]["model"], "Claude Opus 5.5 (High)")
+        self.assertFalse(data["reviewers"][0]["readOnlySandbox"])
+
+        # Ad-hoc --select supports multi-model, agy alias, inline model pin, dedup, and --large.
+        out = run(
+            ["reviewers", "--select", "codex,agy:GPT-OSS 120B (Medium),codex", "--large", "--json"],
+            self.repo,
+            self.home,
+            extra_env=env_both,
+        )
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        data = json.loads(out.stdout)
+        self.assertEqual([(r["backend"], r["model"], r["timeoutSeconds"]) for r in data["reviewers"]], [
+            ("codex", None, 900),
+            ("antigravity", "GPT-OSS 120B (Medium)", 900),
+        ])
+
+        # Missing CLI exits 1 with clear error.
+        codex_only_bin = self._make_fake_bin("codex")
+        out = run(["reviewers", "--select", "antigravity", "--json"], self.repo, self.home,
+                  extra_env={"PATH": codex_only_bin + os.pathsep + "/usr/bin:/bin"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("requires CLI 'agy'", json.loads(out.stdout)["errors"][0])
+
+        # Disabled backend exits 1.
+        self.write(".claude/qstack.local.json", {"reviewers": {"antigravity": {"enabled": False}}})
+        out = run(["reviewers", "--select", "antigravity"], self.repo, self.home, extra_env=env_both)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("disabled", out.stderr)
+
+        # Empty default disables external peer review cleanly (exit 0).
+        self.write(".claude/qstack.local.json", {"reviewers": {"default": []}})
+        out = run(["reviewers", "--json"], self.repo, self.home, extra_env=env_both)
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(json.loads(out.stdout)["reviewers"], [])
+
+        # Unknown backend / empty model after ':' exits 2.
+        self.assertEqual(run(["reviewers", "--select", "unknown"], self.repo, self.home, extra_env=env_both).returncode, 2)
+        self.assertEqual(run(["reviewers", "--select", "codex:"], self.repo, self.home, extra_env=env_both).returncode, 2)
+
+    def test_doctor_checks_default_reviewers_without_warning_for_missing_optional(self):
+        self.write(".claude/qstack.json", {"version": 1})
+        codex_only = self._make_fake_bin("codex", "gh")
+        env = {"PATH": codex_only + os.pathsep + "/usr/bin:/bin"}
+        out = run(["doctor"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("OK    reviewer 'codex' (codex CLI) found", out.stdout)
+        self.assertNotIn("agy", out.stdout)
+
+        # Switching default to antigravity without agy on PATH warns cleanly.
+        self.write(".claude/qstack.local.json", {"reviewers": {"default": ["antigravity"]}})
+        out = run(["doctor"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("WARN  reviewer 'antigravity' (agy CLI) not on PATH", out.stdout)
+
+        # Invalid backend in reviewers.default fails doctor.
+        self.write(".claude/qstack.local.json", {"reviewers": {"default": ["bogus"]}})
+        out = run(["doctor"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FAIL  reviewers.default: unknown reviewer backend 'bogus'", out.stdout)
 
 
 if __name__ == "__main__":

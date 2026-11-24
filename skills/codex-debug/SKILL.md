@@ -1,6 +1,6 @@
 ---
 name: codex-debug
-description: Dispatch Codex (codex CLI) in the BACKGROUND as an independent debugging engineer to hunt down a bug's root cause — optionally fanning out the same investigation to multiple models in parallel and comparing their diagnoses. Accepts any symptom shape — an error message/stack trace, a failing test or CI job, or a "X should do Y but does Z" behavior description. Codex runs in a workspace-write sandbox so it CAN execute the failing test/build/repro to confirm hypotheses, but it must NOT deliver a fix: it reports reproduction status, root cause (file:line + evidence), and a fix recommendation for you to evaluate. Works on the main checkout or any git worktree. Use when the user says "用 codex debug", "让 codex 查这个 bug", "codex debug this", "用不同模型诊断", or wants an independent second (or third) opinion on a stubborn bug. NOT for code review (use codex-review-code) and NOT a replacement for your own quick diagnosis of trivial errors.
+description: Dispatch Codex (codex CLI) in the BACKGROUND as an independent debugging engineer to hunt down a bug's root cause — optionally fanning out the same investigation to multiple models in parallel and comparing their diagnoses. Accepts any symptom shape — an error message/stack trace, a failing test or CI job, or a "X should do Y but does Z" behavior description. Codex runs in a workspace-write sandbox so it CAN execute the failing test/build/repro to confirm hypotheses, but it must NOT deliver a fix: it reports reproduction status, root cause (file:line + evidence), and a fix recommendation for you to evaluate. Works on the main checkout or any git worktree. Use when the user says "用 codex debug", "让 codex 查这个 bug", "codex debug this", "用不同模型诊断", or wants an independent second (or third) opinion on a stubborn bug. NOT for code review (use peer-review-code) and NOT a replacement for your own quick diagnosis of trivial errors.
 ---
 
 # Codex Debug
@@ -38,7 +38,7 @@ Issue work happens in worktrees on `<n>-<slug>` branches, so **assume the bug ma
 
 ### 1. Resolve the target checkout
 
-Same resolution rules as `codex-review-code` Step 1:
+Same resolution rules as `peer-review-code` Step 1:
 
 - No target given → cwd. **But** if the bug belongs to an issue with a `<n>-*` worktree, prefer that worktree — that's where the buggy code usually is. Confirm with the user if ambiguous.
 - Explicit worktree path → verify with `git -C <DIR> rev-parse --show-toplevel`.
@@ -57,7 +57,7 @@ Build these pieces for the prompt template. Take what the user gave; fill gaps w
 - **REPRO** — the exact command that shows the failure, if known (e.g. a `cfg.tests.targeted` command with the failing file or class filled in). If unknown: "not yet known — finding a reproduction is part of the job".
 - **SCOPE_HINTS** — files/modules/apps suspected, and why. Name which monorepo app(s) are in play so Codex doesn't wander.
 - **RECENT_CHANGES** — if this smells like a regression: `git -C <DIR> log --oneline -15`, a suspect commit/PR, or "uncommitted working-tree changes". Omit if not change-correlated.
-- **TASK_DOCS** — the issue file and any requirement/design document that define *intended* behavior, resolved exactly as `codex-review-code` → Step 2. Optional.
+- **TASK_DOCS** — the issue file and any requirement/design document that define *intended* behavior, resolved exactly as `peer-review-code` → Step 2. Optional.
 
 ### 3. Decide models and sandbox extras
 
@@ -75,12 +75,12 @@ Build these pieces for the prompt template. Take what the user gave; fill gaps w
 
 The debugger rubric lives in the companion template [debugger.md](debugger.md). Read it, fill `{SYMPTOM}`, `{REPRO}`, `{SCOPE_HINTS}`, `{RECENT_CHANGES}`, `{TASK_DOCS}` (drop empty sections) and `{REFERENCES_DIR}` (the absolute path `${CLAUDE_SKILL_DIR}/references`), and pass the whole thing as the `codex exec` prompt.
 
-**Non-negotiable invocation rules** (inherited from `codex-review-code`, each learned the hard way):
+**Non-negotiable invocation rules** (inherited from `peer-review-code/backends.md`, each learned the hard way):
 - **NEVER pass `-c features.code_mode_host=false`.** That was a codex 0.144 cask workaround. Since the standalone package ships `codex-code-mode-host` (verified on 0.162.1, 2026-10-12) the flag does the opposite: every shell call fails with `error=code-mode host is disabled`, Codex answers "cannot run", exit stays 0. A report saying it "cannot run commands", or with suspiciously generic findings, means shell execution is broken — check the run's stdout log for that error, never trust the report.
 - **Always redirect stdin: `< /dev/null`** — otherwise Codex blocks on a non-tty stdin forever.
 - **Never pipe stdout through `tail`/`head`** — use `-o <file>` for the report, and redirect stdout/stderr to a log file in the run dir (needed to tell a slow run from a hang, below).
 - **Hard timeout wrapper is mandatory** — `perl -e 'alarm shift; exec @ARGV' 1800 …` (macOS has no `timeout`). Debug runs execute builds/tests, so the cap is 30 min rather than the review skills' 10; lower it for a quick, static-only bug.
-- **Background, always.** Launch with `run_in_background: true` and continue (or end the turn). No `sleep` polling, no Monitor — follow the **"Waiting for codex to finish"** section of `codex-review-code` verbatim (including its slow-vs-hung triage for a capped run); the completion notification is the signal to Read the output file. Debug runs can be long; that's exactly why they don't get to occupy the foreground.
+- **Background, always.** Launch with `run_in_background: true` and continue (or end the turn). No `sleep` polling, no Monitor — follow the **"Waiting for reviewers to finish"** and **"Capped run triage"** sections of `peer-review-code/backends.md` verbatim; the completion notification is the signal to Read the output file. Debug runs can be long; that's exactly why they don't get to occupy the foreground.
 
 **Isolate output per checkout AND per run** so concurrent debug runs (several worktrees, or a multi-model fan-out) never clobber each other:
 
@@ -124,7 +124,7 @@ Codex had write access; the prompt orders it to revert any instrumentation, but 
 git -C "<DIR>" status --porcelain
 ```
 
-If Codex left edits behind, show the user the diff and revert the leftovers (`git checkout -- <files>`, remove untracked debris) — its edits are never the deliverable. With multiple runs against the same `<DIR>`, do this once after the last one finishes. If an output file is empty, read that run's `$LOG` before concluding anything: `UserPromptSubmit Blocked` → a stale project hook in `.codex/hooks.json`; `code-mode host is disabled` → someone passed `features.code_mode_host=false`; tool calls and narrative but no report → it hit the cap while working (harvest the partial diagnosis from `$LOG`, see `codex-review-code`'s capped-run triage). Never report "nothing found".
+If Codex left edits behind, show the user the diff and revert the leftovers (`git checkout -- <files>`, remove untracked debris) — its edits are never the deliverable. With multiple runs against the same `<DIR>`, do this once after the last one finishes. If an output file is empty, read that run's `$LOG` before concluding anything: `UserPromptSubmit Blocked` → a stale project hook in `.codex/hooks.json`; `code-mode host is disabled` → someone passed `features.code_mode_host=false`; tool calls and narrative but no report → it hit the cap while working (harvest the partial diagnosis from `$LOG`, see `peer-review-code/backends.md`'s capped-run triage). Never report "nothing found".
 
 > Multi-model caveat: parallel runs share the same working tree. That's fine for read/analyze and for repros that only write build artifacts, but if the repro itself mutates tracked files, run models sequentially or accept the noise — don't create extra worktrees just for this unless the user asks.
 

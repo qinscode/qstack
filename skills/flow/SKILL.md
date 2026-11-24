@@ -1,6 +1,6 @@
 ---
 name: flow
-description: Orchestrator that drives one change from issue to merged PR through the project's own workflow (size → task start → spec → review gates → implement → codex review → retro → PR → merge), reading every project fact from `.claude/qstack.json`. Start ONLY when the developer explicitly asks to run it, as in "run the flow on #3600", "flow #3600" or "flow: <description of a change>". Do NOT use for questions about the workflow, for ordinary coding requests that do not name the flow, or to resume an issue (that is the task skill's `status`).
+description: Orchestrator that drives one change from issue to merged PR through the project's own workflow (size → task start → spec → review gates → implement → peer review → retro → PR → merge), reading every project fact from `.claude/qstack.json`. Start ONLY when the developer explicitly asks to run it, as in "run the flow on #3600", "flow #3600" or "flow: <description of a change>". Do NOT use for questions about the workflow, for ordinary coding requests that do not name the flow, or to resume an issue (that is the task skill's `status`).
 ---
 
 # flow
@@ -9,7 +9,7 @@ One invocation drives one change through the project's workflow, at the tier the
 This file says **when** each step runs. **What the project requires** of a step comes from the
 project's configuration and the documents it points to. Every engineering skill this flow invokes
 (`qstack:grilling`, `qstack:domain-modeling`, `qstack:to-spec`, `qstack:to-tickets`, `qstack:tdd`,
-`qstack:code-review`, `qstack:implement-spec`, `qstack:pr`, `qstack:wayfinder`, `qstack:codex-*`)
+`qstack:code-review`, `qstack:implement-spec`, `qstack:pr`, `qstack:wayfinder`, `qstack:peer-review-*`, `qstack:codex-*`)
 lives natively inside `qstack` and reads `.claude/qstack.json` directly.
 
 ## Configuration (read first, every run)
@@ -44,7 +44,7 @@ as far as `cfg.autonomy` allows, and nothing beyond them. A write the list does 
 ## Calling bundled skills
 
 - **Model-invocable skills** (`qstack:grilling`, `qstack:domain-modeling`, `qstack:tdd`,
-  `qstack:code-review`, `qstack:pr`, `qstack:codex-*`) are called via the Skill tool by their full
+  `qstack:code-review`, `qstack:pr`, `qstack:peer-review-code`, `qstack:peer-review-prd`, `qstack:codex-*`) are called via the Skill tool by their full
   `qstack:<name>` name. The bare `code-review` is Claude Code's built-in review: it reads neither
   the spec nor `cfg.docs.codingStandards`, so it is never a substitute for step E's review. If
   `cfg.docs.workflow` explicitly names a different team review skill, follow `cfg.docs.workflow`.
@@ -86,17 +86,16 @@ requires; this table decides when qstack runs each step.
 |-----------|:-:|:-:|:-:|
 | A. Start (task skill `start`) | — (only when an issue is named) | ✓ | ✓ |
 | B. Spec | — (PR description) | issue body (`qstack:to-spec`) | requirement + design document |
-| C. Spec review gates (`qstack:grilling` + `qstack:domain-modeling`, then `qstack:codex-review-prd`) | — | — | ✓ |
+| C. Spec review gates (`qstack:grilling` + `qstack:domain-modeling`, then `qstack:peer-review-prd`) | — | — | ✓ |
 | D. Split (`qstack:to-tickets`) | — | only when warranted | only when warranted |
 | E. Implement (`qstack:tdd` → targeted tests → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:implement-spec`) |
-| F. `qstack:codex-review-code` | — | ✓ | ✓ |
+| F. `qstack:peer-review-code` | — | ✓ | ✓ |
 | G. Reconcile the requirement document | — | — | ✓ |
 | H. Compound (session retro) | ✓ | ✓ | ✓ |
 | I. Ship (`qstack:pr` body → the ship skill) | ✓ | ✓ | ✓ |
 | J. Task skill `done` | only with an issue | ✓ | ✓ |
 
-Steps C.2 and F need `cfg.reviewers.codex.enabled`. With codex off, skip them and say so in the
-final report; step E's `qstack:code-review` is then the change's one review.
+Steps C.2 and F run the reviewer(s) configured in `cfg.reviewers.default` (default `["codex"]`; supports `codex`, `antigravity`, or both in parallel). When `cfg.reviewers.default` is empty `[]`, skip them and say so in the final report; step E's `qstack:code-review` is then the change's one review.
 
 The task skill's `note` runs at every stop (see [Notes](#notes)).
 
@@ -138,7 +137,7 @@ The spec files for this change are what the gates review and what `qstack:code-r
    fan-out to reviewer agents). Both read `cfg.autonomy.selfAnswerSpecGates`,
    `cfg.pace.specGateRounds`, `cfg.docs.domain`, `cfg.docs.glossary`, and `cfg.docs.adrDir`
    directly. Write every settled answer back into the requirement and design documents.
-2. **`qstack:codex-review-prd`** on the documents step 1 produced, not the draft they replaced: pass
+2. **`qstack:peer-review-prd`** on the documents step 1 produced, not the draft they replaced: pass
    it the explicit file list (requirement document, design document). The order is load-bearing:
    step 1 settles the spec's open decisions, step 2 checks the result against the codebase.
 3. **Residue.** Questions that need a product or business call, findings against a settled decision,
@@ -169,14 +168,14 @@ one flow run per sub-issue, in blocker order.
   4. Give `qstack:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec files
      from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards` and
      spec alignment); do not add extra reviewer or lens agents beyond this and step F's
-     `qstack:codex-review-code`. Do not commit yet — steps F–I follow.
+     `qstack:peer-review-code`. Do not commit yet — steps F–I follow.
 - **`implement-spec`** (read `${CLAUDE_PLUGIN_ROOT}/skills/implement-spec/SKILL.md`) only when the
   developer explicitly asks for a whole multi-ticket spec in one run (confirm one integration PR may
   close the parent and every sub-issue before starting).
 - **Small:** implement directly in the worktree. Call `qstack:tdd` when the fix has a natural
   regression test; run the targeted tests and the cheap gates. No `code-review`.
 
-### F. `qstack:codex-review-code` (medium, large)
+### F. `qstack:peer-review-code` (medium, large)
 
 Run it over the branch against `origin/<cfg.repo.defaultBranch>`, with the spec files from step B
 as its requirements. It handles its findings per `cfg.autonomy.actOnReviewFindings`

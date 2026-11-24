@@ -108,9 +108,19 @@
     "mergeOnGreen": false
   },
   "reviewers": {
+    "default": [
+      "codex"
+    ],
     "codex": {
       "enabled": true,
+      "model": null,
       "reasoningEffort": "high",
+      "timeoutSeconds": 600,
+      "largeTimeoutSeconds": 900
+    },
+    "antigravity": {
+      "enabled": true,
+      "model": null,
       "timeoutSeconds": 600,
       "largeTimeoutSeconds": 900
     }

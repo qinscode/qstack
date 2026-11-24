@@ -37,7 +37,7 @@ Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` and `python3 -I "${CL
 
 6. If this advances the **frontier** of unblocked tickets, launch implementer subagents for the newly unblocked tickets.
 
-7. Once all tickets are complete, run `qstack:code-review` on the integration branch against `origin/<cfg.repo.defaultBranch>`. Fix all verified issues in a single **implementer subagent** (and run `qstack:codex-review-code` when `cfg.reviewers.codex.enabled` is true).
+7. Once all tickets are complete, run `qstack:code-review` on the integration branch against `origin/<cfg.repo.defaultBranch>`. Fix all verified issues in a single **implementer subagent** (and run `qstack:peer-review-code` when `cfg.reviewers.default` is non-empty).
 
 8. If a draft PR exists, mark it ready for review (or hand off to `cfg.ship.skill`). Otherwise resolve each ticket per `cfg.docs.issueTracker` and report the integration branch.
 

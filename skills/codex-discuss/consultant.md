@@ -2,7 +2,7 @@
 
 The prompt passed to `codex exec` (or `codex exec resume`) when you want Codex's
 **opinion on a question or decision** — not a bug diagnosis (use `codex-debug`)
-and not a diff review (use `codex-review-code`). Codex is a peer engineer here:
+and not a diff review (use `peer-review-code`). Codex is a peer engineer here:
 it should ground its opinion in the *actual* code and the *actual* constraints,
 push back when the premise is wrong, and hand back a reasoned recommendation you
 (Claude) then evaluate.

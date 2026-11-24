@@ -27,7 +27,7 @@ Applies to the large-tier spec gates (`flow` step C).
 
 ## `autonomy.actOnReviewFindings`
 
-Applies to `codex-review-code` and `codex-review-prd`.
+Applies to `peer-review-code` and `peer-review-prd`.
 
 - **On:** act on the findings without asking which to address. Auto-apply is not auto-agree:
   verify each claim first (run its check), fix the ones that hold, skip the wrong ones (wrong stack

@@ -94,7 +94,7 @@ If codex fails at setup or hangs, retry once as that skill says, then skip the j
 the report that the pick had no cross-judge. The same when `cfg.reviewers.codex.enabled` is false.
 
 The judge selects among candidates. It is not a review of the final change: a medium or large
-tier implementation still gets its one `codex-review-code` afterwards.
+tier implementation still gets its one `peer-review-code` afterwards.
 
 ## D. Pick a base
 

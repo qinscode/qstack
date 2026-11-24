@@ -49,10 +49,10 @@ flowchart LR
     I["Issue / Idea"] --> S["1. Size tier<br/>Small / Medium / Large"]
     S --> A["A. Start<br/>qstack task start"]
     A --> B["B. Spec<br/>to-spec or req+design doc"]
-    B --> C["C. Large Spec Gates<br/>grilling + domain-modeling<br/>→ codex-review-prd"]
+    B --> C["C. Large Spec Gates<br/>grilling + domain-modeling<br/>→ peer-review-prd"]
     C --> D["D. Split (if >1 PR)<br/>to-tickets"]
     D --> E["E. Implement<br/>tdd → targeted tests<br/>→ code-review"]
-    E --> F["F. Independent Review<br/>codex-review-code"]
+    E --> F["F. Independent Peer Review<br/>peer-review-code"]
     F --> G["G. Reconcile Spec"]
     G --> H["H. 7-Lens Retro"]
     H --> Ship["I. Ship<br/>pr → git-commit<br/>board-sync → merge-watch → pull-main"]
@@ -65,10 +65,10 @@ flowchart LR
 |---|:-:|:-:|:-:|
 | **A. Start** (`task start #n` / `git-worktree`) | worktree only (or issue if named) | ✓ | ✓ |
 | **B. Spec** | PR description | issue body (`qstack:to-spec`) | requirement + design docs |
-| **C. Spec review gates** (`grilling` + `domain-modeling` → `codex-review-prd`) | — | — | ✓ |
+| **C. Spec review gates** (`grilling` + `domain-modeling` → `peer-review-prd`) | — | — | ✓ |
 | **D. Split** (`qstack:to-tickets`) | — | if warranted | if warranted |
 | **E. Implement** (`tdd` → targeted tests → `code-review`) | inline + regression `tdd` | ✓ | ✓ (or `implement-spec`) |
-| **F. `codex-review-code`** (when `codex.enabled`) | — | ✓ | ✓ |
+| **F. `peer-review-code`** (runs `reviewers.default`) | — | ✓ | ✓ |
 | **G. Reconcile requirement doc** | — | — | ✓ |
 | **H. Compound (7-lens retro)** | ✓ | ✓ | ✓ |
 | **I. Ship** (`qstack:pr` → `git-commit` → `merge-watch` → `pull-main`) | ✓ | ✓ | ✓ |
@@ -81,7 +81,7 @@ flowchart LR
 - **Claude Code** with plugin support (plugins do not load in `claude.ai/code` cloud sessions or WSL sessions of the desktop app).
 - **`git`**, **`gh`** (authenticated via `gh auth login`; `2.45+` recommended for GitHub Projects v2 and `subIssuesSummary`), and **`python3` 3.9+** (standard library only — no `pip install` or `venv`).
 - **Zero external Claude plugin dependencies** — install `qstack` alone.
-- **Optional: `codex` CLI** for `codex-review-code`, `codex-review-prd`, `codex-discuss`, and `codex-debug`. If you don't use Codex, set `"reviewers": { "codex": { "enabled": false } }` in your personal file; `flow` skips those steps and notes it in the final report.
+- **Optional: `codex` and/or `agy` (Antigravity CLI)** for `peer-review-code`, `peer-review-prd`, `codex-discuss`, and `codex-debug`. Configure which reviewer(s) run by default via `reviewers.default` (default `["codex"]`; set `["antigravity"]`, `["codex", "antigravity"]`, or `[]` to disable).
 
 ---
 
@@ -189,7 +189,7 @@ task done                                  # verify PR, promote & archive .work/
 
 - **Stress-test a design or terminology:** `grill this design` (`qstack:grilling` + `qstack:domain-modeling`)
 - **Two-axis review against standards & spec:** `review this branch against origin/main` (`qstack:code-review`)
-- **Independent Codex second opinion:** `run codex review on this diff` (`qstack:codex-review-code`), `discuss X with codex` (`qstack:codex-discuss`), `codex debug this` (`qstack:codex-debug`)
+- **Independent multi-model peer review & collaboration:** `peer review this diff` (`qstack:peer-review-code` — uses `reviewers.default`, or specify `antigravity`, `codex`, or both in parallel), `peer review this spec` (`qstack:peer-review-prd`), `discuss X with codex` (`qstack:codex-discuss`), `codex debug this` (`qstack:codex-debug`)
 - **Hard bug / perf regression:** `diagnose why export times out` (`qstack:diagnosing-bugs`)
 - **Multi-session foggy initiative:** `/qstack:wayfinder`
 - **Explicit opt-in fan-outs:** `/qstack:arena` (compare up to N candidates at the same task), `/qstack:swarm` (parallel workers over independent slices)
@@ -228,12 +228,12 @@ task done                                  # verify PR, promote & archive .work/
 | `qstack:code-review` | Model-invocable & slash | Parallel two-axis review: **Standards** (`CODING_STANDARDS.md` + Fowler smell baseline) and **Spec** (issue/requirement alignment). |
 | `qstack:pr` | Model-invocable & slash | High-signal PR bodies with visual summaries (pseudocode, trees, Mermaid, diffs), before/after evidence, Merge Danger, and `## AC → evidence`. |
 
-### Independent Codex reviewers & collaborators
+### Independent peer reviewers & collaborators (multi-model)
 
 | Skill | Invocation | What it does |
 |---|---|---|
-| `qstack:codex-review-code` | Model-invocable & slash | Independent read-only code review by `codex` CLI against the issue or requirement doc; every finding carries a verifiable check. |
-| `qstack:codex-review-prd` | Model-invocable & slash | Independent critical review of requirement + design documents cross-checked against the actual codebase. |
+| `qstack:peer-review-code` | Model-invocable & slash | Independent static code review over a diff via `codex`, `antigravity` (`agy`), or multiple models in parallel (`reviewers.default` + per-run `--select`); every finding carries a verifiable check, and multi-model runs reconcile consensus vs disagreements. |
+| `qstack:peer-review-prd` | Model-invocable & slash | Independent multi-model adversarial review of requirement + design documents (or medium-tier issue specs) cross-checked against the actual codebase. |
 | `qstack:codex-discuss` | Model-invocable & slash | Peer-engineer technical consultation on architecture choices, trade-offs, and plan sanity checks. |
 | `qstack:codex-debug` | Model-invocable & slash | Independent background root-cause hunt (optionally fanning out across models) with systematic debugging references. |
 
@@ -303,11 +303,12 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | Key | Default | Meaning |
 |---|---|---|
 | `autonomy.selfAnswerSpecGates` | `false` | Answer large-tier spec grilling questions from code/docs within `pace.specGateRounds`. |
-| `autonomy.actOnReviewFindings` | `false` | Verify and fix `codex-review-*` findings automatically (never silently overriding settled decisions or unverifiable items). |
+| `autonomy.actOnReviewFindings` | `false` | Verify and fix `peer-review-*` findings automatically (never silently overriding settled decisions or unverifiable items). |
 | `autonomy.commitWhenVerified` | `false` | Run the ship skill automatically once work is verified. |
 | `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
-| `reviewers.codex.enabled` | `true` | Enable `codex-*` steps in `flow`. |
-| `reviewers.codex.reasoningEffort`, `timeoutSeconds`, `largeTimeoutSeconds` | `high`, `600`, `900` | Codex CLI invocation settings. |
+| `reviewers.default` | `["codex"]` | Default ordered list of peer reviewers (`"codex"`, `"antigravity"`, `"antigravity:<model>"`, or `[]` to disable). Overridable per project, globally, or per invocation. |
+| `reviewers.codex.*` | `enabled: true`, `model: null`, `reasoningEffort: "high"`, `600` / `900` | Codex CLI reviewer settings (`model: null` inherits `~/.codex/config.toml`). |
+| `reviewers.antigravity.*` | `enabled: true`, `model: null`, `600` / `900` | Antigravity CLI (`agy`) reviewer settings (`model: null` inherits `agy`'s default; list labels via `agy models`). |
 | `pace.specBudgetMinutes`, `pace.prBudgetMinutes` | `90`, `90` | Stage budget tripwires at which the agent stops and reports options. |
 | `pace.specGateRounds` | `2` | Maximum grilling rounds per spec gate. |
 | `pace.announceOverMinutes` | `20` | Announce expected finish time when launching runs longer than this. |
@@ -349,6 +350,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
+| `qstack reviewers [--select <spec>[,...]] [--large] [--json]` | Resolve configured or ad-hoc peer reviewers (`codex`, `antigravity`, `<backend>:<model>`) and check CLI availability. | `0` ok, `1` unavailable/disabled, `2` invalid spec |
 | `qstack sprint-name [--date YYYY-MM-DD]` | Print today's (or given date's) Sprint name from `board.sprint`. | `0` ok, `1` unconfigured |
 | `qstack worktree-leftovers <path>` | List ignored files in a worktree not covered by `regenerable`, `linked`, or `copied`. | `0` clean, `1` leftovers, `2` error |
 
@@ -408,7 +410,7 @@ A project that keeps its own task or ship skill sets `task.skill` or `ship.skill
 ```text
 qstack/
 ├── .claude-plugin/
-│   ├── plugin.json             # Plugin manifest (v0.4.0, MIT, zero external deps)
+│   ├── plugin.json             # Plugin manifest (v0.5.0, MIT, zero external deps)
 │   └── marketplace.json        # Marketplace metadata
 ├── bin/
 │   └── qstack                  # Python 3.9+ stdlib CLI
@@ -450,12 +452,13 @@ claude plugin validate .
 | `task done --allow-merged` fails after `merge-watch` deleted the worktree | Running inside a removed directory or from `main` without identifying the PR | Run from `cfg.repo.mainCheckout`: `qstack task done --issue <N> --allow-merged --pr <M> --archive`. |
 | `task status` says `skipped: task.specStatusCommand in this worktree differs` | Unreviewed branch changed `specStatusCommand` in `.claude/qstack.json` | Inspect the change first; pass `--trust-spec-command` if you trust it. |
 | `task start` warns `Local files NOT set up` | `worktree.localFilesScript` failed or missing on `origin/<default>` | Run `qstack:git-worktree` Step 2 on that worktree, then verify with Step 3. |
-| No `codex` CLI installed | `reviewers.codex.enabled` defaults to `true` | Set `"reviewers": { "codex": { "enabled": false } }` in `~/.claude/qstack.json`. |
+| No `codex` / `agy` CLI installed | `reviewers.default` names a backend whose CLI is missing | Change `"reviewers": { "default": ["antigravity"] }` or `[]` in `~/.claude/qstack.json` or `.claude/qstack.local.json`. |
 
 ---
 
 ## Release history
 
+- **`v0.5.0` (2026-11-24)** — Multi-model peer review: renamed `codex-review-code` / `codex-review-prd` to `peer-review-code` / `peer-review-prd` with configurable multi-backend dispatch (`codex`, `antigravity` via `agy`, or parallel multi-model runs with consensus/disagreement synthesis); added `reviewers.default` & `reviewers.antigravity` config, `qstack reviewers` CLI, shared `backends.md` (with pre/post clean-tree verification for non-read-only sandboxes), and updated `qstack doctor`.
 - **`v0.4.1` (2026-11-24)** — Hardened `merge-watch` to pin `headRefOid` before and after checks and pass `--match-head-commit <sha>` to `gh pr merge` (preventing concurrent-push races); fixed `worktree-leftovers` to expand git-collapsed ignored directories containing allowlisted `linked`/`copied` files; restored `disable-model-invocation: true` + `agents/openai.yaml` metadata across absorbed skills; removed broken `dotnet format` entry from `examples/dust-iq/qstack.json`.
 - **`v0.4.0` (2026-11-24)** — Self-contained release: absorbed 14 engineering skills (`grilling`, `domain-modeling`, `to-spec`, `to-tickets`, `tdd`, `code-review`, `pr`, `implement-spec`, `triage`, `wayfinder`, `diagnosing-bugs`, `research`, `codebase-design`, `handoff`) natively wired to `.claude/qstack.json`; removed `qstack resolve`, `readThrough`, and the external `mattpocock-skills` dependency; added MIT `LICENSE`.
 - **`v0.3.0` (2026-11-24)** — Added deterministic `board-sync`, `pull-main`, and `task` (`list`/`start`/`status`/`note`/`done`) CLIs with full unit test coverage against real temporary git repos; hardened `merge.holdPaths` with `.agents/`; added `.claude/worktrees/` desktop-session protection to `git-worktree`.
