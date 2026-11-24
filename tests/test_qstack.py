@@ -16,8 +16,23 @@ def read(path):
         return fh.read()
 
 
+RUNTIME_ENV_KEYS = (
+    "QSTACK_RUNTIME",
+    "ANTIGRAVITY_AGENT",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CODEX_THREAD_ID",
+    "CODEX_SANDBOX",
+    "CODEX_CI",
+    "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+)
+
+
 def run(args, cwd, home, stdin=None, extra_env=None):
     env = dict(os.environ, HOME=home)
+    for key in RUNTIME_ENV_KEYS:
+        env.pop(key, None)
     if extra_env:
         env.update(extra_env)
     return subprocess.run([sys.executable, "-I", QSTACK, *args], cwd=cwd, env=env, input=stdin, capture_output=True, text=True)

@@ -25,6 +25,7 @@ class Config:
         self.cwd = cwd or os.getcwd()
         self.warnings = []
         self.sources = []
+        self.personal_reviewers_configured = False
         self.checkout = git("rev-parse", "--show-toplevel", cwd=self.cwd)
         common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.cwd)
         self.common_dir = common
@@ -66,6 +67,8 @@ class Config:
         data = deep_merge(data, team)
         for kind, path in (("personal (all projects)", self.user_path), ("personal (this project)", self.local_path)):
             layer = self._layer(path, kind)
+            if "reviewers" in layer:
+                self.personal_reviewers_configured = True
             for key in list(layer):
                 if key not in PERSONAL_SECTIONS:
                     self.warnings.append(
@@ -231,7 +234,11 @@ def cmd_init(cfg, _args):
     with open(cfg.team_path, "w", encoding="utf-8") as fh:
         json.dump(starter, fh, indent=2)
         fh.write("\n")
-    print(f"wrote {cfg.team_path}\nFill in the null values this project has, delete the sections it does not use, then run `qstack doctor`.")
+    print(
+        f"wrote {cfg.team_path}\n"
+        "Fill in the null values this project has, delete the sections it does not use, then run `qstack doctor`.\n"
+        "Run `qstack reviewers setup` to configure peer-review model priority and enabled CLIs."
+    )
     return 0
 
 

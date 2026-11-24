@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.9.0` (2026-11-24) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.9.1` (2026-11-25) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -68,7 +68,7 @@ flowchart LR
 | **C. Spec review gates** (`grilling` + `domain-modeling` → `peer-review-prd`) | — | — | ✓ |
 | **D. Split** (`qstack:to-tickets`) | — | if warranted | if warranted |
 | **E. Implement** (`tdd` → targeted tests → `code-review`) | inline + regression `tdd` | ✓ | ✓ (or `implement-spec`) |
-| **F. `peer-review-code`** (runs `reviewers.default`) | — | ✓ | ✓ |
+| **F. `peer-review-code`** (runs cross-vendor `reviewers.default: ["auto"]`) | — | ✓ | ✓ |
 | **G. Reconcile requirement doc** | — | — | ✓ |
 | **H. Compound (7-lens retro)** | ✓ | ✓ | ✓ |
 | **I. Ship** (`qstack:pr` → `git-commit` → `merge-watch` → `pull-main`) | ✓ | ✓ | ✓ |
@@ -81,7 +81,7 @@ flowchart LR
 - **Claude Code**, **Codex CLI / Desktop**, or **Antigravity** (Claude plugins do not load in `claude.ai/code` cloud sessions or WSL sessions of the desktop app).
 - **`git`**, **`gh`** (authenticated via `gh auth login`; `2.45+` recommended for GitHub Projects v2 and `subIssuesSummary`), and **`python3` 3.9+** (standard library only — no `pip install` or `venv`).
 - **Zero external plugin dependencies** — install `qstack` alone.
-- **Optional: `codex`, `agy` (Antigravity CLI), and/or `claude`** for `peer-review-code`, `peer-review-prd`, `codex-discuss`, and `codex-debug`. Configure which reviewer(s) run by default via `reviewers.default` (default `["codex"]`; set `["claude"]`, `["antigravity"]`, `["codex", "claude"]`, or `[]` to disable).
+- **Optional: `codex`, `agy` (Antigravity CLI), and/or `claude`** for `peer-review-code`, `peer-review-prd`, `codex-discuss`, and `codex-debug`. Defaults to `reviewers.default: ["auto"]`, which automatically avoids the current host runtime and picks the highest-priority enabled & installed CLI (`reviewers.priority` / `priorityByRuntime`). Customize anytime with `qstack reviewers setup`.
 
 ---
 
@@ -328,7 +328,9 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `autonomy.commitWhenVerified` | `false` | Run the ship skill automatically once work is verified. |
 | `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
 | `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`. |
-| `reviewers.default` | `["codex"]` | Default ordered list of peer reviewers (`"codex"`, `"antigravity"`, `"claude"`, `"<backend>:<model>"`, or `[]` to disable). Overridable per project, globally, or per invocation. |
+| `reviewers.default` | `["auto"]` | `["auto"]` (cross-vendor priority + fallback), static reviewer list (e.g. `["claude", "codex"]`), or `[]` to disable. Customize via `qstack reviewers setup`. |
+| `reviewers.priority` | `["codex", "claude", "antigravity"]` | Global ordered priority list used by `auto` mode (skips same-vendor host, `enabled: false`, and uninstalled CLIs). |
+| `reviewers.priorityByRuntime` | `{claude: null, antigravity: null, codex: null}` | Optional per-host priority override (`claude`, `antigravity`, `codex`); `null` inherits `reviewers.priority`. |
 | `reviewers.codex.*` | `enabled: true`, `model: null`, `reasoningEffort: "high"`, `600` / `900` | Codex CLI reviewer settings (`model: null` inherits `~/.codex/config.toml`). |
 | `reviewers.antigravity.*` | `enabled: true`, `model: null`, `600` / `900` | Antigravity CLI (`agy`) reviewer settings (`model: null` inherits `agy`'s default; list labels via `agy models`). |
 | `reviewers.claude.*` | `enabled: true`, `model: null`, `reasoningEffort: "high"`, `600` / `900` | Claude Code (`claude -p`) read-only reviewer settings (`model: null` inherits Claude's default). |
@@ -492,12 +494,13 @@ claude plugin validate .
 | `task done --allow-merged` fails after `merge-watch` deleted the worktree | Running inside a removed directory or from `main` without identifying the PR | Run from `cfg.repo.mainCheckout`: `qstack task done --issue <N> --allow-merged --pr <M> --archive`. |
 | `task status` says `skipped: task.specStatusCommand in this worktree differs` | Unreviewed branch changed `specStatusCommand` in `.claude/qstack.json` | Inspect the change first; pass `--trust-spec-command` if you trust it. |
 | `task start` warns `Local files NOT set up` | `worktree.localFilesScript` failed or missing on `origin/<default>` | Run `qstack:git-worktree` Step 2 on that worktree, then verify with Step 3. |
-| No `codex` / `agy` CLI installed | `reviewers.default` names a backend whose CLI is missing | Change `"reviewers": { "default": ["antigravity"] }` or `[]` in `~/.claude/qstack.json` or `.claude/qstack.local.json`. |
+| No eligible cross-vendor reviewer CLI installed/enabled | Active host runtime matches the only enabled/installed CLI or `priority` CLI is missing | Run `qstack reviewers setup` to prioritize/enable installed CLIs, install a second CLI (`claude` / `codex` / `agy`), or set `"reviewers": { "default": [] }` to disable. |
 
 ---
 
 ## Release history
 
+- **`v0.9.1` (2026-11-25)** — Automatic cross-vendor peer reviewer selection & guided setup: set `reviewers.default: ["auto"]` to detect the active host runtime (`claude`, `antigravity`, `codex`) and select the highest-priority enabled and installed cross-vendor CLI from `reviewers.priority` / `reviewers.priorityByRuntime` with automatic fallback; added interactive & flag-driven `qstack reviewers setup` wizard and availability/setup guidance across `reviewers`, `doctor`, `init`, `setup-codex`, `sync-antigravity`, and `peer-review-*` skills.
 - **`v0.9.0` (2026-11-24)** — Trusted policy baseline & automatic post-merge worktree cleanup: read `merge.*`, `worktree.*`, and `task.specStatusCommand` baselines from `origin/<default>:.claude/qstack.json` (closing branch config-weakening and `QSTACK_TEAM_FILE` bypasses in `merge-watch`, `hold-check`, `worktree`, and `task status`); made `~/.local/bin/qstack` shim dynamically resolve the highest installed cache version across Claude & Codex; added `qstack verify` + dirty working-tree evidence rejection; added `durationMs`, `issue`, `branch`, rework/first-pass merge rate, and lead-time metrics to `events.jsonl` / `qstack stats`; added opt-in `autonomy.cleanupWorktreeOnMerge` (`--cleanup-worktree` / `--no-cleanup-worktree`) and protected `~/.gemini/antigravity/worktrees/*` in `worktree sweep`.
 - **`v0.8.0` (2026-11-24)** — Modular CLI (`lib/`), live reviewer probing (`reviewers --probe`, `doctor --probe`), SHA-bound evidence ledger (`qstack evidence` + `merge.requireEvidence`), append-only event telemetry & `qstack stats` (`pace.eventLog`), guarded `qstack worktree sweep`, thin Antigravity adapter (`rules/antigravity.md`, `--runtime antigravity`, `--format antigravity-hook`, `qstack sync-antigravity` omitting locked skills), and unified `qstack reviewers` dispatch across `arena`, `codex-discuss`, and `codex-debug` (plus `backends.md` `--` fix for `claude -p`).
 - **`v0.7.0` (2026-11-24)** — First-class Codex runtime support & cross-vendor Claude reviewer: added native Codex plugin/marketplace manifests (`.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`) and `agents/openai.yaml` metadata across all 24 skills (locking `flow`, `arena`, and `swarm` alongside the 6 outward-writing skills); added `rules/codex.md`, `qstack session-context --runtime codex --format codex-hook`, and `qstack setup-codex` (creates `~/.local/bin/qstack` shim and idempotently wires `~/.codex/hooks.json`); added read-only `claude` reviewer backend to `defaults.json`, `bin/qstack`, `backends.md`, and `peer-review-*`.

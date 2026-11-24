@@ -112,8 +112,18 @@
   },
   "reviewers": {
     "default": [
-      "codex"
+      "auto"
     ],
+    "priority": [
+      "codex",
+      "claude",
+      "antigravity"
+    ],
+    "priorityByRuntime": {
+      "claude": null,
+      "antigravity": null,
+      "codex": null
+    },
     "codex": {
       "enabled": true,
       "model": null,

@@ -150,7 +150,7 @@ def ensure_qstack_shim(bin_dir, dry_run=False):
     return shim_path, shim_action, qstack_cli
 
 
-def cmd_setup_codex(_cfg, args):
+def cmd_setup_codex(cfg, args):
     """Install a stable qstack shim and idempotently wire Codex's SessionStart hook."""
     parser = argparse.ArgumentParser(prog="qstack setup-codex", allow_abbrev=False)
     parser.add_argument("--hooks-file", default=os.path.join("~", ".codex", "hooks.json"))
@@ -254,6 +254,8 @@ def cmd_setup_codex(_cfg, args):
                 print(f"Note: enable `[features] hooks = true` in {config_toml} so Codex runs SessionStart hooks.")
         except OSError:
             pass
+    if not getattr(cfg, "personal_reviewers_configured", False):
+        print(f"{prefix}Reviewers: auto cross-vendor enabled; customize priority/availability with `qstack reviewers setup`")
     return 0
 
 
@@ -516,4 +518,6 @@ def cmd_sync_antigravity(cfg, args):
     if not ns.no_hooks:
         print(f"{prefix}Hooks:            {hooks_action} {hooks_path}")
         print(f"{prefix}Command:          {hook_cmd}")
+    if not getattr(cfg, "personal_reviewers_configured", False):
+        print(f"{prefix}Reviewers:        auto cross-vendor enabled; customize priority/availability with `qstack reviewers setup`")
     return 0
