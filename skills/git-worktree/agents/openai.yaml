@@ -1,0 +1,3 @@
+interface:
+  display_name: "Git Worktree"
+  short_description: "Create, repair, and safely tear down isolated git worktrees"

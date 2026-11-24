@@ -1,0 +1,3 @@
+interface:
+  display_name: "Git Commit & Ship"
+  short_description: "Commit, open issue/PR, sync board, watch CI, and merge on green"

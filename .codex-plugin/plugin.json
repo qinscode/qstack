@@ -1,0 +1,38 @@
+{
+  "name": "qstack",
+  "version": "0.7.0",
+  "description": "Self-contained, configurable issue-to-merged-PR workflow plugin for coding agents: orchestrator (flow), spec/planning/TDD/review skills, deterministic task/board/merge CLIs, multi-model peer reviewers (Codex + Antigravity + Claude), and pace/autonomy rules driven by .claude/qstack.json.",
+  "author": {
+    "name": "qinscode"
+  },
+  "repository": "https://github.com/qinscode/qstack",
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "code-review",
+    "codex",
+    "claude",
+    "spec",
+    "tdd",
+    "orchestration"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "qstack",
+    "shortDescription": "Configurable issue-to-PR workflow & deterministic CLIs",
+    "longDescription": "Self-contained issue-to-merged-PR workflow for coding agents with 24 native skills, deterministic task/board/merge/worktree CLIs, multi-model peer review (Codex, Antigravity, Claude), and layered team/personal guardrails configured via .claude/qstack.json.",
+    "developerName": "qinscode",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Run task list to show my open issues by board status.",
+      "Run peer-review-code on the current branch diff.",
+      "Ship verified changes with git-commit."
+    ],
+    "screenshots": []
+  }
+}

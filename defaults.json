@@ -124,6 +124,13 @@
       "model": null,
       "timeoutSeconds": 600,
       "largeTimeoutSeconds": 900
+    },
+    "claude": {
+      "enabled": true,
+      "model": null,
+      "reasoningEffort": "high",
+      "timeoutSeconds": 600,
+      "largeTimeoutSeconds": 900
     }
   },
   "pace": {

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Peer PRD Review"
+  short_description: "Run independent multi-model adversarial review of spec documents"

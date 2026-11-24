@@ -9,7 +9,10 @@ Usage (run from any checkout or worktree of the project):
   qstack doctor                 check the configuration against the checkout; exit 1 on a FAIL
   qstack init                   write a starter .claude/qstack.json (never overwrites)
   qstack worker-rules           render the worker rules for subagents; prints the file's path
-  qstack session-context        the always-on rules a SessionStart hook injects
+  qstack session-context [--runtime claude|codex] [--format text|codex-hook]
+                                the always-on rules a SessionStart hook injects
+  qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]
+                                install a ~/.local/bin/qstack shim and wire Codex SessionStart hook
   qstack hold-check <pr>        does this PR touch a path the agent must not merge? exit 1 = held
   qstack merge-watch <pr>       wait for the PR's checks, then merge only when the gate and the
                                 configuration allow it; --no-merge watches only; --approved stands
@@ -21,7 +24,7 @@ Usage (run from any checkout or worktree of the project):
   qstack task <list|start|status|note|done> [...]
                                 GitHub Issues + project board task workflow CLI
   qstack reviewers [--select <spec>[,...]] [--large] [--json]
-                                resolve configured or ad-hoc peer reviewers (codex, antigravity)
+                                resolve configured or ad-hoc peer reviewers (codex, antigravity, claude)
                                 and verify CLI availability
   qstack sprint-name            the current sprint's name from board.sprint (--date YYYY-MM-DD)
   qstack tree-snapshot [path]   SHA-256 snapshot of git diff and untracked files for clean-tree checks
@@ -49,6 +52,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -63,6 +67,7 @@ META_KEYS = ("$schema", "version")
 REVIEWER_BACKENDS = {
     "codex": {"cli": "codex", "readOnlySandbox": True},
     "antigravity": {"cli": "agy", "readOnlySandbox": False},
+    "claude": {"cli": "claude", "readOnlySandbox": False},
 }
 REVIEWER_ALIASES = {"agy": "antigravity"}
 
@@ -131,7 +136,7 @@ def resolve_reviewers(cfg, select_specs=None, large=False):
             "timeoutSeconds": timeout_val,
             "readOnlySandbox": meta["readOnlySandbox"],
         }
-        if backend == "codex":
+        if backend in ("codex", "claude"):
             entry["reasoningEffort"] = bcfg.get("reasoningEffort", "high")
         resolved.append(entry)
         if not enabled:
@@ -144,7 +149,12 @@ def resolve_reviewers(cfg, select_specs=None, large=False):
 def cmd_reviewers(cfg, args):
     """Resolve peer reviewers from config or --select and check CLI availability."""
     parser = argparse.ArgumentParser(prog="qstack reviewers", allow_abbrev=False)
-    parser.add_argument("--select", action="append", default=None, help="comma-separated reviewer specs (e.g. codex,antigravity or antigravity:Claude Opus 5.5 (High))")
+    parser.add_argument(
+        "--select",
+        action="append",
+        default=None,
+        help="comma-separated reviewer specs (e.g. codex,antigravity,claude or claude:opus)",
+    )
     parser.add_argument("--large", action="store_true", help="use largeTimeoutSeconds")
     parser.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
     try:
@@ -525,10 +535,34 @@ def cmd_worker_rules(cfg, args):
     return 0
 
 
-def cmd_session_context(cfg, _args):
+def cmd_session_context(cfg, args):
     """Always-on rules, printed only in a project that has opted in with a team file."""
+    parser = argparse.ArgumentParser(prog="qstack session-context", allow_abbrev=False)
+    parser.add_argument("--runtime", choices=("claude", "codex"), default="claude")
+    parser.add_argument("--format", dest="out_format", choices=("text", "codex-hook"), default="text")
+    try:
+        ns = parser.parse_args(args)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
+    if ns.out_format == "codex-hook" and not sys.stdin.isatty():
+        raw_stdin = sys.stdin.read().strip()
+        if raw_stdin:
+            try:
+                payload = json.loads(raw_stdin)
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict):
+                hook_cwd = payload.get("cwd")
+                if isinstance(hook_cwd, str) and hook_cwd and os.path.isdir(hook_cwd):
+                    if os.path.realpath(hook_cwd) != os.path.realpath(cfg.cwd):
+                        cfg = Config(cwd=hook_cwd)
+
     if not cfg.checkout or not cfg.has_team:
+        if ns.out_format == "codex-hook":
+            print("{}")
         return 0
+
     with open(os.path.join(PLUGIN_ROOT, "rules", "session.md"), encoding="utf-8") as fh:
         text = fh.read()
     pace, autonomy = cfg.data["pace"], cfg.data["autonomy"]
@@ -542,7 +576,160 @@ def cmd_session_context(cfg, _args):
             .replace("{{AUTONOMY_ON}}", ", ".join(on) or "none")
             .replace("{{AUTONOMY_OFF}}", ", ".join(off) or "none")
             .replace("{{PLUGIN_ROOT}}", PLUGIN_ROOT))
+    if ns.runtime == "codex":
+        with open(os.path.join(PLUGIN_ROOT, "rules", "codex.md"), encoding="utf-8") as fh:
+            codex_text = fh.read().replace("{{PLUGIN_ROOT}}", PLUGIN_ROOT)
+        text = text.rstrip("\n") + "\n\n" + codex_text.lstrip("\n")
+
+    if ns.out_format == "codex-hook":
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": text,
+            }
+        }, ensure_ascii=False))
+        return 0
+
     sys.stdout.write(text)
+    return 0
+
+
+def _write_atomic(path, content, mode=None):
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", dir=parent, delete=False, encoding="utf-8") as fh:
+            tmp_path = fh.name
+            fh.write(content)
+        if mode is not None:
+            os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+
+
+def cmd_setup_codex(_cfg, args):
+    """Install a stable qstack shim and idempotently wire Codex's SessionStart hook."""
+    parser = argparse.ArgumentParser(prog="qstack setup-codex", allow_abbrev=False)
+    parser.add_argument("--hooks-file", default=os.path.join("~", ".codex", "hooks.json"))
+    parser.add_argument("--bin-dir", default=os.path.join("~", ".local", "bin"))
+    parser.add_argument("--no-shim", action="store_true", help="do not create the qstack PATH shim")
+    parser.add_argument("--dry-run", action="store_true", help="print actions without writing files")
+    try:
+        ns = parser.parse_args(args)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
+    qstack_cli = os.path.join(PLUGIN_ROOT, "bin", "qstack")
+    shim_action = "skipped"
+    shim_path = None
+    if not ns.no_shim:
+        shim_path = os.path.join(os.path.expanduser(ns.bin_dir), "qstack")
+        shim_body = f"#!/bin/sh\nexec python3 -I {shlex.quote(qstack_cli)} \"$@\"\n"
+        if os.path.lexists(shim_path) and os.path.isfile(shim_path) and not os.path.islink(shim_path):
+            try:
+                with open(shim_path, encoding="utf-8") as fh:
+                    existing_shim = fh.read()
+            except OSError:
+                existing_shim = None
+            if existing_shim == shim_body and os.access(shim_path, os.X_OK):
+                shim_action = "unchanged"
+            else:
+                shim_action = "updated"
+        else:
+            shim_action = "updated" if os.path.lexists(shim_path) else "created"
+        if not ns.dry_run and shim_action in ("created", "updated"):
+            _write_atomic(shim_path, shim_body, mode=0o755)
+        hook_cmd = f"{shlex.quote(shim_path)} session-context --runtime codex --format codex-hook"
+    else:
+        hook_cmd = f"python3 -I {shlex.quote(qstack_cli)} session-context --runtime codex --format codex-hook"
+
+    hooks_path = os.path.expanduser(ns.hooks_file)
+    if os.path.exists(hooks_path):
+        try:
+            hooks_data = read_json(hooks_path)
+        except (OSError, ValueError) as err:
+            print(f"qstack: {hooks_path}: cannot read JSON ({err})", file=sys.stderr)
+            return 1
+        if not isinstance(hooks_data, dict):
+            print(f"qstack: {hooks_path}: top level must be a JSON object", file=sys.stderr)
+            return 1
+        hooks_action = "unchanged"
+    else:
+        hooks_data = {}
+        hooks_action = "created"
+
+    hooks_obj = hooks_data.get("hooks")
+    if hooks_obj is None:
+        hooks_obj = {}
+        hooks_data["hooks"] = hooks_obj
+    elif not isinstance(hooks_obj, dict):
+        print(f"qstack: {hooks_path}: 'hooks' must be an object", file=sys.stderr)
+        return 1
+
+    ss = hooks_obj.get("SessionStart")
+    if ss is None:
+        ss = []
+        hooks_obj["SessionStart"] = ss
+    elif not isinstance(ss, list):
+        print(f"qstack: {hooks_path}: 'hooks.SessionStart' must be an array", file=sys.stderr)
+        return 1
+
+    found = False
+    for group in ss:
+        if not isinstance(group, dict):
+            continue
+        handlers = group.get("hooks")
+        if not isinstance(handlers, list):
+            continue
+        for handler in handlers:
+            if not isinstance(handler, dict):
+                continue
+            cmd_val = handler.get("command")
+            if isinstance(cmd_val, str) and "qstack" in cmd_val and "session-context" in cmd_val:
+                found = True
+                if (
+                    handler.get("type") != "command"
+                    or handler.get("command") != hook_cmd
+                    or handler.get("timeout") != 10
+                ):
+                    handler["type"] = "command"
+                    handler["command"] = hook_cmd
+                    handler["timeout"] = 10
+                    if hooks_action != "created":
+                        hooks_action = "updated"
+                break
+        if found:
+            break
+
+    if not found:
+        ss.append({"hooks": [{"type": "command", "command": hook_cmd, "timeout": 10}]})
+        if hooks_action != "created":
+            hooks_action = "updated"
+
+    if not ns.dry_run and hooks_action in ("created", "updated"):
+        _write_atomic(hooks_path, json.dumps(hooks_data, indent=2, ensure_ascii=False) + "\n")
+
+    prefix = "[dry-run] " if ns.dry_run else ""
+    if shim_path:
+        print(f"{prefix}Shim: {shim_action} {shim_path} -> {qstack_cli}")
+    else:
+        print(f"{prefix}Shim: skipped (--no-shim)")
+    print(f"{prefix}Hooks: {hooks_action} {hooks_path}")
+    print(f"{prefix}Command: {hook_cmd}")
+
+    config_toml = os.path.join(os.path.dirname(hooks_path), "config.toml")
+    if os.path.isfile(config_toml):
+        try:
+            with open(config_toml, encoding="utf-8") as fh:
+                toml_text = fh.read()
+            if not re.search(r"(?m)^\s*hooks\s*=\s*true\b", toml_text):
+                print(f"Note: enable `[features] hooks = true` in {config_toml} so Codex runs SessionStart hooks.")
+        except OSError:
+            pass
     return 0
 
 
@@ -2267,6 +2454,7 @@ COMMANDS = {
     "init": cmd_init,
     "worker-rules": cmd_worker_rules,
     "session-context": cmd_session_context,
+    "setup-codex": cmd_setup_codex,
     "hold-check": cmd_hold_check,
     "merge-watch": cmd_merge_watch,
     "board-sync": cmd_board_sync,

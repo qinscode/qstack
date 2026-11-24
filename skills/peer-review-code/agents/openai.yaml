@@ -1,0 +1,3 @@
+interface:
+  display_name: "Peer Code Review"
+  short_description: "Run independent multi-model static review over a git diff"

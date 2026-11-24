@@ -1,0 +1,20 @@
+{
+  "name": "qstack",
+  "interface": {
+    "displayName": "qstack"
+  },
+  "plugins": [
+    {
+      "name": "qstack",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 ---
 name: peer-review-code
-description: Run an independent multi-model peer code review over a diff — the current branch's changes, a worktree's branch, a specific commit, or uncommitted edits — using configurable external reviewer CLIs (Codex, Antigravity `agy`, or multiple models in parallel). Default reviewer(s) come from `cfg.reviewers.default` (overridable in `.claude/qstack.local.json`, `~/.claude/qstack.json`, or per invocation, e.g. "用 antigravity review", "用 codex 和 antigravity 一起 review", "多模型 review"). Pulls requirements from the `<n>-*` issue and its linked requirement document so reviewers check against intent, not just style. Read-only: nothing is written, staged, or committed. Use after finishing a feature/task, before merge, or whenever you want an independent second (or multi-model) opinion.
+description: Run an independent multi-model peer code review over a diff — the current branch's changes, a worktree's branch, a specific commit, or uncommitted edits — using configurable external reviewer CLIs (Codex, Antigravity `agy`, Claude Code `claude`, or multiple models in parallel). Default reviewer(s) come from `cfg.reviewers.default` (overridable in `.claude/qstack.local.json`, `~/.claude/qstack.json`, or per invocation, e.g. "用 antigravity review", "用 claude review", "用 codex 和 claude 一起 review", "多模型 review"). Pulls requirements from the `<n>-*` issue and its linked requirement document so reviewers check against intent, not just style. Read-only: nothing is written, staged, or committed. Use after finishing a feature/task, before merge, or whenever you want an independent second (or multi-model) opinion.
 ---
 
 # Peer Code Review (Multi-Model)
 
-Run one or more independent external model reviewers (`codex`, `antigravity`, or both in parallel) over a code **diff** and surface issues before they cascade. You craft the context, launch the selected reviewer(s) read-only in the background, then verify every finding's check and reconcile reports before acting.
+Run one or more independent external model reviewers (`codex`, `antigravity`, `claude`, or several in parallel) over a code **diff** and surface issues before they cascade. You craft the context, launch the selected reviewer(s) read-only in the background, then verify every finding's check and reconcile reports before acting.
 
 **Core principle:** Review early, review often. Give every reviewer identical crafted context (what was built + the requirements + the exact diff range) — never your session history. Keep the repo untouched.
 
@@ -15,8 +15,8 @@ The reviewers' output is a set of **suggestions to evaluate, not orders to follo
 
 - Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess.
 - Reviewer selection, models, timeouts, and CLI availability come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers [--select ...] [--large] --json`.
-  - Default reviewers: `cfg.reviewers.default` (default `["codex"]`; changeable per project in `.claude/qstack.local.json`, globally in `~/.claude/qstack.json`, or per team in `.claude/qstack.json`).
-  - Default per-backend models: `cfg.reviewers.codex.model` and `cfg.reviewers.antigravity.model` (both default to `null` = inherit each CLI's own default model; override in config or inline via `<backend>:<model>`, e.g. `antigravity:Claude Opus 5.5 (High)`).
+  - Default reviewers: `cfg.reviewers.default` (default `["codex"]`; changeable per project in `.claude/qstack.local.json`, globally in `~/.claude/qstack.json`, or per team in `.claude/qstack.json`). When running inside **Codex** as the main runtime and `cfg.reviewers.default` is `["codex"]`, prefer `--select claude` or `--select antigravity` (or override `reviewers.default` personally) to keep review cross-vendor.
+  - Default per-backend models: `cfg.reviewers.codex.model`, `cfg.reviewers.antigravity.model`, and `cfg.reviewers.claude.model` (all default to `null` = inherit each CLI's own default model; override in config or inline via `<backend>:<model>`, e.g. `antigravity:Claude Opus 5.5 (High)`, `claude:opus`).
 - Full backend invocation, waiting, clean-tree, and capped-run triage rules live in [backends.md](backends.md) — read it before launching.
 
 ## Process
@@ -89,13 +89,13 @@ Resolve `<base>` once: `git symbolic-ref refs/remotes/origin/HEAD | sed 's@^refs
 
 1. **Resolve active reviewers** via `qstack reviewers`:
    - Pass `--large` when the diff is large (roughly 40+ files or 2k+ inserted lines).
-   - Pass `--select "<specs>"` when the user specified reviewer(s) or model(s) in their prompt (e.g. `--select "antigravity"`, `--select "codex,antigravity"`, `--select "antigravity:Claude Opus 5.5 (High),codex"`). Omit `--select` to use `cfg.reviewers.default`.
+   - Pass `--select "<specs>"` when the user specified reviewer(s) or model(s) in their prompt (e.g. `--select "antigravity"`, `--select "claude"`, `--select "claude,antigravity"`, `--select "antigravity:Claude Opus 5.5 (High),codex"`). Omit `--select` to use `cfg.reviewers.default`.
    - If `qstack reviewers` returns an empty list (`reviewers.default: []`), report that external peer review is disabled by configuration and stop.
    - If `qstack reviewers` exits non-zero, stop and report its errors verbatim (missing CLI, disabled backend, unknown backend).
 2. **Build the shared prompt** from [code-reviewer.md](code-reviewer.md), filling `{GIT_SCOPE}`, `{DESCRIPTION}`, `{REQUIREMENTS}`, and `{TEST_COMMANDS}` (the `command` of each `cfg.tests.targeted` entry in backticks, comma-separated; or `the project's command for running one test`). For a large diff, append the budget paragraph from [backends.md](backends.md) → Section 6. Write the result once to `$PROMPT_FILE` under `$OUTDIR` (`/tmp/peer-review/issue-<N>/` or `/tmp/peer-review/<branch>/`).
 3. **Static review + check-per-finding discipline:** Every reviewer stays strictly static (no builds, tests, or edits) and attaches a verifiable check to every Critical and Important issue (behaviour check, missing-requirement command, or `file:line` written-rule violation). Findings without a check land under "Unproven".
-4. **Pre-run tree snapshot (required whenever any selected reviewer has `readOnlySandbox: false`, i.e. `antigravity`):** capture `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-before-$TS.txt"` before launching.
-5. **Launch every selected reviewer in parallel in the background** using the exact per-backend command from [backends.md](backends.md) → Section 4 (`codex` or `antigravity`), each with its own `$OUT` and `$LOG`. Follow [backends.md](backends.md) → Section 5 (never `sleep`-poll; wait for background completion notifications) and Section 6 (capped-run triage if any `$OUT` is empty).
+4. **Pre-run tree snapshot (required whenever any selected reviewer has `readOnlySandbox: false`, i.e. `antigravity` or `claude`):** capture `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-before-$TS.txt"` before launching.
+5. **Launch every selected reviewer in parallel in the background** using the exact per-backend command from [backends.md](backends.md) → Section 4 (`codex`, `antigravity`, or `claude`), each with its own `$OUT` and `$LOG`. Follow [backends.md](backends.md) → Section 5 (never `sleep`-poll; wait for background completion notifications) and Section 6 (capped-run triage if any `$OUT` is empty).
 6. **Post-run tree verification:** once all reviewers finish, if any reviewer had `readOnlySandbox: false`, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-after-$TS.txt" && diff -u "$OUTDIR/tree-before-$TS.txt" "$OUTDIR/tree-after-$TS.txt"`. If a reviewer accidentally modified or created any file, show the diff and revert the leftovers immediately before Step 6.
 
 ### 6. Relay, reconcile, and evaluate (technical rigor, not performative agreement)

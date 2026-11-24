@@ -1,0 +1,5 @@
+interface:
+  display_name: "Arena"
+  short_description: "Compare parallel candidate solutions with a cross-vendor judge"
+policy:
+  allow_implicit_invocation: false

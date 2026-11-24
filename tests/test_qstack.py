@@ -87,13 +87,15 @@ class QstackTest(unittest.TestCase):
                     continue
                 resolved = os.path.normpath(os.path.join(skills_dir, name, rel))
                 self.assertTrue(os.path.isfile(resolved), f"broken link {target} in {skill_md}")
+            codex_yaml = os.path.join(skills_dir, name, "agents", "openai.yaml")
+            self.assertTrue(os.path.isfile(codex_yaml), f"missing {codex_yaml}")
 
-        # Outward-writing and manual-only skills must stay locked in both Claude Code and Codex.
+        # Outward-writing and manual-only skills must stay locked in Claude Code and Codex.
         for locked in ("to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff"):
             text = read(os.path.join(skills_dir, locked, "SKILL.md"))
             self.assertIn("disable-model-invocation: true", text, f"{locked} must lock model invocation")
-            codex_yaml = os.path.join(skills_dir, locked, "agents", "openai.yaml")
-            self.assertTrue(os.path.isfile(codex_yaml), f"missing {codex_yaml}")
+        for explicit_only in ("to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff", "flow", "arena", "swarm"):
+            codex_yaml = os.path.join(skills_dir, explicit_only, "agents", "openai.yaml")
             self.assertIn("allow_implicit_invocation: false", read(codex_yaml), codex_yaml)
 
     def test_default_hold_paths_include_dot_agents(self):
@@ -350,7 +352,12 @@ class QstackTest(unittest.TestCase):
 
     def test_plugin_version_matches_readme(self):
         plugin = json.loads(read(os.path.join(ROOT, ".claude-plugin", "plugin.json")))
+        codex_plugin = json.loads(read(os.path.join(ROOT, ".codex-plugin", "plugin.json")))
+        marketplace = json.loads(read(os.path.join(ROOT, ".agents", "plugins", "marketplace.json")))
         ver = plugin["version"]
+        self.assertEqual(codex_plugin["version"], ver)
+        self.assertEqual(marketplace["name"], "qstack")
+        self.assertTrue(any(p.get("name") == "qstack" for p in (marketplace.get("plugins") or [])))
         readme = read(os.path.join(ROOT, "README.md"))
         self.assertIn(f"**Status:** `v{ver}`", readme)
         self.assertIn(f"- **`v{ver}`", readme)
@@ -418,6 +425,94 @@ class QstackTest(unittest.TestCase):
         out = run(["doctor"], self.repo, self.home, extra_env=env)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("WARN  merge.highRiskPaths is set but merge.selfApproval is null", out.stdout)
+
+    def test_session_context_codex_runtime_and_hook_json(self):
+        # Outside an opted-in repo: codex-hook format emits {} and exits 0.
+        out = run(["session-context", "--runtime", "codex", "--format", "codex-hook"], self.repo, self.home,
+                  stdin=json.dumps({"cwd": self.tmp.name}))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {})
+
+        # Inside an opted-in repo (even when invoked from a non-git dir via stdin cwd):
+        self.write(".claude/qstack.json", {"version": 1})
+        out = run(["session-context", "--runtime", "codex", "--format", "codex-hook"], self.tmp.name, self.home,
+                  stdin=json.dumps({"session_id": "s1", "cwd": self.repo, "hook_event_name": "SessionStart"}))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        payload = json.loads(out.stdout)
+        hso = payload["hookSpecificOutput"]
+        self.assertEqual(hso["hookEventName"], "SessionStart")
+        self.assertIn("qstack rules for this project", hso["additionalContext"])
+        self.assertIn("Codex runtime adapter", hso["additionalContext"])
+
+    def test_setup_codex_merges_hooks_idempotently_and_creates_shim(self):
+        hooks_file = os.path.join(self.home, ".codex", "hooks.json")
+        bin_dir = os.path.join(self.home, ".local", "bin")
+        os.makedirs(os.path.dirname(hooks_file), exist_ok=True)
+        existing = {
+            "hooks": {
+                "SessionStart": [
+                    {"hooks": [{"type": "command", "command": "bash '/tmp/herdr.sh' session", "timeout": 10}]}
+                ]
+            }
+        }
+        with open(hooks_file, "w", encoding="utf-8") as fh:
+            json.dump(existing, fh)
+
+        # Dry run leaves files untouched.
+        dry = run(["setup-codex", "--hooks-file", hooks_file, "--bin-dir", bin_dir, "--dry-run"], self.repo, self.home)
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn("[dry-run]", dry.stdout)
+        self.assertFalse(os.path.exists(os.path.join(bin_dir, "qstack")))
+        self.assertEqual(len(json.loads(read(hooks_file))["hooks"]["SessionStart"]), 1)
+
+        # Real run creates shim and appends qstack hook while preserving existing hook.
+        first = run(["setup-codex", "--hooks-file", hooks_file, "--bin-dir", bin_dir], self.repo, self.home)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        shim = os.path.join(bin_dir, "qstack")
+        self.assertTrue(os.access(shim, os.X_OK))
+        data = json.loads(read(hooks_file))
+        ss = data["hooks"]["SessionStart"]
+        self.assertEqual(len(ss), 2)
+        self.assertEqual(ss[0]["hooks"][0]["command"], "bash '/tmp/herdr.sh' session")
+        self.assertIn("session-context --runtime codex --format codex-hook", ss[1]["hooks"][0]["command"])
+
+        # Re-running setup-codex is idempotent (still 2 entries, unchanged).
+        second = run(["setup-codex", "--hooks-file", hooks_file, "--bin-dir", bin_dir], self.repo, self.home)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("Hooks: unchanged", second.stdout)
+        self.assertEqual(len(json.loads(read(hooks_file))["hooks"]["SessionStart"]), 2)
+
+        # Shim itself executes bin/qstack cleanly.
+        shim_out = subprocess.run([shim, "--help"], capture_output=True, text=True)
+        self.assertEqual(shim_out.returncode, 0, shim_out.stderr)
+        self.assertIn("setup-codex", shim_out.stdout)
+
+    def test_reviewers_supports_claude_backend(self):
+        self.write(".claude/qstack.json", {"version": 1})
+        claude_bin = self._make_fake_bin("claude", "agy")
+        env = {"PATH": claude_bin + os.pathsep + "/usr/bin:/bin"}
+
+        out = run(["reviewers", "--select", "claude", "--json"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        rev = json.loads(out.stdout)["reviewers"][0]
+        self.assertEqual(rev["backend"], "claude")
+        self.assertEqual(rev["cli"], "claude")
+        self.assertEqual(rev["reasoningEffort"], "high")
+        self.assertFalse(rev["readOnlySandbox"])
+
+        out = run(["reviewers", "--select", "claude:opus,antigravity", "--json"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        revs = json.loads(out.stdout)["reviewers"]
+        self.assertEqual([(r["backend"], r["model"], r["readOnlySandbox"]) for r in revs], [
+            ("claude", "opus", False),
+            ("antigravity", None, False),
+        ])
+
+        agy_only = self._make_fake_bin("agy")
+        miss = run(["reviewers", "--select", "claude", "--json"], self.repo, self.home,
+                   extra_env={"PATH": agy_only + os.pathsep + "/usr/bin:/bin"})
+        self.assertEqual(miss.returncode, 1)
+        self.assertIn("requires CLI 'claude'", json.loads(miss.stdout)["errors"][0])
 
 
 if __name__ == "__main__":

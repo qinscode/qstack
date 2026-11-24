@@ -1,0 +1,3 @@
+interface:
+  display_name: "Task"
+  short_description: "Manage GitHub Issues, worktrees, board status, and progress notes"

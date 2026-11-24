@@ -1,19 +1,19 @@
 ---
 name: peer-review-prd
-description: Run an independent multi-model adversarial review of a change's spec (the requirement document and its design document, or a medium-tier issue body) for errors, contradictions, ambiguity, and untestable acceptance criteria, cross-checked against the actual codebase and the repo's requirement contract. Uses configurable external reviewer CLIs (Codex, Antigravity `agy`, or multiple models in parallel) driven by `cfg.reviewers.default` with per-invocation override ("用 antigravity 审一下 prd", "多模型审 spec"). Resolves the spec from the current `<n>-*` branch's issue and its linked requirement document, or an explicit issue number or doc path. Use right after writing or grilling a spec. Reviewers stay read-only; you verify each finding and apply the ones that hold to the planning docs (nothing is committed).
+description: Run an independent multi-model adversarial review of a change's spec (the requirement document and its design document, or a medium-tier issue body) for errors, contradictions, ambiguity, and untestable acceptance criteria, cross-checked against the actual codebase and the repo's requirement contract. Uses configurable external reviewer CLIs (Codex, Antigravity `agy`, Claude Code `claude`, or multiple models in parallel) driven by `cfg.reviewers.default` with per-invocation override ("用 antigravity 审一下 prd", "用 claude 审一下 prd", "多模型审 spec"). Resolves the spec from the current `<n>-*` branch's issue and its linked requirement document, or an explicit issue number or doc path. Use right after writing or grilling a spec. Reviewers stay read-only; you verify each finding and apply the ones that hold to the planning docs (nothing is committed).
 ---
 
 # Peer PRD / Spec Review (Multi-Model)
 
-Run one or more independent external model reviewers (`codex`, `antigravity`, or both in parallel) over a change's specification documents and surface defects before implementation starts. Reviewers act as read-only adversarial critics; you orchestrate, reconcile multi-model findings, verify every claim against the codebase, and **fix the ones that hold directly in the spec** (Step 4; without asking when `cfg.autonomy.actOnReviewFindings` is on). Reviewers themselves never edit anything.
+Run one or more independent external model reviewers (`codex`, `antigravity`, `claude`, or several in parallel) over a change's specification documents and surface defects before implementation starts. Reviewers act as read-only adversarial critics; you orchestrate, reconcile multi-model findings, verify every claim against the codebase, and **fix the ones that hold directly in the spec** (Step 4; without asking when `cfg.autonomy.actOnReviewFindings` is on). Reviewers themselves never edit anything.
 
 ## Prerequisites & Configuration
 
 - Run from the checkout that holds the spec (`git rev-parse --show-toplevel`).
 - Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess.
 - Reviewer selection, models, timeouts, and CLI availability come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers [--select ...] [--large] --json`.
-  - Default reviewers: `cfg.reviewers.default` (default `["codex"]`; changeable anytime in `.claude/qstack.local.json`, `~/.claude/qstack.json`, or `.claude/qstack.json`).
-  - Per-invocation overrides: pass `--select "antigravity"`, `--select "codex,antigravity"`, `--select "antigravity:Claude Opus 5.5 (High)"`, etc.
+  - Default reviewers: `cfg.reviewers.default` (default `["codex"]`; changeable anytime in `.claude/qstack.local.json`, `~/.claude/qstack.json`, or `.claude/qstack.json`). When running inside **Codex** as the main runtime and `cfg.reviewers.default` is `["codex"]`, prefer `--select claude` or `--select antigravity` (or override `reviewers.default` personally) to keep review cross-vendor.
+  - Per-invocation overrides: pass `--select "antigravity"`, `--select "claude"`, `--select "claude,antigravity"`, `--select "codex,antigravity"`, `--select "antigravity:Claude Opus 5.5 (High)"`, etc.
 - Exact per-backend launch commands, waiting discipline, clean-tree verification, and capped-run triage live in [../peer-review-code/backends.md](../peer-review-code/backends.md) — read it before launching.
 
 ## Process
@@ -74,7 +74,7 @@ If a document is genuinely solid, say so briefly rather than inventing issues. D
 ```
 
 3. **Large doc set (> ~30 KB)?** Append the **budget paragraph** from [../peer-review-code/backends.md](../peer-review-code/backends.md) → Section 6 from the start, naming the riskiest claims to verify first.
-4. **Pre-run tree snapshot** whenever any selected reviewer has `readOnlySandbox: false` (`antigravity`): record `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-before-$TS.txt"`.
+4. **Pre-run tree snapshot** whenever any selected reviewer has `readOnlySandbox: false` (`antigravity`, `claude`): record `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-before-$TS.txt"`.
 5. **Launch every selected reviewer in parallel in the background** using the exact per-backend command from [../peer-review-code/backends.md](../peer-review-code/backends.md) → Section 4 (`KIND="spec-review"`). Follow Section 5 (never `sleep`-poll) and Section 6 (capped-run triage if any `$OUT` is empty).
 6. **Post-run tree verification** for any `readOnlySandbox: false` reviewer: run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-after-$TS.txt" && diff -u "$OUTDIR/tree-before-$TS.txt" "$OUTDIR/tree-after-$TS.txt"`; revert any accidental edits or new files immediately before Step 4.
 

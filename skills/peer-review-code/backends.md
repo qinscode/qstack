@@ -1,4 +1,4 @@
-# Peer Review Backends (`codex`, `antigravity`)
+# Peer Review Backends (`codex`, `antigravity`, `claude`)
 
 Authoritative invocation, waiting, clean-tree, and capped-run triage reference shared by `qstack:peer-review-code` and `qstack:peer-review-prd` (and referenced by `qstack:codex-debug` and `qstack:codex-discuss` for waiting/triage discipline).
 
@@ -12,14 +12,15 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --json
 
 # Ad-hoc per-run override (single backend, specific model, or multi-model fan-out)
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "antigravity" --json
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "codex,antigravity" --json
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "claude" --json
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "codex,antigravity,claude" --json
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "antigravity:Claude Opus 5.5 (High),codex" --large --json
 ```
 
 **Selection rules:**
-- No backend/model named by the user → omit `--select`; runs `cfg.reviewers.default` (default `["codex"]`). Developers override the default anytime in `.claude/qstack.local.json` or `~/.claude/qstack.json`.
-- User names a backend (`antigravity` / `agy` / `codex`) → `--select "<backend>"`.
-- User names a specific model (e.g. `antigravity:Claude Opus 5.5 (High)`, `codex:o3`) → `--select "<backend>:<model>"`.
+- No backend/model named by the user → omit `--select`; runs `cfg.reviewers.default` (default `["codex"]`). Developers override the default anytime in `.claude/qstack.local.json` or `~/.claude/qstack.json`. When running inside **Codex** as the main runtime and `cfg.reviewers.default` is `["codex"]`, prefer `--select claude` or `--select antigravity` (or override `reviewers.default` personally) so peer review stays cross-vendor.
+- User names a backend (`antigravity` / `agy` / `codex` / `claude`) → `--select "<backend>"`.
+- User names a specific model (e.g. `antigravity:Claude Opus 5.5 (High)`, `codex:o3`, `claude:opus`) → `--select "<backend>:<model>"`.
 - User asks for multi-model review ("多模型 review", "用 codex 和 antigravity 一起审", "multi-model review") → `--select "codex,antigravity"` (or the exact list requested).
 - If `qstack reviewers` returns `reviewers: []` (because `reviewers.default` is `[]`), external peer review is disabled by config: skip the run and report that plainly.
 - If `qstack reviewers` exits non-zero (missing CLI, disabled backend, or unknown backend), stop and report its error verbatim; never silently fall back or pretend the review ran.
@@ -30,8 +31,9 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "antigravity:Cl
 |---|---|---|---|---|---|
 | `codex` | — | `codex` | `null` → `~/.codex/config.toml` (omit `-m`) | OS read-only (`-s read-only`) | Auto-loads `AGENTS.md` from `-C <DIR>` |
 | `antigravity` | `agy` | `agy` | `null` → `agy`'s configured default (omit `--model`; list via `agy models`) | Terminal sandbox (`--sandbox`, allows workspace writes → **mandatory pre/post `qstack tree-snapshot` check**) | Runs with cwd `<DIR>` + `--add-dir "$OUTDIR"` |
+| `claude` | — | `claude` | `null` → `claude`'s configured default (omit `--model`) | `--permission-mode plan` + `--disallowedTools` (**mandatory pre/post `qstack tree-snapshot` check**) | Runs from `(cd "$DIR" && ...)` + `--add-dir "$OUTDIR"` |
 
-To add a future backend (e.g. `claude`, `gemini`): add its key to `defaults.json` (`reviewers.<name>`), register it in `REVIEWER_BACKENDS` in `bin/qstack`, and add one invocation block below.
+To add a future backend (e.g. `gemini`): add its key to `defaults.json` (`reviewers.<name>`), register it in `REVIEWER_BACKENDS` in `bin/qstack`, and add one invocation block below.
 
 ## 3. Output isolation and prompt file
 
@@ -84,6 +86,26 @@ perl -e 'alarm shift; exec @ARGV' "$CAP" codex exec -s read-only --color never \
 - **Always redirect stdin (`< /dev/null`) and keep stdout clean (`> "$OUT" 2>> "$LOG"`).** `agy --print` prints the final review response cleanly to stdout; diagnostic logs go to `$LOG`.
 - **Omit `--model` when `model` is `null`** (run `agy models` to see exact labels accepted by the user's account, e.g. `"Claude Opus 5.5 (High)"`).
 - **Pre/post clean-tree verification is mandatory.** `agy --sandbox` isolates OS/network/sensitive paths (`~/.ssh`, `.env`), but allows writes inside the project directory. Capture `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-before-$TS.txt"` before launching any `antigravity` run and compare with `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-after-$TS.txt" && diff -u "$OUTDIR/tree-before-$TS.txt" "$OUTDIR/tree-after-$TS.txt"` after all runs complete. Never rely on `git status --porcelain` alone: it misses re-edits to already-`M` files and new or edited files inside already-untracked `?? dir/` directories. If `agy` modified or created any file in `<DIR>`, show the diff and revert the accidental edits immediately — a reviewer never edits the tree.
+
+### `claude`
+
+```bash
+# CAP = entry.timeoutSeconds (600 / 900), EFFORT = entry.reasoningEffort ("high"), MODEL = entry.model (empty when null)
+(cd "$DIR" && perl -e 'alarm shift; exec @ARGV' "$CAP" claude -p \
+  --permission-mode plan --permission-prompts none --no-session-persistence \
+  --output-format text --add-dir "$OUTDIR" \
+  --disallowedTools "Edit,Write,NotebookEdit" \
+  --allowedTools "Read,Glob,Grep,Bash(git status*),Bash(git diff*),Bash(git show*),Bash(git log*),Bash(rg *)" \
+  ${MODEL:+--model "$MODEL"} --effort "$EFFORT" \
+  "$(cat "$PROMPT_FILE")" < /dev/null > "$OUT" 2> "$LOG")
+```
+
+**Non-negotiable `claude` rules:**
+- **Always enforce read-only tooling:** pass `--permission-mode plan --permission-prompts none --no-session-persistence --disallowedTools "Edit,Write,NotebookEdit"` plus the read-only `--allowedTools` list.
+- **Always run from `(cd "$DIR" && ...)` and pass `--add-dir "$OUTDIR"`** so Claude can read `$OUTDIR/issue-<N>.md` outside the checkout.
+- **Always redirect stdin (`< /dev/null`)** and keep stdout clean (`> "$OUT" 2> "$LOG"`).
+- **Omit `--model` when `model` is `null`** so Claude inherits the account's configured default.
+- **Pre/post clean-tree verification (`qstack tree-snapshot`) is mandatory** whenever `readOnlySandbox: false` applies (same pre/post snapshot & `diff -u` rule as `antigravity`).
 
 ### Parallel multi-model launch
 
