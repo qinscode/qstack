@@ -97,10 +97,42 @@ def cmd_session_context(cfg, args):
 
 
 def ensure_qstack_shim(bin_dir, dry_run=False):
-    """Create or update an executable `qstack` shim pointing at `PLUGIN_ROOT/bin/qstack`."""
+    """Create or update a dynamic self-healing `qstack` shim that picks the newest installed version."""
     qstack_cli = os.path.join(PLUGIN_ROOT, "bin", "qstack")
     shim_path = os.path.join(os.path.expanduser(bin_dir), "qstack")
-    shim_body = f"#!/bin/sh\nexec python3 -I {shlex.quote(qstack_cli)} \"$@\"\n"
+    fallback_quoted = shlex.quote(qstack_cli)
+    shim_body = "\n".join([
+        "#!/bin/sh",
+        'TARGET=""',
+        'if [ -n "${QSTACK_CLI:-}" ] && [ -f "$QSTACK_CLI" ]; then',
+        '  TARGET="$QSTACK_CLI"',
+        "else",
+        "  CANDIDATES=$(",
+        '    for p in "$HOME/.claude/plugins/cache/qstack/qstack"/*/bin/qstack "$HOME/.codex/plugins/cache/qstack/qstack"/*/bin/qstack; do',
+        '      [ -f "$p" ] || continue',
+        "      ver=${p%/bin/qstack}",
+        "      ver=${ver##*/}",
+        "      printf '%s\\t%s\\n' \"$ver\" \"$p\"",
+        "    done",
+        "  )",
+        '  if [ -n "$CANDIDATES" ]; then',
+        "    TARGET=$(printf '%s\\n' \"$CANDIDATES\" | LC_ALL=C sort -V | tail -n 1)",
+        "    TARGET=${TARGET#*\t}",
+        "  fi",
+        "fi",
+        f'if [ -z "$TARGET" ] && [ -f {fallback_quoted} ]; then',
+        f"  TARGET={fallback_quoted}",
+        "fi",
+        'if [ -z "$TARGET" ] && [ -f "$HOME/Projects/qstack/bin/qstack" ]; then',
+        '  TARGET="$HOME/Projects/qstack/bin/qstack"',
+        "fi",
+        'if [ -z "$TARGET" ]; then',
+        '  echo "qstack: CLI not found in plugin cache, install path, or $HOME/Projects/qstack/bin/qstack" >&2',
+        "  exit 1",
+        "fi",
+        'exec python3 -I "$TARGET" "$@"',
+        "",
+    ])
     if os.path.lexists(shim_path) and os.path.isfile(shim_path) and not os.path.islink(shim_path):
         try:
             with open(shim_path, encoding="utf-8") as fh:

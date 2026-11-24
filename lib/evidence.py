@@ -1,12 +1,15 @@
-"""SHA-bound local verification evidence ledger (`qstack evidence`)."""
+"""SHA-bound local verification evidence ledger (`qstack evidence`, `qstack verify`)."""
 
 import argparse
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
+import time
 
-from lib.common import git, utc_now_iso
+from lib.common import git, issue_number_from_branch_name, run_cmd, utc_now_iso
 from lib.events import emit_event
 
 KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -50,6 +53,16 @@ def sha_matches(record_sha, target_sha):
     return min(len(a), len(b)) >= 7 and (a.startswith(b) or b.startswith(a))
 
 
+def is_working_tree_dirty(cwd):
+    """True when `git status --porcelain` has changes or fails (fail closed)."""
+    if not cwd or not os.path.isdir(cwd):
+        return True
+    res = run_cmd(["git", "status", "--porcelain"], cwd=cwd)
+    if res.returncode != 0:
+        return True
+    return bool(res.stdout.strip())
+
+
 def read_evidence_records(cfg):
     """Read all valid JSONL records from the evidence ledger in chronological order."""
     path = resolve_evidence_path(cfg)
@@ -70,7 +83,20 @@ def read_evidence_records(cfg):
     return records
 
 
-def record_evidence(cfg, kind, summary, sha=None, status="pass", backend=None, command=None):
+def record_evidence(
+    cfg,
+    kind,
+    summary,
+    sha=None,
+    status="pass",
+    backend=None,
+    command=None,
+    source="manual",
+    allow_dirty=False,
+    exit_code=None,
+    duration_ms=None,
+    dirty_override=None,
+):
     """Append a single SHA-bound evidence record and emit an audit event."""
     clean_kind = str(kind or "").strip()
     if not KIND_RE.fullmatch(clean_kind):
@@ -86,16 +112,38 @@ def record_evidence(cfg, kind, summary, sha=None, status="pass", backend=None, c
     if not path:
         raise RuntimeError("not inside a git checkout; cannot locate qstack evidence ledger")
     resolved_sha = resolve_sha(cfg, sha)
+    head_sha = git("rev-parse", "--verify", "HEAD", cwd=cfg.cwd)
+    targeting_local_head = sha is None or not str(sha).strip() or (head_sha and head_sha.lower() == resolved_sha)
+
+    if dirty_override is not None:
+        dirty = bool(dirty_override)
+    elif targeting_local_head:
+        dirty = is_working_tree_dirty(cfg.checkout or cfg.cwd)
+    else:
+        dirty = False
+
+    if dirty and not allow_dirty and clean_status == "pass":
+        raise ValueError(
+            "working tree has uncommitted changes; commit first or pass --allow-dirty "
+            "(dirty records do not satisfy merge-watch)"
+        )
+
     branch = git("branch", "--show-current", cwd=cfg.cwd) or None
+    issue = issue_number_from_branch_name(branch)
     entry = {
         "ts": utc_now_iso(),
         "sha": resolved_sha,
         "kind": clean_kind,
         "status": clean_status,
+        "source": source,
+        "dirty": dirty,
         "summary": clean_summary,
         "backend": backend.strip() if isinstance(backend, str) and backend.strip() else None,
         "command": command.strip() if isinstance(command, str) and command.strip() else None,
+        "exitCode": exit_code,
+        "durationMs": duration_ms,
         "branch": branch,
+        "issue": issue,
         "repo": (cfg.data.get("repo") or {}).get("slug"),
     }
     parent = os.path.dirname(path)
@@ -107,19 +155,26 @@ def record_evidence(cfg, kind, summary, sha=None, status="pass", backend=None, c
         "sha": resolved_sha,
         "kind": clean_kind,
         "status": clean_status,
+        "source": source,
+        "dirty": dirty,
         "backend": entry["backend"],
+        "exitCode": exit_code,
+        "durationMs": duration_ms,
+        "branch": branch,
+        "issue": issue,
     })
     return entry, path
 
 
 def check_evidence(cfg, sha=None, required=None):
-    """Verify each required evidence kind has a latest 'pass' entry bound to `sha`."""
+    """Verify each required evidence kind has a clean, latest 'pass' entry bound to `sha`."""
     resolved_sha = resolve_sha(cfg, sha)
     req_list = list(required) if required is not None else list((cfg.data.get("merge") or {}).get("requireEvidence") or [])
     records = [r for r in read_evidence_records(cfg) if sha_matches(r.get("sha"), resolved_sha)]
 
     missing = []
     failed = []
+    dirty = []
     latest = {}
     for kind in req_list:
         matches = [r for r in records if r.get("kind") == kind]
@@ -131,13 +186,16 @@ def check_evidence(cfg, sha=None, required=None):
         latest[kind] = last
         if last.get("status") != "pass":
             failed.append(kind)
+        elif last.get("dirty") is True:
+            dirty.append(kind)
 
     return {
         "sha": resolved_sha,
         "required": req_list,
-        "ok": not missing and not failed,
+        "ok": not missing and not failed and not dirty,
         "missing": missing,
         "failed": failed,
+        "dirty": dirty,
         "latest": latest,
     }
 
@@ -173,6 +231,7 @@ def cmd_evidence(cfg, args):
     p_rec.add_argument("--status", choices=("pass", "fail"), default="pass")
     p_rec.add_argument("--backend", help="optional reviewer/tool backend name")
     p_rec.add_argument("--command", help="optional exact command run")
+    p_rec.add_argument("--allow-dirty", action="store_true", help="allow recording on a dirty working tree (marked dirty=true; excluded from merge-watch)")
     p_rec.add_argument("--json", dest="as_json", action="store_true")
 
     p_list = sub.add_parser("list", help="list recorded evidence entries", allow_abbrev=False)
@@ -206,12 +265,14 @@ def cmd_evidence(cfg, args):
                 status=ns.status,
                 backend=ns.backend,
                 command=ns.command,
+                allow_dirty=ns.allow_dirty,
             )
             if ns.as_json:
                 json.dump({"entry": entry, "file": path}, sys.stdout, indent=2, ensure_ascii=False)
                 print()
             else:
-                print(f"Recorded {entry['kind']} ({entry['status']}) evidence for {entry['sha'][:12]}: {entry['summary']}")
+                dirty_tag = " [dirty]" if entry.get("dirty") else ""
+                print(f"Recorded {entry['kind']} ({entry['status']}{dirty_tag}) evidence for {entry['sha'][:12]}: {entry['summary']}")
             return 0
 
         if ns.subcmd == "list":
@@ -241,7 +302,9 @@ def cmd_evidence(cfg, args):
                     print("(none)")
                 for r in records:
                     backend = f" [{r['backend']}]" if r.get("backend") else ""
-                    print(f"{r['ts']}  {str(r['sha'])[:12]}  {r['kind']:8} {r['status']:4}{backend}  {r['summary']}")
+                    dirty_tag = " [dirty]" if r.get("dirty") else ""
+                    src = r.get("source") or "manual"
+                    print(f"{r['ts']}  {str(r['sha'])[:12]}  {r['kind']:8} {r['status']:4} ({src}{dirty_tag}){backend}  {r['summary']}")
             return 0
 
         if ns.subcmd == "check":
@@ -261,6 +324,8 @@ def cmd_evidence(cfg, args):
                         problems.append("missing: " + ", ".join(result["missing"]))
                     if result["failed"]:
                         problems.append("latest failed: " + ", ".join(result["failed"]))
+                    if result["dirty"]:
+                        problems.append("dirty tree: " + ", ".join(result["dirty"]))
                     print(f"FAIL: evidence check failed for {result['sha'][:12]} ({'; '.join(problems)})")
             return 0 if result["ok"] else 1
     except ValueError as err:
@@ -270,3 +335,118 @@ def cmd_evidence(cfg, args):
         print(f"qstack: {err}", file=sys.stderr)
         return 1
     return 2
+
+
+def cmd_verify(cfg, args):
+    """Run a verification command and record SHA-bound evidence with real exitCode and durationMs."""
+    parser = argparse.ArgumentParser(prog="qstack verify", allow_abbrev=False)
+    parser.add_argument("--kind", required=True, help="evidence kind (test, build, verify, ...)")
+    parser.add_argument("--cwd", help="working directory for the command (default: current directory)")
+    parser.add_argument("--allow-dirty", action="store_true", help="allow running on dirty tree (marks evidence dirty=true)")
+    parser.add_argument("--summary", help="optional custom summary")
+    parser.add_argument("--json", dest="as_json", action="store_true")
+    parser.add_argument("command", nargs=argparse.REMAINDER, help="command to run after --")
+
+    try:
+        ns = parser.parse_args(args)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
+    cmd = list(ns.command or [])
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        print("usage: qstack verify --kind <kind> [--cwd DIR] [--allow-dirty] [--summary TEXT] [--json] -- <cmd...>", file=sys.stderr)
+        return 2
+    if not KIND_RE.fullmatch(str(ns.kind or "").strip()):
+        print(f"qstack: invalid --kind {ns.kind!r}: must match ^[a-z0-9][a-z0-9_-]*$", file=sys.stderr)
+        return 2
+
+    run_cwd = os.path.abspath(os.path.expanduser(ns.cwd)) if ns.cwd else cfg.cwd
+    if not os.path.isdir(run_cwd):
+        print(f"qstack: --cwd {ns.cwd!r} is not an existing directory", file=sys.stderr)
+        return 2
+
+    git_root = cfg.checkout or git("rev-parse", "--show-toplevel", cwd=run_cwd) or run_cwd
+    if not resolve_evidence_path(cfg):
+        print("qstack: not inside a git checkout; cannot locate qstack evidence ledger", file=sys.stderr)
+        return 1
+    if git("rev-parse", "--verify", "HEAD", cwd=git_root) is None:
+        print("qstack: cannot verify on an unborn HEAD; create an initial commit first", file=sys.stderr)
+        return 2
+
+    cfg.emit_warnings()
+    dirty_before = is_working_tree_dirty(git_root)
+    if dirty_before and not ns.allow_dirty:
+        print(
+            "qstack: working tree has uncommitted changes; commit first or pass --allow-dirty "
+            "(dirty records do not satisfy merge-watch)",
+            file=sys.stderr,
+        )
+        return 2
+
+    cmd_str = shlex.join(cmd)
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, cwd=run_cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        exit_code = proc.returncode
+        stdout_text = proc.stdout or ""
+        stderr_text = proc.stderr or ""
+    except OSError as err:
+        exit_code = 127
+        stdout_text = ""
+        stderr_text = str(err) + "\n"
+    duration_ms = int((time.monotonic() - started) * 1000)
+
+    if not ns.as_json:
+        if stdout_text:
+            sys.stdout.write(stdout_text)
+        if stderr_text:
+            sys.stderr.write(stderr_text)
+
+    dirty_after = is_working_tree_dirty(git_root)
+    dirty = dirty_before or dirty_after
+    status = "pass" if exit_code == 0 else "fail"
+    if ns.summary and ns.summary.strip():
+        summary = ns.summary.strip()
+    else:
+        shown_cmd = cmd_str if len(cmd_str) <= 120 else cmd_str[:117] + "..."
+        summary = f"{shown_cmd} -> exit {exit_code} ({duration_ms}ms)"
+
+    entry, path = record_evidence(
+        cfg,
+        kind=ns.kind,
+        summary=summary,
+        status=status,
+        command=cmd_str,
+        source="verify",
+        allow_dirty=(ns.allow_dirty or dirty_after),
+        exit_code=exit_code,
+        duration_ms=duration_ms,
+        dirty_override=dirty,
+    )
+
+    dirtied_during_run = dirty_after and not dirty_before and not ns.allow_dirty
+    if dirtied_during_run:
+        print(
+            "qstack: warning: verification command modified the working tree; recorded with dirty=true (excluded from merge-watch)",
+            file=sys.stderr,
+        )
+    effective_exit = 1 if (dirtied_during_run and exit_code == 0) else exit_code
+
+    if ns.as_json:
+        json.dump({
+            "entry": entry,
+            "file": path,
+            "exitCode": exit_code,
+            "effectiveExitCode": effective_exit,
+            "durationMs": duration_ms,
+            "dirty": dirty,
+            "stdout": stdout_text,
+            "stderr": stderr_text,
+        }, sys.stdout, indent=2, ensure_ascii=False)
+        print()
+    else:
+        dirty_tag = " [dirty]" if dirty else ""
+        print(f"Verified {entry['kind']} ({entry['status']}{dirty_tag}) for {entry['sha'][:12]} in {duration_ms}ms")
+    return effective_exit

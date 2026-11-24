@@ -16,6 +16,16 @@ LOCAL_FILE = os.path.join(".claude", "qstack.local.json")
 USER_FILE = os.path.join("~", ".claude", "qstack.json")
 PERSONAL_SECTIONS = ("autonomy", "reviewers", "pace")
 META_KEYS = ("$schema", "version")
+DATE_BRANCH_RE = re.compile(r"^(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])-")
+
+
+def issue_number_from_branch_name(branch):
+    """Extract leading `<N>-` issue number from a branch name, ignoring `MM-DD-` date branches."""
+    tail = str(branch or "").rsplit("/", 1)[-1]
+    if not tail or DATE_BRANCH_RE.match(tail):
+        return None
+    match = re.match(r"^(\d+)-", tail)
+    return int(match.group(1)) if match else None
 
 
 def utc_now_iso():

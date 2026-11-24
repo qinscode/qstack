@@ -5,10 +5,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
-from lib.common import gh_json, snooze
+from lib.common import gh_json, issue_number_from_branch_name, snooze
+from lib.config import load_trusted_team_config
 from lib.events import emit_event
 from lib.evidence import check_evidence
+from lib.worktree import cleanup_merged_pr_worktree
 
 
 def held_paths(paths, patterns):
@@ -16,11 +19,12 @@ def held_paths(paths, patterns):
     return [p for p in paths if any(c.search(p) for c in compiled)]
 
 
-def pr_paths(cfg, number):
+def pr_paths(cfg, number, repo_slug=None):
     """Changed paths of a PR, rename sources included; None when gh failed."""
     # The files API, not `gh pr diff --name-only`: that drops rename sources and fails above 300 files.
+    slug = repo_slug or cfg.data["repo"]["slug"]
     out = subprocess.run(
-        ["gh", "api", "--paginate", f"repos/{cfg.data['repo']['slug']}/pulls/{number}/files?per_page=100",
+        ["gh", "api", "--paginate", f"repos/{slug}/pulls/{number}/files?per_page=100",
          "-q", ".[] | .filename, (.previous_filename // empty)"],
         capture_output=True, text=True)
     if out.returncode != 0:
@@ -31,10 +35,15 @@ def pr_paths(cfg, number):
 
 def cmd_hold_check(cfg, args):
     """Exit 0: no holding path. Exit 1: held (each holding path printed). Exit 2: no files listed."""
+    try:
+        trusted_data, _source = load_trusted_team_config(cfg, fetch=False)
+    except RuntimeError as err:
+        print(f"qstack: {err}", file=sys.stderr)
+        return 2
     if args == ["--stdin"]:
         paths = [line.strip() for line in sys.stdin if line.strip()]
     elif len(args) == 1 and args[0].isdigit():
-        paths = pr_paths(cfg, args[0])
+        paths = pr_paths(cfg, args[0], repo_slug=trusted_data["repo"].get("slug"))
         if paths is None:
             return 2
     else:
@@ -43,7 +52,7 @@ def cmd_hold_check(cfg, args):
     if not paths:
         print("(no files listed)")
         return 2
-    held = held_paths(paths, cfg.data["merge"]["holdPaths"])
+    held = held_paths(paths, trusted_data["merge"]["holdPaths"])
     for path in held:
         print(path)
     return 1 if held else 0
@@ -86,35 +95,61 @@ def cmd_merge_watch(cfg, args):
     `MERGED <sha>`, `GREEN ... not merged: <why>` (exit 0), or `NOT MERGED ...` (exit 1)."""
     flags = {a for a in args if a.startswith("--")}
     numbers = [a for a in args if a.isdigit()]
-    if len(numbers) != 1 or flags - {"--no-merge", "--approved"} or len(args) != len(flags) + 1:
-        print("usage: qstack merge-watch <pr-number> [--no-merge] [--approved]", file=sys.stderr)
+    allowed_flags = {"--no-merge", "--approved", "--cleanup-worktree", "--no-cleanup-worktree"}
+    if (
+        len(numbers) != 1
+        or (flags - allowed_flags)
+        or len(args) != len(flags) + 1
+        or ("--cleanup-worktree" in flags and "--no-cleanup-worktree" in flags)
+    ):
+        print(
+            "usage: qstack merge-watch <pr-number> [--no-merge] [--approved] [--cleanup-worktree|--no-cleanup-worktree]",
+            file=sys.stderr,
+        )
         return 2
     n = numbers[0]
     pr_int = int(n)
-    merge_cfg = cfg.data["merge"]
-    anchor = merge_cfg.get("anchorCheck")
+    started = time.monotonic()
+    head_branch = ""
 
-    def log_outcome(outcome, head_oid="", reasons=None, why=None, merge_sha=None):
+    def log_outcome(outcome, head_oid="", reasons=None, why=None, merge_sha=None, worktree_cleanup=None):
         emit_event(cfg, "merge_watch.result", {
             "pr": pr_int,
             "outcome": outcome,
             "headOid": head_oid or None,
+            "branch": head_branch or None,
+            "issue": issue_number_from_branch_name(head_branch),
+            "durationMs": int((time.monotonic() - started) * 1000),
             "reasons": list(reasons) if reasons else [],
             "why": why,
             "mergeSha": merge_sha,
+            "worktreeCleanup": worktree_cleanup,
         })
+
+    try:
+        trusted_data, _policy_source = load_trusted_team_config(cfg, fetch=True)
+    except RuntimeError as err:
+        why = f"could not load trusted merge policy: {err}"
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", why=why)
+        return 1
+
+    merge_cfg = trusted_data["merge"]
+    anchor = merge_cfg.get("anchorCheck")
 
     # 1. A conflicting PR dispatches no pull_request workflow, so only webhook checks would ever
     #    show and it would look green. Refuse before watching. Also pin headRefOid so a concurrent
     #    push after checks start cannot sneak an unverified commit into the merge.
     view = None
     for _ in range(10):
-        view = gh_json(["pr", "view", n, "--json", "mergeable,mergeStateStatus,state,headRefOid"])
+        view = gh_json(["pr", "view", n, "--json", "mergeable,mergeStateStatus,state,headRefOid,headRefName"])
         if view is None:
             why = "could not read the PR (gh failed; check `gh auth status`)"
             print(f"NOT MERGED - {why}")
             log_outcome("failed", why=why)
             return 1
+        if view.get("headRefName"):
+            head_branch = (view.get("headRefName") or "").strip()
         if view.get("state") != "OPEN":
             why = f"the PR is {view.get('state')}"
             print(f"NOT MERGED - {why}")
@@ -194,7 +229,7 @@ def cmd_merge_watch(cfg, args):
         log_outcome("failed", head_oid=head_oid, why="PR head changed while watching checks")
         return 1
 
-    # 5. Green. Merge only when the configuration, evidence, and holds allow it.
+    # 5. Green. Merge only when trusted configuration, evidence, and holds allow it.
     reasons = []
     if "--no-merge" in flags:
         reasons.append("--no-merge was passed")
@@ -206,12 +241,16 @@ def cmd_merge_watch(cfg, args):
     if req_evidence:
         ev_res = check_evidence(cfg, sha=head_oid, required=req_evidence)
         if not ev_res["ok"]:
-            unmet = [*ev_res["missing"], *(f"{k}=fail" for k in ev_res["failed"])]
+            unmet = [
+                *ev_res["missing"],
+                *(f"{k}=fail" for k in ev_res["failed"]),
+                *(f"{k}=dirty" for k in ev_res.get("dirty") or []),
+            ]
             reasons.append(
                 f"missing required evidence for {head_oid[:12]}: {', '.join(unmet)} "
-                "(record with 'qstack evidence record')"
+                "(record cleanly with 'qstack verify' or 'qstack evidence record')"
             )
-    paths = pr_paths(cfg, n)
+    paths = pr_paths(cfg, n, repo_slug=trusted_data["repo"].get("slug"))
     if not paths:
         reasons.append("the PR's changed files could not be listed, so the hold check did not run")
     else:
@@ -281,7 +320,20 @@ def cmd_merge_watch(cfg, args):
         if merged.returncode != 0:
             # --delete-branch fails when a worktree still holds the branch; the merge has landed.
             print("The merge landed; only the local branch cleanup failed. Do not re-run the merge. " + merged.stderr.strip())
-        log_outcome("merged", head_oid=head_oid, merge_sha=merge_sha)
+        cleanup_summary = None
+        want_cleanup = (
+            "--cleanup-worktree" in flags
+            or (bool(cfg.data["autonomy"].get("cleanupWorktreeOnMerge")) and "--no-cleanup-worktree" not in flags)
+        )
+        if want_cleanup:
+            cleanup = cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=trusted_data["worktree"])
+            cleanup_summary = cleanup.get("status")
+            if cleanup["status"] == "removed":
+                note = f" ({cleanup['branchNote']})" if cleanup.get("branchNote") else ""
+                print(f"Worktree removed: {cleanup['path']}{note}")
+            elif cleanup["status"] == "kept" and cleanup.get("path"):
+                print(f"Worktree kept: {cleanup['path']} ({cleanup['reason']})")
+        log_outcome("merged", head_oid=head_oid, merge_sha=merge_sha, worktree_cleanup=cleanup_summary)
         return 0
     why = "`gh pr merge` failed: " + (merged.stderr.strip() or merged.stdout.strip())
     print(f"NOT MERGED - {why}")

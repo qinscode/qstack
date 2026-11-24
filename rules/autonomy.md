@@ -55,13 +55,23 @@ for the developer at the end of the report:
 ## `autonomy.mergeOnGreen`
 
 - **On:** after the PR is open, run the ship skill's single background merge watch, which merges
-  only when every check has passed by the project's merge rules (`merge.method`,
-  `merge.anchorCheck`, `merge.notes`). Never end a turn promising "I'll merge once CI is green"
+  only when every check has passed by the project's **trusted** merge rules (`merge.method`,
+  `merge.anchorCheck`, `merge.notes` read from `origin/<defaultBranch>:.claude/qstack.json`, not
+  editable by the PR branch). Never end a turn promising "I'll merge once CI is green"
   without that command running: nothing else wakes the session on a green run. Report the merge
   commit in the final summary. After any merge, update the default branch in the main checkout with
   `qstack pull-main` (fast-forward only; skips dirty trees; never uses `git pull`; leaves ahead or
   diverged branches untouched and reports them).
 - **Off:** open the PR, report its checks, and leave the merge to the developer.
+
+## `autonomy.cleanupWorktreeOnMerge`
+
+- **On:** once `qstack merge-watch` confirms the PR reached `MERGED`, automatically remove the
+  matching managed worktree (strictly inside `<mainCheckout>/<worktree.dir>/`, matching the merged
+  `headRefOid`, clean porcelain status, and zero trusted leftovers — never touching `.claude/worktrees/*`
+  or `~/.gemini/antigravity/worktrees/*`, never using `--force` or `git branch -D`). Override per run
+  with `--cleanup-worktree` / `--no-cleanup-worktree`.
+- **Off:** keep the worktree on disk after merge (clean up later via `qstack worktree sweep --apply`).
 
 **Holds, whatever the switch says.** The agent opens but never merges a PR when:
 

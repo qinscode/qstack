@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.8.0` (2026-11-24) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.9.0` (2026-11-24) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -327,6 +327,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `autonomy.actOnReviewFindings` | `false` | Verify and fix `peer-review-*` findings automatically (never silently overriding settled decisions or unverifiable items). |
 | `autonomy.commitWhenVerified` | `false` | Run the ship skill automatically once work is verified. |
 | `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
+| `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`. |
 | `reviewers.default` | `["codex"]` | Default ordered list of peer reviewers (`"codex"`, `"antigravity"`, `"claude"`, `"<backend>:<model>"`, or `[]` to disable). Overridable per project, globally, or per invocation. |
 | `reviewers.codex.*` | `enabled: true`, `model: null`, `reasoningEffort: "high"`, `600` / `900` | Codex CLI reviewer settings (`model: null` inherits `~/.codex/config.toml`). |
 | `reviewers.antigravity.*` | `enabled: true`, `model: null`, `600` / `900` | Antigravity CLI (`agy`) reviewer settings (`model: null` inherits `agy`'s default; list labels via `agy models`). |
@@ -367,12 +368,13 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack init` | Write starter `.claude/qstack.json` (never overwrites). | `0` created, `1` exists |
 | `qstack worker-rules [--print]` | Render `<git common dir>/qstack/worker-rules.md` for subagents and print its path. | `0` ok, `1` not in git |
 | `qstack session-context [--runtime claude\|codex\|antigravity] [--format text\|codex-hook\|antigravity-hook]` | Emit compact SessionStart rules (`codex` / `antigravity` append runtime adapters and emit hook JSON). | `0` |
-| `qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]` | Install `~/.local/bin/qstack` shim and idempotently register `SessionStart` in `~/.codex/hooks.json`. | `0` ok, `1` error |
+| `qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]` | Install self-healing `~/.local/bin/qstack` shim and idempotently register `SessionStart` in `~/.codex/hooks.json`. | `0` ok, `1` error |
 | `qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--no-shim] [--no-hooks] [--dry-run]` | Sync live `.agents/skills/` wrappers (omitting locked skills) and `.agents/hooks.json`. | `0` ok, `1` error |
-| `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
-| `qstack merge-watch <pr> [--no-merge] [--approved]` | Wait for anchor + all checks, enforce holds/evidence/high-risk self-approval/autonomy, fill self-approval CI line, merge. | `0` merged or green-held, `1` not green/failed |
-| `qstack evidence <record\|list\|check> [...]` | Record, list, or verify SHA-bound verification evidence (`review`, `test`, `build`, `verify`). | `0` ok, `1` missing/failed, `2` usage |
-| `qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]` | Summarize append-only workflow events (`events.jsonl`) and arena/swarm trials (`trial-log.tsv`). | `0` ok, `2` usage |
+| `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching **trusted** `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
+| `qstack merge-watch <pr> [--no-merge] [--approved] [--cleanup-worktree\|--no-cleanup-worktree]` | Wait for anchor + all checks, enforce trusted holds/evidence/high-risk self-approval/autonomy, fill self-approval CI line, merge, and optionally clean the PR's worktree. | `0` merged or green-held, `1` not green/failed |
+| `qstack verify --kind <k> [--cwd DIR] [--allow-dirty] [--json] -- <cmd...>` | Run verification command on a clean tree and record real exit code, duration, and SHA-bound evidence. | command exit (or `2` dirty/usage, `1` dirtied tree) |
+| `qstack evidence <record\|list\|check> [...]` | Record, list, or verify clean SHA-bound verification evidence (`review`, `test`, `build`, `verify`). | `0` ok, `1` missing/failed/dirty, `2` usage |
+| `qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]` | Summarize workflow events (`events.jsonl`), `verify` timings, `merge-watch` rework/first-pass rate, lead time, and `trial-log.tsv`. | `0` ok, `2` usage |
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
@@ -389,7 +391,8 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 Every destructive or external action is guarded in tested code (`tests/test_merge_watch.py`, `tests/test_board_and_task.py`, `tests/test_qstack.py`) rather than relying on model memory:
 
 ### `merge-watch`
-1. **Refuses `CONFLICTING` PRs before watching** (GitHub dispatches no `pull_request` workflows on conflicts, so fast webhook checks would otherwise look green).
+1. **Trusted policy baseline:** `merge-watch`, `hold-check`, and `worktree` leftover/sweep checks read team policy (`merge.*`, `worktree.*`) from `origin/<defaultBranch>:.claude/qstack.json` (ignoring worktree overrides and `QSTACK_TEAM_FILE`), falling back to `<mainCheckout>/.claude/qstack.json` only when `.claude/qstack.json` is untracked on the default branch.
+2. **Refuses `CONFLICTING` PRs before watching** (GitHub dispatches no `pull_request` workflows on conflicts, so fast webhook checks would otherwise look green).
 2. **Waits up to 5 minutes for `merge.anchorCheck`** to register before evaluating greenness.
 3. **Never trusts `gh pr checks --watch`'s exit code** (which exits `0` on cancelled checks); gates strictly on every check bucket being `pass` or `skipping`.
 4. **Enforces holds mechanically:** checks `autonomy.mergeOnGreen` / `--approved`, `merge.agentMerge`, `merge.holdPaths`, and `merge.highRiskPaths` across all changed files including rename sources (empty file list = held).
@@ -463,7 +466,8 @@ qstack/
 │   ├── test_qstack.py          # Config layering, doctor, hold-check, skill self-checks
 │   ├── test_merge_watch.py     # Merge gate, anchor, holds, self-approval, sprint-name
 │   ├── test_board_and_task.py  # board-sync, pull-main, task CLI against real git repos
-│   └── test_evolution.py       # probe, evidence, events/stats, worktree sweep, sync-antigravity
+│   ├── test_evolution.py       # probe, evidence, events/stats, worktree sweep, sync-antigravity
+│   └── test_v090.py            # Trusted policy, dynamic shim, verify/dirty guard, timing stats, merge cleanup
 └── LICENSE                     # MIT + third-party notices
 ```
 
@@ -494,6 +498,7 @@ claude plugin validate .
 
 ## Release history
 
+- **`v0.9.0` (2026-11-24)** — Trusted policy baseline & automatic post-merge worktree cleanup: read `merge.*`, `worktree.*`, and `task.specStatusCommand` baselines from `origin/<default>:.claude/qstack.json` (closing branch config-weakening and `QSTACK_TEAM_FILE` bypasses in `merge-watch`, `hold-check`, `worktree`, and `task status`); made `~/.local/bin/qstack` shim dynamically resolve the highest installed cache version across Claude & Codex; added `qstack verify` + dirty working-tree evidence rejection; added `durationMs`, `issue`, `branch`, rework/first-pass merge rate, and lead-time metrics to `events.jsonl` / `qstack stats`; added opt-in `autonomy.cleanupWorktreeOnMerge` (`--cleanup-worktree` / `--no-cleanup-worktree`) and protected `~/.gemini/antigravity/worktrees/*` in `worktree sweep`.
 - **`v0.8.0` (2026-11-24)** — Modular CLI (`lib/`), live reviewer probing (`reviewers --probe`, `doctor --probe`), SHA-bound evidence ledger (`qstack evidence` + `merge.requireEvidence`), append-only event telemetry & `qstack stats` (`pace.eventLog`), guarded `qstack worktree sweep`, thin Antigravity adapter (`rules/antigravity.md`, `--runtime antigravity`, `--format antigravity-hook`, `qstack sync-antigravity` omitting locked skills), and unified `qstack reviewers` dispatch across `arena`, `codex-discuss`, and `codex-debug` (plus `backends.md` `--` fix for `claude -p`).
 - **`v0.7.0` (2026-11-24)** — First-class Codex runtime support & cross-vendor Claude reviewer: added native Codex plugin/marketplace manifests (`.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`) and `agents/openai.yaml` metadata across all 24 skills (locking `flow`, `arena`, and `swarm` alongside the 6 outward-writing skills); added `rules/codex.md`, `qstack session-context --runtime codex --format codex-hook`, and `qstack setup-codex` (creates `~/.local/bin/qstack` shim and idempotently wires `~/.codex/hooks.json`); added read-only `claude` reviewer backend to `defaults.json`, `bin/qstack`, `backends.md`, and `peer-review-*`.
 - **`v0.6.0` (2026-11-24)** — Enforced `merge.highRiskPaths` and populated `merge.selfApproval.statementLinePrefix` in `merge-watch` (plus `doctor` validation and `try/finally` temp-file cleanup); added deterministic `qstack tree-snapshot` and wired it into `peer-review-code`, `peer-review-prd`, and `codex-debug`; isolated `codex-debug` from `mainCheckout` via disposable detached worktrees; added GitHub Actions CI (`.github/workflows/ci.yml` on Python 3.9 & 3.12); aligned `README.md` and `examples/dust-iq/qstack.json`.

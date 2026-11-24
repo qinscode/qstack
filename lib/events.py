@@ -5,6 +5,7 @@ from collections import Counter
 import datetime
 import json
 import os
+import statistics
 import sys
 
 from lib.common import utc_now_iso
@@ -116,7 +117,7 @@ def _read_trials(trial_path, cutoff_date):
 
 
 def compute_stats(cfg, days=14, repo=None, all_repos=False):
-    """Aggregate recent workflow metrics from events.jsonl and trial-log.tsv."""
+    """Aggregate recent workflow metrics, timings, rework, and lead time."""
     if all_repos:
         repo_filter = None
     elif repo is not None:
@@ -141,19 +142,35 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
     mw_merged = 0
     mw_held = 0
     mw_failed = 0
+    mw_durations = []
+    pr_outcomes = {}
     reason_counts = Counter()
     ev_by_kind = Counter()
     ev_by_status = Counter()
     ev_total = 0
+    verify_runs = 0
+    verify_passed = 0
+    verify_failed = 0
+    verify_durations = []
     sweep_runs = 0
     sweep_removed = 0
     sweep_failures = 0
+    task_starts = {}
+    issue_merges = {}
 
     for item in events:
         name = item.get("event")
         data = item.get("data") or {}
+        item_repo = item.get("repo")
+        item_dt = parse_iso_utc(item.get("ts"))
+
         if name == "task.start":
             tasks_started += 1
+            iss = data.get("issue")
+            if isinstance(iss, int) and item_dt is not None:
+                key = (item_repo, iss)
+                if key not in task_starts or item_dt < task_starts[key]:
+                    task_starts[key] = item_dt
         elif name == "task.done":
             tasks_completed += 1
         elif name == "board.sync":
@@ -166,6 +183,17 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
                 mw_held += 1
             elif outcome == "failed":
                 mw_failed += 1
+            dur = data.get("durationMs")
+            if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur >= 0:
+                mw_durations.append(float(dur))
+            pr_num = data.get("pr")
+            if isinstance(pr_num, int):
+                pr_outcomes.setdefault((item_repo, pr_num), []).append(outcome)
+            iss = data.get("issue")
+            if outcome == "merged" and isinstance(iss, int) and item_dt is not None:
+                key = (item_repo, iss)
+                if key not in issue_merges or item_dt < issue_merges[key]:
+                    issue_merges[key] = item_dt
             for reason in (data.get("reasons") or []):
                 if isinstance(reason, str) and reason.strip():
                     reason_counts[reason.strip()] += 1
@@ -177,10 +205,35 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
                 ev_by_kind[data["kind"]] += 1
             if isinstance(data.get("status"), str) and data["status"]:
                 ev_by_status[data["status"]] += 1
+            if data.get("source") == "verify":
+                verify_runs += 1
+                if data.get("status") == "pass":
+                    verify_passed += 1
+                else:
+                    verify_failed += 1
+                dur = data.get("durationMs")
+                if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur >= 0:
+                    verify_durations.append(float(dur))
         elif name == "worktree.sweep":
             sweep_runs += 1
             sweep_removed += int(data.get("removed") or 0)
             sweep_failures += int(data.get("failed") or 0)
+
+    rework_prs = sum(1 for outcomes in pr_outcomes.values() if "failed" in outcomes)
+    merged_pr_sequences = [outcomes for outcomes in pr_outcomes.values() if "merged" in outcomes]
+    first_pass_merged = sum(
+        1 for outcomes in merged_pr_sequences
+        if "failed" not in outcomes[: outcomes.index("merged")]
+    )
+    first_pass_rate = (
+        round(first_pass_merged / len(merged_pr_sequences), 3) if merged_pr_sequences else None
+    )
+
+    lead_minutes = []
+    for key, merged_dt in issue_merges.items():
+        started_dt = task_starts.get(key)
+        if started_dt is not None and merged_dt >= started_dt:
+            lead_minutes.append((merged_dt - started_dt).total_seconds() / 60.0)
 
     return {
         "days": days,
@@ -194,7 +247,20 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
             "merged": mw_merged,
             "held": mw_held,
             "failed": mw_failed,
+            "avgDurationMs": round(sum(mw_durations) / len(mw_durations)) if mw_durations else None,
+            "reworkPrs": rework_prs,
+            "firstPassMergeRate": first_pass_rate,
             "topReasons": [[r, c] for r, c in reason_counts.most_common(5)],
+        },
+        "verify": {
+            "runs": verify_runs,
+            "passed": verify_passed,
+            "failed": verify_failed,
+            "avgDurationMs": round(sum(verify_durations) / len(verify_durations)) if verify_durations else None,
+        },
+        "leadTime": {
+            "completedIssues": len(lead_minutes),
+            "medianMinutes": round(statistics.median(lead_minutes), 1) if lead_minutes else None,
         },
         "evidence": {
             "total": ev_total,
@@ -212,6 +278,12 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
             "bySkill": trial_by_skill,
         },
     }
+
+
+def _fmt_ms(val):
+    if val is None:
+        return "n/a"
+    return f"{val}ms" if val < 1000 else f"{val / 1000:.1f}s"
 
 
 def cmd_stats(cfg, args):
@@ -239,14 +311,19 @@ def cmd_stats(cfg, args):
         return 0
 
     mw = summary["mergeWatch"]
+    vf = summary["verify"]
+    lt = summary["leadTime"]
     ev = summary["evidence"]
     sw = summary["worktreeSweep"]
     tr = summary["trials"]
+    rate_txt = f"{mw['firstPassMergeRate'] * 100:.0f}%" if mw["firstPassMergeRate"] is not None else "n/a"
+    lead_txt = f"{lt['medianMinutes']}m" if lt["medianMinutes"] is not None else "n/a"
     print(f"qstack stats (last {summary['days']}d, repo: {summary['repo']})")
     print(f"  Event log:      {summary['eventLog'] or '(disabled)'} ({summary['totalEvents']} events)")
-    print(f"  Tasks:          started={summary['tasks']['started']} completed={summary['tasks']['completed']}")
+    print(f"  Tasks:          started={summary['tasks']['started']} completed={summary['tasks']['completed']} (median start->merge: {lead_txt}, n={lt['completedIssues']})")
     print(f"  Board syncs:    {summary['boardSync']['synced']}")
-    print(f"  Merge watch:    total={mw['total']} merged={mw['merged']} held={mw['held']} failed={mw['failed']}")
+    print(f"  Verify runs:    runs={vf['runs']} passed={vf['passed']} failed={vf['failed']} avg={_fmt_ms(vf['avgDurationMs'])}")
+    print(f"  Merge watch:    total={mw['total']} merged={mw['merged']} held={mw['held']} failed={mw['failed']} avg={_fmt_ms(mw['avgDurationMs'])} first-pass={rate_txt} rework-prs={mw['reworkPrs']}")
     if mw["topReasons"]:
         for reason, count in mw["topReasons"]:
             print(f"    - {count}x {reason}")

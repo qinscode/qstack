@@ -156,6 +156,9 @@ def cmd_doctor(cfg, args):
             add("FAIL", f"merge.requireEvidence = {req_evidence!r}: must be a list of evidence kind strings (e.g. review, test)")
         elif req_evidence:
             add("OK", f"merge.requireEvidence = {', '.join(req_evidence)}")
+    cleanup_wt = data["autonomy"].get("cleanupWorktreeOnMerge")
+    if cleanup_wt is not None and not isinstance(cleanup_wt, bool):
+        add("FAIL", f"autonomy.cleanupWorktreeOnMerge = {cleanup_wt!r}: must be a boolean")
 
     if cfg.main_checkout:
         wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=cfg.main_checkout)

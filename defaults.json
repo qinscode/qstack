@@ -107,7 +107,8 @@
     "selfAnswerSpecGates": false,
     "actOnReviewFindings": false,
     "commitWhenVerified": false,
-    "mergeOnGreen": false
+    "mergeOnGreen": false,
+    "cleanupWorktreeOnMerge": false
   },
   "reviewers": {
     "default": [
