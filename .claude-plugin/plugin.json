@@ -1,7 +1,8 @@
 {
   "name": "qstack",
-  "version": "0.3.0",
-  "description": "A configurable issue-to-merged-PR workflow for coding agents: one orchestrator (flow), independent codex reviews, capped arena and swarm fan-outs, and pace rules, all reading the project's facts from .claude/qstack.json.",
+  "version": "0.4.0",
+  "description": "Self-contained, configurable issue-to-merged-PR workflow plugin for coding agents: orchestrator (flow), spec/planning/TDD/review skills, deterministic task/board/merge CLIs, codex reviewers, and pace/autonomy rules driven by .claude/qstack.json.",
+  "license": "MIT",
   "author": {
     "name": "qinscode"
   },
@@ -10,9 +11,7 @@
     "code-review",
     "codex",
     "spec",
+    "tdd",
     "orchestration"
-  ],
-  "dependencies": [
-    "mattpocock-skills@claude-plugins-official"
   ]
 }

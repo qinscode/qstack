@@ -7,8 +7,10 @@ description: Orchestrator that drives one change from issue to merged PR through
 
 One invocation drives one change through the project's workflow, at the tier the change needs.
 This file says **when** each step runs. **What the project requires** of a step comes from the
-project's configuration and the documents it points to. **How** a plugin step works is never
-written here: it is read from that plugin's own files at run time.
+project's configuration and the documents it points to. Every engineering skill this flow invokes
+(`qstack:grilling`, `qstack:domain-modeling`, `qstack:to-spec`, `qstack:to-tickets`, `qstack:tdd`,
+`qstack:code-review`, `qstack:implement-spec`, `qstack:pr`, `qstack:wayfinder`, `qstack:codex-*`)
+lives natively inside `qstack` and reads `.claude/qstack.json` directly.
 
 ## Configuration (read first, every run)
 
@@ -39,36 +41,11 @@ not a start; answer it normally.
 The request authorises the outward writes listed for its tier in [Outward writes](#outward-writes),
 as far as `cfg.autonomy` allows, and nothing beyond them. A write the list does not name is asked first.
 
-## The read-through rule (one resolver for every plugin step)
+## Calling bundled skills
 
-Some skills of the `cfg.readThrough.plugin` plugin carry `disable-model-invocation: true`, so the
-Skill tool cannot start them. Each step below that names a **read-through** skill runs it like this:
-
-1. Resolve its files. This is the only place the plugin location is computed:
-
-   ```bash
-   python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" resolve <skill-name> [<skill-name> ...]
-   ```
-
-   It takes the newest version directory under `cfg.readThrough.cache` by version sort, finds the
-   skill through that version's `.claude-plugin/plugin.json`, and prints its `SKILL.md` plus every
-   companion file it links to. `resolve --check` resolves every skill in `cfg.readThrough.skills`.
-2. **If it prints `MISSING:` or exits non-zero, STOP.** Report the missing path to the developer
-   verbatim. Never continue from remembered steps, an older version directory, or this file.
-3. Read the printed `SKILL.md` and every printed companion **in full**, then follow them as written,
-   with only the overrides this file names for that step. Where the plugin text and this file
-   disagree on something this file does not override, the plugin text wins.
-
-Skills of that plugin that are model-invocable (`grilling`, `domain-modeling`, `tdd`, `code-review`,
-`pr`, `research`, `codebase-design`) are called with the Skill tool, **by their full plugin name**
-(`<plugin>:code-review`, `<plugin>:pr`, ...). The bare `code-review` is Claude Code's built-in
-review: it reads neither the spec nor the project's coding standards, so it is never a substitute
-for step E's review. A read-through skill that itself says "call the Skill tool with X" is followed
-literally.
-
-The plugin skills expect the tracker, label and domain setup "provided to you". Here that is
-`cfg.docs.issueTracker`, `cfg.docs.triageLabels` and `cfg.docs.domain`. Read the ones a step needs
-before running it; if one a step needs is `null` or missing, stop and name it.
+Call every bundled skill by its full `qstack:<name>` name (`qstack:code-review`, `qstack:pr`,
+`qstack:tdd`, ...). The bare `code-review` is Claude Code's built-in review: it reads neither the
+spec nor `cfg.docs.codingStandards`, so it is never a substitute for step E's `qstack:code-review`.
 
 ## 1. Size the change
 
@@ -90,8 +67,8 @@ when the change has more than one delivery surface (a page, a PDF, an email), op
 surface and run this flow on the first one only.
 
 A programme-sized, foggy effort (more than one session can hold, way not yet visible) is not a flow
-run: say so and stop. `wayfinder` needs the developer to answer its tickets in person, which this
-flow cannot stand in for; the developer starts it themselves.
+run: say so and stop. `qstack:wayfinder` needs the developer to answer its HITL tickets in person,
+which this flow cannot stand in for; the developer starts it themselves.
 
 ## 2. Steps by tier
 
@@ -101,18 +78,18 @@ requires; this table decides when qstack runs each step.
 | Flow step | Small | Medium | Large |
 |-----------|:-:|:-:|:-:|
 | A. Start (task skill `start`) | — (only when an issue is named) | ✓ | ✓ |
-| B. Spec | — (PR description) | issue body | requirement + design document |
-| C. Spec review gates (`grilling` + `domain-modeling`, then `codex-review-prd`) | — | — | ✓ |
-| D. Split (`to-tickets`) | — | only when warranted | only when warranted |
-| E. Implement (`tdd` → targeted tests → `code-review`) | inline + `tdd` for a regression test | ✓ | ✓ (or `implement-spec`) |
-| F. `codex-review-code` | — | ✓ | ✓ |
+| B. Spec | — (PR description) | issue body (`qstack:to-spec`) | requirement + design document |
+| C. Spec review gates (`qstack:grilling` + `qstack:domain-modeling`, then `qstack:codex-review-prd`) | — | — | ✓ |
+| D. Split (`qstack:to-tickets`) | — | only when warranted | only when warranted |
+| E. Implement (`qstack:tdd` → targeted tests → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:implement-spec`) |
+| F. `qstack:codex-review-code` | — | ✓ | ✓ |
 | G. Reconcile the requirement document | — | — | ✓ |
 | H. Compound (session retro) | ✓ | ✓ | ✓ |
-| I. Ship (`pr` body → the ship skill) | ✓ | ✓ | ✓ |
+| I. Ship (`qstack:pr` body → the ship skill) | ✓ | ✓ | ✓ |
 | J. Task skill `done` | only with an issue | ✓ | ✓ |
 
 Steps C.2 and F need `cfg.reviewers.codex.enabled`. With codex off, skip them and say so in the
-final report; step E's `code-review` is then the change's one review.
+final report; step E's `qstack:code-review` is then the change's one review.
 
 The task skill's `note` runs at every stop (see [Notes](#notes)).
 
@@ -122,32 +99,23 @@ The task skill's `note` runs at every stop (see [Notes](#notes)).
   from the matching `.github/ISSUE_TEMPLATE/*.yml`, its `title:` prefix and `labels:`, every required
   field as its own heading (and whatever `cfg.docs.issueTracker` adds). A large-tier issue's body
   links to the requirement document once it exists (step B).
-- **Task skill `start #n`.** It creates or reuses the issue's worktree (branch
-  `cfg.task.branchPattern`), and does the project's bookkeeping (assignee, board, work folder
-  `<main checkout>/<cfg.task.workDir>/<n>/`). Every later command runs in that worktree, by absolute path or `git -C`;
-  never edit the main checkout (`cfg.repo.mainCheckout`), which other sessions share. If the
-  worktree lacks the project's gitignored local files and `cfg.worktree.localFilesScript` is set, run
-  that script on the worktree (the default-branch copy of it:
-  `git show origin/<default>:<script> | bash -s -- <worktree>`).
+- **Task skill `start #n`.** It creates or reuses the issue's worktree, sets up gitignored local
+  files via `cfg.worktree.localFilesScript`, creates `<main checkout>/<cfg.task.workDir>/<n>/`,
+  assigns the issue, and sets the board status. Every later command runs in that worktree, by
+  absolute path or `git -C`; never edit the main checkout (`cfg.repo.mainCheckout`).
 - **Small tier without an issue:** work in a new worktree from `origin/<cfg.repo.defaultBranch>`,
-  never in the main checkout: this plugin's `git-worktree` skill, Steps 1 to 2.5 (branch
-  `<type>/<slug>`, directory `<main checkout>/<cfg.worktree.dir>/<date>-<type>-<slug>`, the
-  local-files script, `cfg.worktree.installCommand`). A bare `git worktree add` leaves out every
-  gitignored local file. The ship skill opens the issue at PR time when the project wants one.
+  never in the main checkout: `qstack:git-worktree` Steps 1 to 2.5. The ship skill opens the issue
+  at PR time when the project wants one.
 
 ### B. Spec
 
-The spec files for this change are what the gates review and what `code-review` checks:
+The spec files for this change are what the gates review and what `qstack:code-review` checks:
 
 - **Medium:** the issue body. If it lacks a user story, Given/When/Then acceptance criteria numbered
-  `AC-nn`, the test seams, or Out of Scope, write them with the **read-through `to-spec`**, with these
-  overrides: edit the existing issue (`gh issue edit n --body-file`) instead of creating a new one;
-  keep the headings of `cfg.spec.mediumTemplate` and put `to-spec`'s sections under them; settle the
-  seams yourself when `cfg.autonomy.selfAnswerSpecGates` is on (ask otherwise) and record them in the
-  body; apply no label unless `cfg.docs.triageLabels` says to. The medium tier has no spec review
-  gates (step C is large only). For the reviews in steps E and F, save the body to
-  `<main checkout>/<cfg.task.workDir>/<n>/issue-<n>.md` after every edit and use that path.
-- **Large:** written by hand; do not use `to-spec`. The requirement document goes under
+  `AC-nn`, the test seams, or Out of Scope, update it in place with `qstack:to-spec`. The medium
+  tier has no spec review gates (step C is large only). For the reviews in steps E and F, save the
+  body to `<main checkout>/<cfg.task.workDir>/<n>/issue-<n>.md` after every edit and use that path.
+- **Large:** written by hand; do not use `qstack:to-spec`. The requirement document goes under
   `cfg.spec.large.requirementDir` as `cfg.spec.large.fileName`, from
   `cfg.spec.large.requirementTemplate`, with the id `cfg.spec.large.idFormat` and every heading
   `cfg.spec.large.requirementContract` requires; its design document goes under
@@ -158,17 +126,12 @@ The spec files for this change are what the gates review and what `code-review` 
 
 ### C. Spec review gates (large)
 
-1. **`<plugin>:grilling` + `<plugin>:domain-modeling`** — call both directly via the Skill tool
-   (never `grill-me` or `grill-with-docs`). Run them in this session: no Workflow, no fan-out to
-   reviewer agents. With `cfg.autonomy.selfAnswerSpecGates` on, apply that section of
-   `rules/autonomy.md` (answer every round yourself from code, docs and conventions, state the
-   assumption, consult `codex-discuss` when genuinely uncertain, `cfg.pace.specGateRounds` rounds at
-   most, leftovers into Open Questions with their default); off, the developer answers. Glossary and
-   ADR rules come from `cfg.docs.domain` (`cfg.docs.glossary`, `cfg.docs.adrDir`), which win over
-   the skill's own ADR format. Write every settled answer back into the requirement and design
-   documents.
-2. **`codex-review-prd`** on the documents step 1 produced, not the draft they replaced: pass it
-   the explicit file list (requirement document, design document). The order is load-bearing:
+1. **`qstack:grilling` + `qstack:domain-modeling`** — call both in this session (no Workflow, no
+   fan-out to reviewer agents). Both read `cfg.autonomy.selfAnswerSpecGates`,
+   `cfg.pace.specGateRounds`, `cfg.docs.domain`, `cfg.docs.glossary`, and `cfg.docs.adrDir`
+   directly. Write every settled answer back into the requirement and design documents.
+2. **`qstack:codex-review-prd`** on the documents step 1 produced, not the draft they replaced: pass
+   it the explicit file list (requirement document, design document). The order is load-bearing:
    step 1 settles the spec's open decisions, step 2 checks the result against the codebase.
 3. **Residue.** Questions that need a product or business call, findings against a settled decision,
    and findings you cannot verify go to the developer as **one batched list**. Post a task note
@@ -180,37 +143,30 @@ The spec files for this change are what the gates review and what `code-review` 
 Split when the change is more than one PR-sized deliverable: deliverables that merge and are verified
 on their own, or a production schema change that must land as expand, then use. Otherwise skip.
 
-**Read-through `to-tickets`**, with these overrides: split by deliverable, never by layer; each
-ticket is a GitHub sub-issue of this issue, opened from the project's issue template (its headings,
-with `to-tickets`' content under them), labelled as `cfg.docs.triageLabels` maps "ready for an
-agent", with blockers as native issue dependencies. Its "quiz the user" step stays: creating the
-sub-issues waits for the developer's approval unless the request already approved a split.
-
-After the split, each sub-issue is its own PR. Unless the developer asks otherwise, stop here with a
-task note and offer one flow run per sub-issue, in blocker order.
+Call `qstack:to-tickets`. After the split, each sub-issue is its own PR. Unless the developer asks
+otherwise, stop here with a task note and offer one flow run per sub-issue, in blocker order.
 
 ### E. Implement
 
-- **Medium and large:** execute directly in this session (flattened from `implement`, preserving
-  every step of the project's workflow):
-  1. Drive the work with `<plugin>:tdd` at the seams recorded in the spec (a seam that surfaces
-     during the work is settled as step B settles seams and recorded in the spec).
+- **Medium and large:** execute directly in this session, preserving every step of the project's
+  workflow:
+  1. Drive the work with `qstack:tdd` at the seams recorded in the spec (a seam that surfaces during
+     the work is settled as step B settles seams and recorded in the spec).
   2. Every test that proves an acceptance criterion names it in its title or a comment beside it,
      in one of `cfg.spec.acceptanceIdFormats`.
   3. Run the targeted tests for every touched project (`cfg.tests.targeted`) plus the cheap gates
      (`cfg.tests.gates`) once after the last edit, and never a command in `cfg.tests.never`: CI
      runs the whole suites.
-  4. Give `<plugin>:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec
-     files from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards`
-     and spec alignment); do not add extra reviewer or lens agents beyond this and step F's
-     `codex-review-code`. Do not commit yet — steps F–I follow.
-- **`implement-spec`** (read-through) only when the developer asks for a whole spec in one run. Its
-  single integration branch and one PR conflict with one-PR-per-sub-issue, so confirm with the
-  developer that one PR may close the parent and every sub-issue before starting it.
-- **Small:** implement directly in the worktree. Call `<plugin>:tdd` when the fix has a natural
+  4. Give `qstack:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec files
+     from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards` and
+     spec alignment); do not add extra reviewer or lens agents beyond this and step F's
+     `qstack:codex-review-code`. Do not commit yet — steps F–I follow.
+- **`qstack:implement-spec`** only when the developer asks for a whole multi-ticket spec in one run
+  (confirm one integration PR may close the parent and every sub-issue before starting).
+- **Small:** implement directly in the worktree. Call `qstack:tdd` when the fix has a natural
   regression test; run the targeted tests and the cheap gates. No `code-review`.
 
-### F. `codex-review-code` (medium, large)
+### F. `qstack:codex-review-code` (medium, large)
 
 Run it over the branch against `origin/<cfg.repo.defaultBranch>`, with the spec files from step B
 as its requirements. It handles its findings per `cfg.autonomy.actOnReviewFindings`
@@ -242,27 +198,24 @@ links to an untracked one. "Nothing worth recording" is a valid outcome.
 
 ### I. Ship
 
-1. **The PR body:** call `<plugin>:pr`, and put its content into the sections of
-   `cfg.ship.prTemplate`, plus an `## AC → evidence` section listing each acceptance criterion and
-   its proof. `Closes #n` when every criterion is proven at merge; otherwise `Refs #n` and whatever
-   `cfg.docs.workflow` requires for a check that can only happen after release. A change that is
-   high-risk under `cfg.docs.changePolicy` also gets the record that policy requires; the
+1. **The PR body:** call `qstack:pr` (it maps Summary, Evidence, Merge Danger, and `## AC → evidence`
+   directly into `cfg.ship.prTemplate`). `Closes #n` when every criterion is proven at merge;
+   otherwise `Refs #n` and whatever `cfg.docs.workflow` requires for a post-release check. A change
+   that is high-risk under `cfg.docs.changePolicy` also gets the record that policy requires; the
    developer's own statement in it is never written for them.
 2. **The ship skill** (`cfg.ship.skill`), handing it that body:
    - `cfg.autonomy.commitWhenVerified` off → stop here: report that the work is verified and
      ready to ship, and wait.
-   - on → it commits, pushes and opens the PR.
-   - `cfg.autonomy.mergeOnGreen` on, and no hold applies (`rules/autonomy.md` → Holds; run
-     `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" hold-check <pr>`) → its background watch merges
-     on green by the project's merge rules (`cfg.merge.method`, `cfg.merge.anchorCheck`,
-     `cfg.merge.notes`). Otherwise tell it to open the PR and watch without merging.
+   - on → it commits, pushes, opens the PR, runs `qstack board-sync`, and launches
+     `qstack merge-watch` (which enforces `cfg.autonomy.mergeOnGreen`, `cfg.merge.agentMerge`, and
+     `cfg.merge.holdPaths` itself).
 
    This flow adds nothing to the project's merge rules and relaxes none of them.
 
 ### J. Task skill `done`
 
 Run it once the PR is open (the ship skill may already have). Check that it ran; run the missing
-parts yourself if not. After a merge, update the default branch in the main checkout with
+parts yourself if not. After a merge, update the default branch from `cfg.repo.mainCheckout` with
 `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" pull-main` (fast-forward only; see
 `rules/autonomy.md` → `mergeOnGreen`).
 
@@ -291,5 +244,5 @@ these, closing issues by hand, production data, deploys, releases. Production st
 
 PR link and merge state (or the check or hold that blocked it); the tier and its trigger; what each
 gate fixed and skipped; steps skipped because a `cfg` key was `null` or codex was off; the one
-batched residue list; `retro` proposals not written; anything left to verify after release, with
-its due date.
+batched residue list; retro proposals not written; anything left to verify after release, with its
+due date.

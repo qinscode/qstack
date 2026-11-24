@@ -52,10 +52,33 @@ class QstackTest(unittest.TestCase):
         self.assertEqual(os.path.realpath(cfg["repo"]["mainCheckout"]), os.path.realpath(self.repo))
         self.assertFalse(cfg["autonomy"]["mergeOnGreen"])
         self.assertIn("^\\.agents/", cfg["merge"]["holdPaths"])
-        self.assertEqual(
-            cfg["readThrough"]["skills"],
-            ["to-spec", "to-tickets", "implement-spec", "triage", "wayfinder"],
-        )
+        self.assertNotIn("readThrough", cfg)
+
+    def test_all_bundled_skills_are_self_contained_and_valid(self):
+        import re
+        skills_dir = os.path.join(ROOT, "skills")
+        dirs = sorted(d for d in os.listdir(skills_dir) if os.path.isdir(os.path.join(skills_dir, d)))
+        self.assertGreaterEqual(len(dirs), 24)
+        link_re = re.compile(r"\]\(([^)\s]+)\)")
+        for name in dirs:
+            skill_md = os.path.join(skills_dir, name, "SKILL.md")
+            self.assertTrue(os.path.isfile(skill_md), f"missing {skill_md}")
+            text = read(skill_md)
+            self.assertIn(f"name: {name}\n", text, f"frontmatter name mismatch in {skill_md}")
+            self.assertNotIn("/setup-matt-pocock-skills", text, skill_md)
+            self.assertNotIn("mattpocock-skills:", text, skill_md)
+            self.assertNotIn("qstack resolve", text, skill_md)
+            # Check relative markdown links resolve inside the skill folder.
+            cleaned = re.sub(r"(?ms)^```.*?^```[^\n]*$", "", text)
+            cleaned = re.sub(r"`[^`\n]*`", "", cleaned)
+            for target in link_re.findall(cleaned):
+                if target.startswith(("http://", "https://", "#", "/")):
+                    continue
+                rel = target.split("#", 1)[0]
+                if "." not in os.path.basename(rel):
+                    continue
+                resolved = os.path.normpath(os.path.join(skills_dir, name, rel))
+                self.assertTrue(os.path.isfile(resolved), f"broken link {target} in {skill_md}")
 
     def test_default_hold_paths_include_dot_agents(self):
         self.write(".claude/qstack.json", {"version": 1})

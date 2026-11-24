@@ -1,14 +1,14 @@
 {
   "name": "qstack",
+  "description": "Self-contained issue-to-merged-PR engineering workflow plugin for coding agents.",
   "owner": {
     "name": "qinscode"
   },
-  "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
   "plugins": [
     {
       "name": "qstack",
       "source": "./",
-      "description": "A configurable issue-to-merged-PR workflow for coding agents."
+      "description": "Self-contained, configurable issue-to-merged-PR workflow plugin for coding agents."
     }
   ]
 }

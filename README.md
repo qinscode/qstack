@@ -5,26 +5,30 @@ from one configuration file. The skills hold the process; `.claude/qstack.json` 
 holds what is true of that repository (where its documents live, how its tests run, how it merges);
 each developer's personal file holds how far the agent goes without asking.
 
-Status: 0.3.0, updated 2026-11-24 (extracted from one team's working setup on 2026-11-19). The
-repository is `qinscode/qstack` on GitHub (private).
+Status: 0.4.0, updated 2026-11-24 — self-contained with zero external plugin dependencies (extracted
+from one team's working setup on 2026-11-19). The repository is `qinscode/qstack` on GitHub (private).
 
 ## What is in it
 
 | Piece | What it does |
 |---|---|
 | `skills/flow` | The orchestrator: size → start → spec → review gates → implement → codex review → retro → ship. Starts only when asked by name (`flow #123`). |
-| `skills/codex-review-code` | An independent code review of a diff by the `codex` CLI, against the issue or requirement document. Every finding carries a check you can run. |
-| `skills/codex-review-prd` | The same reviewer over a spec, cross-checked against the code. |
-| `skills/codex-discuss`, `skills/codex-debug` | A second opinion on a decision; an independent root-cause hunt. |
 | `skills/git-commit` | The ship skill: commit with the project's scopes → issue → PR → `qstack board-sync` → `qstack merge-watch` → `qstack pull-main` → task close-out. |
 | `skills/task` | Task management on GitHub Issues and the project board via `qstack task`: `list`, `start #n`, `note`, `status`, `done`. |
 | `skills/git-worktree` | A worktree with the project's gitignored local files and dependencies, and a guarded teardown. |
+| `skills/grilling`, `skills/domain-modeling` | Design-tree spec grilling (interactive or autonomous per `autonomy.selfAnswerSpecGates`) and active glossary/ADR modeling. |
+| `skills/to-spec`, `skills/to-tickets`, `skills/implement-spec` | Conversation-to-spec synthesis, tracer-bullet ticket splitting with native blocking edges, and optional multi-ticket integration-branch execution. |
+| `skills/tdd`, `skills/code-review`, `skills/pr` | Seam-first red-green TDD, two-axis (Standards + Spec) parallel code review, and visual-summary PR authoring. |
+| `skills/codex-review-code`, `skills/codex-review-prd` | Independent code and spec reviews by the `codex` CLI against the issue or requirement document. Every finding carries a check you can run. |
+| `skills/codex-discuss`, `skills/codex-debug` | Independent peer second opinion on a technical decision; independent root-cause hunt. |
+| `skills/diagnosing-bugs`, `skills/research`, `skills/codebase-design` | Tight feedback-loop bug diagnosis, primary-source background research, and deep-module design vocabulary. |
+| `skills/triage`, `skills/wayfinder`, `skills/handoff` | Issue/external-PR triage state machine, multi-session decision mapping, and session handoff compaction. |
 | `skills/arena`, `skills/swarm` | Capped fan-outs (several candidates at one task; one worker per independent slice). Only when asked for by name. |
-| `rules/pace.md` | The pace rules (stage budgets, one review per PR, no idle waits), each with the incident behind it. |
+| `rules/pace.md` | The pace rules (stage budgets, one review pass per PR, no idle waits), each with the incident behind it. |
 | `rules/autonomy.md` | What each autonomy switch allows, and the holds no switch overrides. |
 | `rules/worker.md` | The rules every subagent gets, rendered per project by `qstack worker-rules`. |
 | `hooks/hooks.json` | A SessionStart hook that injects the short form of the rules (`rules/session.md`, about 2,400 characters), only in a repository that has `.claude/qstack.json`. |
-| `bin/qstack` | The configuration CLI (Python 3.9+, standard library only). |
+| `bin/qstack` | The configuration & delivery CLI (Python 3.9+, standard library only). |
 
 `flow` calls the task and ship skills by the names in `task.skill` and `ship.skill`, so a project can
 keep its own in place of qstack's: see [Replacing the task or ship skill](#replacing-the-task-or-ship-skill).
@@ -33,8 +37,7 @@ keep its own in place of qstack's: see [Replacing the task or ship skill](#repla
 
 - Claude Code with plugin support; `git`, `gh` (authenticated; 2.45+ recommended for Projects v2 and
   `subIssuesSummary`), `python3` 3.9 or newer.
-- The `mattpocock-skills` plugin from `claude-plugins-official` (declared as a dependency in
-  `.claude-plugin/plugin.json`). `flow` reads its skills at run time and stops if one is missing.
+- Zero external Claude plugin dependencies — install `qstack` alone.
 - The `codex` CLI for the `codex-*` skills. Without it, set `reviewers.codex.enabled` to `false` in
   a personal file: `flow` then skips its codex steps and says so.
 - Plugins do not load in cloud sessions (claude.ai/code) or WSL sessions of the desktop app.
@@ -122,7 +125,7 @@ Four layers, later wins. `qstack sources` shows which were read; `qstack config`
 |---|---|---|
 | `repo.slug`, `repo.defaultBranch` | Read from `git remote get-url origin` and `origin/HEAD` when left `null`. | `"acme/widgets"`, `"main"` |
 | `docs.workflow` | The project's workflow document: tiers, steps, where knowledge goes. It wins over `flow` on what a step requires. | `"docs/agents/workflow.md"` |
-| `docs.issueTracker`, `docs.triageLabels`, `docs.domain` | The tracker, label and domain setup the `mattpocock-skills` skills expect. | `"docs/agents/domain.md"` |
+| `docs.issueTracker`, `docs.triageLabels`, `docs.domain` | The project's tracker, label mapping, and domain/glossary/ADR setup read by the planning, triage, and review skills. | `"docs/agents/domain.md"` |
 | `docs.glossary`, `docs.adrDir`, `docs.codingStandards`, `docs.knowledgeDir`, `docs.rulesDir` | Where terms, decisions, standards, findings and agent rules live. | `"GLOSSARY.md"`, `"docs/adr"` |
 | `docs.changePolicy` | The document that defines a high-risk change. | `"docs/security/change-policy.md"` |
 | `spec.tierRules` | The document with the mechanical large-tier triggers. `null` uses the generic rules in `flow`. | `"docs/requirements/README.md"` |
@@ -155,7 +158,6 @@ Four layers, later wins. `qstack sources` shows which were read; `qstack config`
 | `merge.selfApproval` | `null`, or the record a high-risk PR carries: `{heading, ciLinePrefix}`. `merge-watch` fills the CI line before merging and refuses when the record has none. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**"}` |
 | `merge.notes` | The project's merge rules in sentences, for the ship skill and the reader. | `"Never gh pr merge --auto: ..."` |
 | `shared.rules` | Rules about shared resources (a shared test database, production). Rendered into the worker rules. | `"Production is read-only."` |
-| `readThrough.*` | Which plugin `flow` reads through, its cache folder, and the manual-only skills it reads. | the defaults |
 
 ### Personal sections
 
@@ -209,7 +211,6 @@ run to a merged PR:
 | `qstack task <list\|start\|status\|note\|done>` | Deterministic task management CLI backing `skills/task`: lists open `@me` issues by board Status, creates/reuses/adopts `<n>-<slug>` worktrees, prints status/ACs/spec/notes across paginated comments, updates status or appends `--milestone` notes, and verifies PRs + atomically archives work folders without overwriting. | 0 ok, 1 failed, 2 usage |
 | `qstack sprint-name` | Today's sprint name from `board.sprint` (`--date YYYY-MM-DD` for another day). | 1 when no sprint is configured |
 | `qstack worktree-leftovers <path>` | The ignored files in a worktree that are not regenerable, linked or copied per the `worktree` section. | 1 when there are any |
-| `qstack resolve <skill>...` | The `SKILL.md` and companion files of read-through plugin skills; `--check` for all of them. | 1 when a file is missing |
 
 ## What `merge-watch` guarantees
 
@@ -298,6 +299,13 @@ variable: it gets an absolute path the calling skill fills in (`<WORKER_RULES>`,
 
 ## Attribution
 
-`skills/arena`, `skills/swarm` and the bar and report sections of `rules/worker.md` are adapted from
-`pstack` (cursor/plugins, MIT). `flow` builds on the `mattpocock-skills` plugin and reads it at run
-time rather than copying it.
+See [LICENSE](LICENSE) (MIT):
+
+- `skills/grilling`, `skills/domain-modeling`, `skills/to-spec`, `skills/to-tickets`, `skills/tdd`,
+  `skills/code-review`, `skills/pr`, `skills/implement-spec`, `skills/triage`, `skills/wayfinder`,
+  `skills/diagnosing-bugs`, `skills/research`, `skills/codebase-design`, and `skills/handoff` are
+  adapted from [`mattpocock/skills`](https://github.com/mattpocock/skills) v1.3.1 (MIT) and wired
+  directly into `.claude/qstack.json`.
+- `skills/arena`, `skills/swarm`, and the bar and report sections of `rules/worker.md` are adapted
+  from `pstack` (cursor/plugins, MIT).
+- `skills/pr`'s Summary visuals menu is adapted from Dex Horthy's `show-me` (Humanlayer).

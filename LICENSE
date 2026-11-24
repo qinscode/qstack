@@ -1,0 +1,35 @@
+MIT License
+
+Copyright (c) 2026 qinscode
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Third-party notices:
+
+1. `skills/grilling`, `skills/domain-modeling`, `skills/to-spec`, `skills/to-tickets`,
+   `skills/tdd`, `skills/code-review`, `skills/pr`, `skills/implement-spec`,
+   `skills/triage`, `skills/wayfinder`, `skills/diagnosing-bugs`, `skills/research`,
+   `skills/codebase-design`, and `skills/handoff` are adapted from
+   `mattpocock/skills` v1.3.1 (Copyright (c) 2026 Matt Pocock, MIT License).
+2. `skills/arena`, `skills/swarm`, and the bar and report sections of `rules/worker.md`
+   are adapted from `pstack` (cursor/plugins, MIT License).
+3. `skills/pr`'s Summary visuals menu is adapted from `show-me` by Dex Horthy
+   (Humanlayer).

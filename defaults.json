@@ -101,17 +101,6 @@
   "shared": {
     "rules": []
   },
-  "readThrough": {
-    "plugin": "mattpocock-skills",
-    "cache": "~/.claude/plugins/cache/claude-plugins-official/mattpocock-skills",
-    "skills": [
-      "to-spec",
-      "to-tickets",
-      "implement-spec",
-      "triage",
-      "wayfinder"
-    ]
-  },
   "autonomy": {
     "selfAnswerSpecGates": false,
     "actOnReviewFindings": false,
