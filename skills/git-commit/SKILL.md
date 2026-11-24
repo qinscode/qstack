@@ -148,8 +148,10 @@ What it does, so that you do not re-implement any of it by hand:
    with a cancelled check.
 4. The gate: the anchor is present and every check is `pass` or `skipping`.
 5. When green, it merges only if nothing holds the PR: `cfg.autonomy.mergeOnGreen` is on,
-   `cfg.merge.agentMerge` is not `never`, and no changed path (rename sources included) matches
-   `cfg.merge.holdPaths`.
+   `cfg.merge.agentMerge` is not `never`, no changed path (rename sources included) matches
+   `cfg.merge.holdPaths`, and if any changed path matches `cfg.merge.highRiskPaths` (or a
+   `cfg.merge.selfApproval` section is present), the self-approval record exists and has a
+   populated `cfg.merge.selfApproval.statementLinePrefix` author statement.
 6. Fills the CI line of a self-approval record (`cfg.merge.selfApproval`) before the merge, and
    refuses when the record has no such line.
 7. Merges with `gh pr merge --<cfg.merge.method> --delete-branch`. Never `--auto`.

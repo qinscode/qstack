@@ -95,6 +95,7 @@
       "^\\.agents/",
       "(^|/)(AGENTS|CLAUDE)\\.md$"
     ],
+    "highRiskPaths": [],
     "notes": [],
     "selfApproval": null
   },

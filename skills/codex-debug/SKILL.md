@@ -1,6 +1,6 @@
 ---
 name: codex-debug
-description: Dispatch Codex (codex CLI) in the BACKGROUND as an independent debugging engineer to hunt down a bug's root cause — optionally fanning out the same investigation to multiple models in parallel and comparing their diagnoses. Accepts any symptom shape — an error message/stack trace, a failing test or CI job, or a "X should do Y but does Z" behavior description. Codex runs in a workspace-write sandbox so it CAN execute the failing test/build/repro to confirm hypotheses, but it must NOT deliver a fix: it reports reproduction status, root cause (file:line + evidence), and a fix recommendation for you to evaluate. Works on the main checkout or any git worktree. Use when the user says "用 codex debug", "让 codex 查这个 bug", "codex debug this", "用不同模型诊断", or wants an independent second (or third) opinion on a stubborn bug. NOT for code review (use peer-review-code) and NOT a replacement for your own quick diagnosis of trivial errors.
+description: Dispatch Codex (codex CLI) in the BACKGROUND as an independent debugging engineer to hunt down a bug's root cause — optionally fanning out the same investigation to multiple models in parallel and comparing their diagnoses. Accepts any symptom shape — an error message/stack trace, a failing test or CI job, or a "X should do Y but does Z" behavior description. Codex runs in a workspace-write sandbox so it CAN execute the failing test/build/repro to confirm hypotheses, but it must NOT deliver a fix: it reports reproduction status, root cause (file:line + evidence), and a fix recommendation for you to evaluate. Runs in the issue's worktree or a disposable detached worktree — never runs workspace-write against the shared main checkout. Use when the user says "用 codex debug", "让 codex 查这个 bug", "codex debug this", "用不同模型诊断", or wants an independent second (or third) opinion on a stubborn bug. NOT for code review (use peer-review-code) and NOT a replacement for your own quick diagnosis of trivial errors.
 ---
 
 # Codex Debug
@@ -25,7 +25,7 @@ Dispatch Codex to independently investigate a bug and return a root-cause report
 ## Prerequisites
 
 - `codex` CLI installed (`which codex`). If missing, tell the user to install it and stop.
-- Default working dir is the current checkout's root (`git rev-parse --show-toplevel`); for a worktree target, Codex runs with `-C <worktree>`.
+- Default target checkout is cwd (`git rev-parse --show-toplevel`); for a worktree target, Codex runs with `-C <worktree>`. Never run `-s workspace-write` against `cfg.repo.mainCheckout` (isolate writable runs in an existing or disposable worktree per Step 1 / Step 3).
 - Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess. The caps (`1800` seconds for a debug run, `600` / `900` for a review) and the effort (`high`) written below are the defaults of `cfg.reviewers.codex.timeoutSeconds`, `largeTimeoutSeconds` and `reasoningEffort`: use the configured values.
 
 ## AGENTS.md + worktree awareness (debug often runs IN a worktree)
@@ -38,13 +38,30 @@ Issue work happens in worktrees on `<n>-<slug>` branches, so **assume the bug ma
 
 ### 1. Resolve the target checkout
 
-Same resolution rules as `peer-review-code` Step 1:
+Same resolution rules as `peer-review-code` Step 1, plus main-checkout isolation:
 
 - No target given → cwd. **But** if the bug belongs to an issue with a `<n>-*` worktree, prefer that worktree — that's where the buggy code usually is. Confirm with the user if ambiguous.
 - Explicit worktree path → verify with `git -C <DIR> rev-parse --show-toplevel`.
 - Issue number → the worktree whose branch starts with `<n>-` (`git worktree list --porcelain`). No match → ask, don't guess.
+- **Main-checkout isolation (`os.path.realpath(DIR) == os.path.realpath(cfg.repo.mainCheckout)`):**
+  - **Never run `-s workspace-write` directly against `cfg.repo.mainCheckout`** (it violates `rules/worker.md` and leaves build artifacts or instrumentation in the shared checkout).
+  - **Default for writable debugging (`-s workspace-write`):** create a disposable detached worktree from `HEAD` under `<cfg.repo.mainCheckout>/<cfg.worktree.dir>/debug-<slug>-<ts>`:
+    ```bash
+    MAIN_REPO="$(python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" get repo.mainCheckout)"
+    WT_REL="$(python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" get worktree.dir || echo .worktree)"
+    WT_BASE="$MAIN_REPO/$WT_REL"; mkdir -p "$WT_BASE"
+    DEBUG_WT="$WT_BASE/debug-${SLUG:-main}-$(date +%s)"
+    git -C "$MAIN_REPO" worktree add --detach "$DEBUG_WT" HEAD
+    # If the repro needs gitignored local config/env files (cfg.worktree.localFilesScript):
+    # LOCAL_SCRIPT="$(python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" get worktree.localFilesScript)"
+    # DEFAULT_BRANCH="$(python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" get repo.defaultBranch)"
+    # bash -c "$(git -C "$MAIN_REPO" show "origin/$DEFAULT_BRANCH:$LOCAL_SCRIPT")" worktree-local-files "$DEBUG_WT"
+    # Run cfg.worktree.installCommand inside "$DEBUG_WT" only when the repro needs workspace deps.
+    ```
+    Then set `<DIR>="$DEBUG_WT"` and remember `DISPOSABLE_WT="$DEBUG_WT"` for Step 5 teardown.
+  - **Uncommitted edits on main or static analysis:** if the bug depends on uncommitted edits in `mainCheckout`, or static analysis suffices, either move/commit the edits onto a topic worktree first or run Codex with `-s read-only` against `mainCheckout` (pasting `git diff` / your own local repro output into `SYMPTOM`).
 
-Record `<DIR>` (absolute), and note the pre-run `git -C <DIR> status --porcelain` for Step 5's cleanliness check.
+Record `<DIR>` (absolute), and capture the pre-run tree snapshot (`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$RUN_DIR/tree-before.txt"`) right before launching Codex in Step 4.
 
 ### 2. Gather the bug context (the crafted part)
 
@@ -66,10 +83,10 @@ Build these pieces for the prompt template. Take what the user gave; fill gaps w
 - Ask the user which models to use if they haven't named them — model availability depends on their codex provider config (`~/.codex/config.toml`); do not hardcode or guess model names.
 - One background `codex exec` per model, identical prompt, per-model output file. 2–3 models is the sweet spot; they run concurrently and independently.
 
-**Sandbox.** Base invocation is `-s workspace-write` so Codex can run tests/builds (they write `bin/obj`, node caches, etc.). Opt-ins:
+**Sandbox.** Base invocation is `-s workspace-write` (only against a non-main worktree or disposable `$DEBUG_WT` — never against `cfg.repo.mainCheckout`) so Codex can run tests/builds (they write `bin/obj`, node caches, etc.). Opt-ins:
 
 - **Network:** needed when the repro reaches a local service or restores packages. Check `~/.codex/config.toml` for `[sandbox_workspace_write] network_access = true`; when it is absent, add `-c sandbox_workspace_write.network_access=true`. Before a repro that touches a shared resource (a shared database, a tunnel), read `cfg.shared.rules` and put the ones that apply into the prompt.
-- If the repro can't work sandboxed at all (Docker, simulators, real devices), don't escalate to `danger-full-access` — run the repro yourself, paste its output into SYMPTOM, and let Codex analyze statically.
+- If analyzing `cfg.repo.mainCheckout` directly, or if the repro can't work sandboxed at all (Docker, simulators, real devices), don't escalate to `danger-full-access` and don't run `workspace-write` on `mainCheckout` — run the repro yourself, paste its output into SYMPTOM, and run Codex with `-s read-only`.
 
 ### 4. Launch Codex in the background (report-only)
 
@@ -116,15 +133,18 @@ PROMPT
 
 Tell the user what was launched (which models, which checkout, output paths) and that results will surface when ready — then yield the foreground.
 
-### 5. On completion: verify the tree is clean
+### 5. On completion: verify the tree is clean and tear down any disposable worktree
 
-Codex had write access; the prompt orders it to revert any instrumentation, but verify against the pre-run status from Step 1:
+Codex had write access (in a non-main worktree or disposable `$DEBUG_WT`); the prompt orders it to revert any instrumentation, so verify against the pre-run snapshot from Step 1/4:
 
 ```bash
-git -C "<DIR>" status --porcelain
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$RUN_DIR/tree-after.txt"
+diff -u "$RUN_DIR/tree-before.txt" "$RUN_DIR/tree-after.txt"
 ```
 
-If Codex left edits behind, show the user the diff and revert the leftovers (`git checkout -- <files>`, remove untracked debris) — its edits are never the deliverable. With multiple runs against the same `<DIR>`, do this once after the last one finishes. If an output file is empty, read that run's `$LOG` before concluding anything: `UserPromptSubmit Blocked` → a stale project hook in `.codex/hooks.json`; `code-mode host is disabled` → someone passed `features.code_mode_host=false`; tool calls and narrative but no report → it hit the cap while working (harvest the partial diagnosis from `$LOG`, see `peer-review-code/backends.md`'s capped-run triage). Never report "nothing found".
+If Codex left edits or new untracked files behind, show the user the diff and revert the leftovers (`git -C "$DIR" checkout -- <files>`, remove untracked debris) — its edits are never the deliverable. With multiple runs against the same `<DIR>`, do this once after the last one finishes. If an output file is empty, read that run's `$LOG` before concluding anything: `UserPromptSubmit Blocked` → a stale project hook in `.codex/hooks.json`; `code-mode host is disabled` → someone passed `features.code_mode_host=false`; tool calls and narrative but no report → it hit the cap while working (harvest the partial diagnosis from `$LOG`, see `peer-review-code/backends.md`'s capped-run triage). Never report "nothing found".
+
+If you created a disposable `$DEBUG_WT` in Step 1: once `diff -u` is clean (or leftovers are intentionally reverted), check ignored build outputs with `qstack worktree-leftovers "$DEBUG_WT"`, unlink any Step 2 symlinks and clean ignored files (`git -C "$DEBUG_WT" clean -fdX` per `qstack:git-worktree` Step 4a–4b), then remove it with `git worktree remove "$DEBUG_WT"` (never `--force`; report if anything unexpected prevents safe removal).
 
 > Multi-model caveat: parallel runs share the same working tree. That's fine for read/analyze and for repros that only write build artifacts, but if the repro itself mutates tracked files, run models sequentially or accept the noise — don't create extra worktrees just for this unless the user asks.
 

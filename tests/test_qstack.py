@@ -348,6 +348,77 @@ class QstackTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("FAIL  reviewers.default: unknown reviewer backend 'bogus'", out.stdout)
 
+    def test_plugin_version_matches_readme(self):
+        plugin = json.loads(read(os.path.join(ROOT, ".claude-plugin", "plugin.json")))
+        ver = plugin["version"]
+        readme = read(os.path.join(ROOT, "README.md"))
+        self.assertIn(f"**Status:** `v{ver}`", readme)
+        self.assertIn(f"- **`v{ver}`", readme)
+
+    def test_tree_snapshot_detects_double_edit_staged_and_untracked_nested(self):
+        self.write(".claude/qstack.json", {"version": 1})
+        self.write("tracked.txt", {"v": 1})
+        subprocess.run(["git", "add", "tracked.txt", ".claude/qstack.json"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "-m", "init"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+        )
+        # Pre-existing dirty working tree: tracked.txt is already M, untracked_dir/ is already ??.
+        with open(os.path.join(self.repo, "tracked.txt"), "w", encoding="utf-8") as fh:
+            fh.write("dirty-1\n")
+        nested_dir = os.path.join(self.repo, "untracked_dir")
+        os.makedirs(nested_dir, exist_ok=True)
+        with open(os.path.join(nested_dir, "first.txt"), "w", encoding="utf-8") as fh:
+            fh.write("first-v1\n")
+
+        def snap():
+            res = run(["tree-snapshot", self.repo], self.repo, self.home)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return res.stdout
+
+        baseline = snap()
+
+        # (a) Re-editing an already-M file keeps porcelain status M, but changes tree-snapshot.
+        with open(os.path.join(self.repo, "tracked.txt"), "w", encoding="utf-8") as fh:
+            fh.write("dirty-2\n")
+        self.assertNotEqual(snap(), baseline)
+        with open(os.path.join(self.repo, "tracked.txt"), "w", encoding="utf-8") as fh:
+            fh.write("dirty-1\n")
+        self.assertEqual(snap(), baseline)
+
+        # (b) Staging a change changes tree-snapshot; unstaging restores it.
+        subprocess.run(["git", "add", "tracked.txt"], cwd=self.repo, check=True, capture_output=True)
+        self.assertNotEqual(snap(), baseline)
+        subprocess.run(["git", "reset", "-q", "HEAD", "tracked.txt"], cwd=self.repo, check=True, capture_output=True)
+        self.assertEqual(snap(), baseline)
+
+        # (c) Adding a file inside an already-untracked directory changes tree-snapshot.
+        second = os.path.join(nested_dir, "second.txt")
+        with open(second, "w", encoding="utf-8") as fh:
+            fh.write("new\n")
+        self.assertNotEqual(snap(), baseline)
+        os.unlink(second)
+        self.assertEqual(snap(), baseline)
+
+        # (d) Modifying an existing untracked file changes tree-snapshot.
+        with open(os.path.join(nested_dir, "first.txt"), "w", encoding="utf-8") as fh:
+            fh.write("first-v2\n")
+        self.assertNotEqual(snap(), baseline)
+
+    def test_doctor_validates_high_risk_paths_and_warns_without_self_approval(self):
+        env = {"PATH": self._make_fake_bin("codex", "gh") + os.pathsep + "/usr/bin:/bin"}
+        self.write(".claude/qstack.json", {"version": 1, "merge": {"highRiskPaths": ["["]}})
+        out = run(["doctor"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FAIL  merge.highRiskPaths:", out.stdout)
+
+        self.write(".claude/qstack.json", {"version": 1, "merge": {"highRiskPaths": ["^\\.github/"]}})
+        out = run(["doctor"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("WARN  merge.highRiskPaths is set but merge.selfApproval is null", out.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -85,6 +85,10 @@
       {
         "paths": "apps/mobile/**",
         "command": "pnpm --filter mobile lint"
+      },
+      {
+        "paths": "apps/warehouse/**",
+        "command": "pnpm --filter warehouse lint"
       }
     ],
     "scopeSource": "commitlint.config.cjs",
@@ -138,7 +142,7 @@
       }
     ],
     "notes": [
-      "Never run web's Biome on `apps/mobile/**`: the mobile apps have their own toolchain.",
+      "Root Biome formats web, mobile, warehouse and shared packages (matching root lint-staged); each app runs its own oxlint/typecheck script (`pnpm lint:web`, `pnpm lint:mobile`, `pnpm lint:warehouse`).",
       "Release units (`release.config.json`): scopes `web`, `api`, `worker`, `docs`, `infra`, `db` drive the app unit (tag prefix `v`); `mobile` drives mobile-ios and mobile-android (`ios-v`, `android-v`); `warehouse-app` drives warehouse-ios and warehouse-android (`warehouse-ios-v`, `warehouse-android-v`); `release`, `deps`, `azure`, `iot`, `telemetry`, `ci` belong to no unit.",
       "A commit's scope is also how a requirement's delivery state is computed (`scripts/lib/requirements-delivery.mjs`): a change to `apps/warehouse/**` committed as `chore(mobile)` is invisible to the warehouse units. A change that touches two apps is split into one commit per app, each with its own scope.",
       "Backend code under `apps/api/**` takes scope `api` even when it belongs to the telemetry programme: it deploys in the api image and should drive the app version.",
@@ -182,6 +186,21 @@
         "name": "Web",
         "paths": "apps/web/**",
         "command": "pnpm --filter web exec vitest run <path/to/file.test.tsx>"
+      },
+      {
+        "name": "Mobile",
+        "paths": "apps/mobile/**",
+        "command": "pnpm --filter mobile exec vitest run <path/to/file.test.tsx>"
+      },
+      {
+        "name": "Warehouse",
+        "paths": "apps/warehouse/**",
+        "command": "pnpm --filter warehouse exec vitest run <path/to/file.test.tsx>"
+      },
+      {
+        "name": "Scripts",
+        "paths": "scripts/**",
+        "command": "node --test scripts/__tests__/<file>.test.mjs"
       }
     ],
     "gates": [
@@ -194,6 +213,11 @@
         "name": "Mobile lint and typecheck",
         "paths": "apps/mobile/**",
         "command": "pnpm lint:mobile && pnpm typecheck:mobile"
+      },
+      {
+        "name": "Warehouse lint and typecheck",
+        "paths": "apps/warehouse/**",
+        "command": "pnpm lint:warehouse && pnpm typecheck:warehouse"
       },
       {
         "name": "Biome",
@@ -233,6 +257,20 @@
       "^CODING_STANDARDS\\.md$",
       "^docs/(agents|standards)/"
     ],
+    "highRiskPaths": [
+      "^\\.github/",
+      "^scripts/ci/",
+      "^scripts/release\\.mjs$",
+      "^scripts/lib/release-config\\.mjs$",
+      "^release\\.config\\.json$",
+      "^scripts/requirements-index-ci\\.sh$",
+      "^scripts/lib/github-signed-commit\\.mjs$",
+      "^scripts/aca-migration-gate\\.sh$",
+      "^scripts/deploy-rollback\\.sh$",
+      "^infra/azure/modules/db-migration-job\\.bicep$",
+      "^commitlint\\.config\\.cjs$",
+      "^docs/security/isms/change-control-reviews/"
+    ],
     "notes": [
       "Never `gh pr merge --auto`: auto-merge is disabled at the repository level (`allow_auto_merge: false`), so `--auto` fails outright; `main` enforces `deletion` and `non_fast_forward` via ruleset `#27960970` (`bypass_actors: []`), with no required status checks yet (pending ADR-018), so checks must still be watched explicitly before merging.",
       "`--merge` only; squash is disabled on this repository.",
@@ -240,7 +278,8 @@
     ],
     "selfApproval": {
       "heading": "## High-risk self-approval",
-      "ciLinePrefix": "- **CI result:**"
+      "ciLinePrefix": "- **CI result:**",
+      "statementLinePrefix": "- **Author's statement:**"
     }
   },
   "shared": {

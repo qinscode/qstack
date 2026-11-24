@@ -70,8 +70,8 @@ for the developer at the end of the report:
   holding path, rename sources included. Exit 2 means no files were listed: treat it as held.
 - the developer asked for review first;
 - the branch carries commits the developer has not seen;
-- the PR is high-risk under the project's change policy and lacks the developer's own statement.
+- the PR is high-risk under the project's change policy (including migration-only high-risk triggers not listed in `merge.highRiskPaths`) and lacks the developer's own statement.
 
-`qstack merge-watch` enforces the first hold, the switch and the team cap itself: it prints
-`GREEN … - not merged: <why>` instead of merging. The other three are yours to notice: pass
+`qstack merge-watch` enforces `merge.holdPaths`, `merge.highRiskPaths` / `merge.selfApproval.statementLinePrefix`, the switch, and the team cap itself: it prints
+`GREEN … - not merged: <why>` instead of merging. For the remaining cases (review requested first, unseen commits, or a migration-only high-risk PR missing its self-approval section), pass
 `--no-merge` when one applies. Say which condition held the PR and wait.

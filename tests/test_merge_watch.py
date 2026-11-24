@@ -13,6 +13,15 @@ QSTACK = os.path.join(ROOT, "bin", "qstack")
 GREEN = [{"name": "ci/anchor", "bucket": "pass", "link": "u1"}, {"name": "build", "bucket": "pass", "link": "u2"},
          {"name": "docs", "bucket": "skipping", "link": "u3"}]
 RECORD = {"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**"}
+RECORD_WITH_STATEMENT = {
+    "heading": "## High-risk self-approval",
+    "ciLinePrefix": "- **CI result:**",
+    "statementLinePrefix": "- **Author's statement:**",
+}
+HIGH_RISK_TEAM = {
+    "highRiskPaths": ["^\\.github/", "^scripts/ci/"],
+    "selfApproval": RECORD_WITH_STATEMENT,
+}
 
 
 class MergeWatchTest(unittest.TestCase):
@@ -176,6 +185,75 @@ class MergeWatchTest(unittest.TestCase):
         out = self.watch({"checks": GREEN, "mergeFails": True})
         self.assertEqual(out.returncode, 1)
         self.assertIn("NOT MERGED - `gh pr merge` failed: merge refused", out.stdout)
+
+    def test_high_risk_path_without_self_approval_section_holds(self):
+        for body in (
+            "## Summary\nordinary change\n",
+            "## Summary\n<!--\n## High-risk self-approval\n- **CI result:** pending\n- **Author's statement:** ok\n-->\n",
+        ):
+            out = self.watch({"checks": GREEN, "files": [".github/workflows/ci.yml"], "body": body}, team=HIGH_RISK_TEAM)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("GREEN", out.stdout)
+            self.assertIn("without a '## High-risk self-approval' self-approval record", out.stdout)
+            self.assertEqual(self.merge_calls(), [])
+            self.assertFalse(os.path.exists(self.scenario + ".body"))
+
+    def test_high_risk_path_with_missing_empty_or_pending_statement_holds(self):
+        bad_bodies = (
+            "## High-risk self-approval\n- **Trigger:** .github/**\n- **CI result:** pending\n",
+            "## High-risk self-approval\n- **CI result:** pending\n- **Author's statement:**   \n",
+            "## High-risk self-approval\n- **CI result:** pending\n- **Author's statement:** _pending_\n",
+            "## High-risk self-approval\n- **CI result:** pending\n- **Author's statement:** <insert statement>\n",
+            "## High-risk self-approval\n- **CI result:** pending\n- **Author's statement:** [TBD]\n",
+            "## High-risk self-approval\n- **CI result:** pending\n- **Author's statement:** that the change is approved to merge. The author writes or confirms it; an agent never writes it on its own (§6.5)\n",
+        )
+        for body in bad_bodies:
+            out = self.watch({"checks": GREEN, "files": [".github/workflows/ci.yml"], "body": body}, team=HIGH_RISK_TEAM)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("GREEN", out.stdout)
+            self.assertIn("missing a non-empty '- **Author's statement:**' author statement", out.stdout)
+            self.assertEqual(self.merge_calls(), [])
+            self.assertFalse(os.path.exists(self.scenario + ".body"))
+
+    def test_high_risk_path_with_valid_self_approval_fills_ci_and_merges(self):
+        body = (
+            "## Summary\nCI update\n\n"
+            "## High-risk self-approval\n"
+            "- **Trigger:** .github/**\n"
+            "- **CI result:** pending\n"
+            "- **Author's statement:** Approved to merge. — Jack\n"
+        )
+        out = self.watch({"checks": GREEN, "files": [".github/workflows/ci.yml"], "body": body}, team=HIGH_RISK_TEAM)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("MERGED", out.stdout)
+        with open(self.scenario + ".body", encoding="utf-8") as fh:
+            edited = fh.read()
+        self.assertIn("- **CI result:** every check pass or skipping", edited)
+        self.assertEqual(len(self.merge_calls()), 1)
+
+    def test_self_approval_with_empty_statement_holds_even_without_high_risk_path(self):
+        body = (
+            "## High-risk self-approval\n"
+            "- **Trigger:** destructive migration\n"
+            "- **CI result:** pending\n"
+            "- **Author's statement:** \n"
+        )
+        out = self.watch({"checks": GREEN, "files": ["apps/api/Migrations/001.cs"], "body": body}, team=HIGH_RISK_TEAM)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("GREEN", out.stdout)
+        self.assertIn("missing a non-empty '- **Author's statement:**' author statement", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+        self.assertFalse(os.path.exists(self.scenario + ".body"))
+
+    def test_high_risk_path_without_self_approval_config_holds(self):
+        out = self.watch(
+            {"checks": GREEN, "files": [".github/workflows/ci.yml"]},
+            team={"highRiskPaths": ["^\\.github/"], "selfApproval": None},
+        )
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("GREEN", out.stdout)
+        self.assertIn("merge.selfApproval is not configured", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
 
 
 class SprintNameTest(unittest.TestCase):

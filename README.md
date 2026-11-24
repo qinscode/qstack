@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.4.0` (2026-11-24) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.6.0` (2026-11-24) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -294,8 +294,8 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `ship.skill`, `ship.prTemplate`, `ship.issueTemplatesDir` | Ship skill (`qstack:git-commit` or custom), PR template, and issue templates directory. | `"qstack:git-commit"` |
 | `tests.targeted`, `tests.gates`, `tests.never`, `tests.wholeProjectWhen` | Targeted test commands, cheap lint/typecheck gates, forbidden whole-repo commands, and exceptions. Rendered into worker rules. | see [`examples/dust-iq/qstack.json`](examples/dust-iq/qstack.json) |
 | `merge.method`, `merge.anchorCheck`, `merge.agentMerge` | `merge`/`squash`/`rebase`; CI check that must register before green; `allowed` or `never`. | `"merge"`, `"semgrep/ci"`, `"allowed"` |
-| `merge.holdPaths` | Python regexes for paths the agent never merges unreviewed (rename sources included). | `["^\\.claude/", "^\\.agents/", "(^|/)(AGENTS\|CLAUDE)\\.md$"]` |
-| `merge.selfApproval`, `merge.notes` | Optional `{heading, ciLinePrefix}` filled by `merge-watch` before merge; repo merge rules. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**"}` |
+| `merge.holdPaths`, `merge.highRiskPaths` | Python regexes for paths held unconditionally vs paths requiring a populated `merge.selfApproval` record before merge (rename sources included). | `["^\\.claude/", "^\\.agents/"]`, `["^\\.github/"]` |
+| `merge.selfApproval`, `merge.notes` | Optional `{heading, ciLinePrefix, statementLinePrefix}` filled & verified by `merge-watch`; repo merge rules. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**", "statementLinePrefix": "- **Author's statement:**"}` |
 | `shared.rules` | Shared-resource safety rules (shared test DB, read-only prod) rendered into every subagent's worker rules. | `"Production is read-only."` |
 
 ### Personal sections
@@ -346,12 +346,13 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack worker-rules [--print]` | Render `<git common dir>/qstack/worker-rules.md` for subagents and print its path. | `0` ok, `1` not in git |
 | `qstack session-context` | Print compact SessionStart rules (empty outside opted-in repos). | `0` |
 | `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
-| `qstack merge-watch <pr> [--no-merge] [--approved]` | Wait for anchor + all checks, enforce holds/autonomy, fill self-approval CI line, merge. | `0` merged or green-held, `1` not green/failed |
+| `qstack merge-watch <pr> [--no-merge] [--approved]` | Wait for anchor + all checks, enforce holds/high-risk self-approval/autonomy, fill self-approval CI line, merge. | `0` merged or green-held, `1` not green/failed |
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
 | `qstack reviewers [--select <spec>[,...]] [--large] [--json]` | Resolve configured or ad-hoc peer reviewers (`codex`, `antigravity`, `<backend>:<model>`) and check CLI availability. | `0` ok, `1` unavailable/disabled, `2` invalid spec |
 | `qstack sprint-name [--date YYYY-MM-DD]` | Print today's (or given date's) Sprint name from `board.sprint`. | `0` ok, `1` unconfigured |
+| `qstack tree-snapshot [path]` | Print a SHA-256 snapshot of staged/unstaged diffs and untracked files for pre/post clean-tree verification. | `0` ok, `2` error |
 | `qstack worktree-leftovers <path>` | List ignored files in a worktree not covered by `regenerable`, `linked`, or `copied`. | `0` clean, `1` leftovers, `2` error |
 
 ---
@@ -364,8 +365,8 @@ Every destructive or external action is guarded in tested code (`tests/test_merg
 1. **Refuses `CONFLICTING` PRs before watching** (GitHub dispatches no `pull_request` workflows on conflicts, so fast webhook checks would otherwise look green).
 2. **Waits up to 5 minutes for `merge.anchorCheck`** to register before evaluating greenness.
 3. **Never trusts `gh pr checks --watch`'s exit code** (which exits `0` on cancelled checks); gates strictly on every check bucket being `pass` or `skipping`.
-4. **Enforces holds mechanically:** checks `autonomy.mergeOnGreen` / `--approved`, `merge.agentMerge`, and `merge.holdPaths` across all changed files including rename sources (empty file list = held).
-5. **Completes high-risk self-approval CI lines** before merging (refuses if the record lacks its CI line).
+4. **Enforces holds mechanically:** checks `autonomy.mergeOnGreen` / `--approved`, `merge.agentMerge`, `merge.holdPaths`, and `merge.highRiskPaths` across all changed files including rename sources (empty file list = held).
+5. **Enforces & completes high-risk self-approval:** refuses to merge a PR touching `merge.highRiskPaths` without a non-commented `merge.selfApproval.heading` section or with a missing/placeholder `statementLinePrefix` statement, and writes the `ciLinePrefix` result before merging (refusing if the CI line is missing).
 6. **Merges with `--<merge.method> --delete-branch`, never `--auto`.** Distinguishes local worktree branch-cleanup errors from failed merges so it never retries a landed merge.
 
 ### `board-sync`
@@ -410,7 +411,7 @@ A project that keeps its own task or ship skill sets `task.skill` or `ship.skill
 ```text
 qstack/
 ├── .claude-plugin/
-│   ├── plugin.json             # Plugin manifest (v0.5.0, MIT, zero external deps)
+│   ├── plugin.json             # Plugin manifest (v0.6.0, MIT, zero external deps)
 │   └── marketplace.json        # Marketplace metadata
 ├── bin/
 │   └── qstack                  # Python 3.9+ stdlib CLI
@@ -458,6 +459,7 @@ claude plugin validate .
 
 ## Release history
 
+- **`v0.6.0` (2026-11-24)** — Enforced `merge.highRiskPaths` and populated `merge.selfApproval.statementLinePrefix` in `merge-watch` (plus `doctor` validation and `try/finally` temp-file cleanup); added deterministic `qstack tree-snapshot` and wired it into `peer-review-code`, `peer-review-prd`, and `codex-debug`; isolated `codex-debug` from `mainCheckout` via disposable detached worktrees; added GitHub Actions CI (`.github/workflows/ci.yml` on Python 3.9 & 3.12); aligned `README.md` and `examples/dust-iq/qstack.json`.
 - **`v0.5.0` (2026-11-24)** — Multi-model peer review: renamed `codex-review-code` / `codex-review-prd` to `peer-review-code` / `peer-review-prd` with configurable multi-backend dispatch (`codex`, `antigravity` via `agy`, or parallel multi-model runs with consensus/disagreement synthesis); added `reviewers.default` & `reviewers.antigravity` config, `qstack reviewers` CLI, shared `backends.md` (with pre/post clean-tree verification for non-read-only sandboxes), and updated `qstack doctor`.
 - **`v0.4.1` (2026-11-24)** — Hardened `merge-watch` to pin `headRefOid` before and after checks and pass `--match-head-commit <sha>` to `gh pr merge` (preventing concurrent-push races); fixed `worktree-leftovers` to expand git-collapsed ignored directories containing allowlisted `linked`/`copied` files; restored `disable-model-invocation: true` + `agents/openai.yaml` metadata across absorbed skills; removed broken `dotnet format` entry from `examples/dust-iq/qstack.json`.
 - **`v0.4.0` (2026-11-24)** — Self-contained release: absorbed 14 engineering skills (`grilling`, `domain-modeling`, `to-spec`, `to-tickets`, `tdd`, `code-review`, `pr`, `implement-spec`, `triage`, `wayfinder`, `diagnosing-bugs`, `research`, `codebase-design`, `handoff`) natively wired to `.claude/qstack.json`; removed `qstack resolve`, `readThrough`, and the external `mattpocock-skills` dependency; added MIT `LICENSE`.

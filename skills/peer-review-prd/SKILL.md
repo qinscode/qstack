@@ -74,9 +74,9 @@ If a document is genuinely solid, say so briefly rather than inventing issues. D
 ```
 
 3. **Large doc set (> ~30 KB)?** Append the **budget paragraph** from [../peer-review-code/backends.md](../peer-review-code/backends.md) → Section 6 from the start, naming the riskiest claims to verify first.
-4. **Pre-run clean-tree snapshot** whenever any selected reviewer has `readOnlySandbox: false` (`antigravity`): record `git -C "<DIR>" status --porcelain`.
+4. **Pre-run tree snapshot** whenever any selected reviewer has `readOnlySandbox: false` (`antigravity`): record `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-before-$TS.txt"`.
 5. **Launch every selected reviewer in parallel in the background** using the exact per-backend command from [../peer-review-code/backends.md](../peer-review-code/backends.md) → Section 4 (`KIND="spec-review"`). Follow Section 5 (never `sleep`-poll) and Section 6 (capped-run triage if any `$OUT` is empty).
-6. **Post-run clean-tree check** for any `readOnlySandbox: false` reviewer: confirm no files were edited or created; revert any accidental changes immediately before Step 4.
+6. **Post-run tree verification** for any `readOnlySandbox: false` reviewer: run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-after-$TS.txt" && diff -u "$OUTDIR/tree-before-$TS.txt" "$OUTDIR/tree-after-$TS.txt"`; revert any accidental edits or new files immediately before Step 4.
 
 ### 4. Reconcile, verify, and fix
 
