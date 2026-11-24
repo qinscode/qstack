@@ -83,10 +83,6 @@
         "command": "pnpm --filter web lint:fix"
       },
       {
-        "paths": "apps/api/**",
-        "command": "dotnet format"
-      },
-      {
         "paths": "apps/mobile/**",
         "command": "pnpm --filter mobile lint"
       }
@@ -205,6 +201,10 @@
       }
     ],
     "never": [
+      {
+        "command": "dotnet format",
+        "why": "not a gate for this repo: fails from repo root and reports bogus IDE1006 on 861 files solution-wide (see .claude/rules-detail/dotnet_format_is_not_a_gate.md); dotnet build is the C# gate"
+      },
       {
         "command": "dotnet test DustMonitor.sln",
         "why": "or a bare `dotnet test` in apps/api: the whole solution; CI runs it"

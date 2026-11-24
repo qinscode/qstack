@@ -456,6 +456,7 @@ claude plugin validate .
 
 ## Release history
 
+- **`v0.4.1` (2026-11-24)** — Hardened `merge-watch` to pin `headRefOid` before and after checks and pass `--match-head-commit <sha>` to `gh pr merge` (preventing concurrent-push races); fixed `worktree-leftovers` to expand git-collapsed ignored directories containing allowlisted `linked`/`copied` files; restored `disable-model-invocation: true` + `agents/openai.yaml` metadata across absorbed skills; removed broken `dotnet format` entry from `examples/dust-iq/qstack.json`.
 - **`v0.4.0` (2026-11-24)** — Self-contained release: absorbed 14 engineering skills (`grilling`, `domain-modeling`, `to-spec`, `to-tickets`, `tdd`, `code-review`, `pr`, `implement-spec`, `triage`, `wayfinder`, `diagnosing-bugs`, `research`, `codebase-design`, `handoff`) natively wired to `.claude/qstack.json`; removed `qstack resolve`, `readThrough`, and the external `mattpocock-skills` dependency; added MIT `LICENSE`.
 - **`v0.3.0` (2026-11-24)** — Added deterministic `board-sync`, `pull-main`, and `task` (`list`/`start`/`status`/`note`/`done`) CLIs with full unit test coverage against real temporary git repos; hardened `merge.holdPaths` with `.agents/`; added `.claude/worktrees/` desktop-session protection to `git-worktree`.
 - **`v0.2.0` (2026-11-19)** — Added `git-commit`, `task`, `git-worktree` skills, `qstack merge-watch`, `sprint-name`, `worktree-leftovers`, and worktree fallback to main checkout config.

@@ -438,17 +438,84 @@ def classify_ignored(path, worktree_cfg):
     return None
 
 
+def _dir_may_contain_allowed(dir_path, worktree_cfg):
+    """True when at least one linked/copied pattern could match a path inside dir_path."""
+    dparts = dir_path.rstrip("/").split("/")
+    for entry in (*worktree_cfg["linked"], *worktree_cfg["copied"]):
+        eparts = entry.rstrip("/").split("/")
+        if "**" in eparts[: len(dparts) + 1]:
+            return True
+        if len(eparts) > len(dparts) and all(
+            fnmatch.fnmatchcase(dp, ep) for dp, ep in zip(dparts, eparts)
+        ):
+            return True
+    return False
+
+
 def cmd_worktree_leftovers(cfg, args):
     """Exit 0: every ignored file is regenerable, a link or a copy. Exit 1: leftovers printed."""
     if len(args) != 1:
         print("usage: qstack worktree-leftovers <worktree-path>", file=sys.stderr)
         return 2
-    status = git("status", "--porcelain", "--ignored=matching", cwd=args[0])
-    if status is None:
+    out = run_cmd(["git", "status", "--porcelain", "-z", "--ignored=matching"], cwd=args[0])
+    if out.returncode != 0:
         print(f"qstack: {args[0]} is not a git worktree", file=sys.stderr)
         return 2
-    ignored = [line[3:].strip('"') for line in status.splitlines() if line.startswith("!! ")]
-    leftovers = [p for p in ignored if classify_ignored(p, cfg.data["worktree"]) is None]
+    tokens = out.stdout.split("\x00")
+    ignored = []
+    idx = 0
+    while idx < len(tokens):
+        entry = tokens[idx]
+        if not entry:
+            idx += 1
+            continue
+        code = entry[:2]
+        if code == "!!":
+            ignored.append(entry[3:])
+        idx += 2 if code[0] in ("R", "C") or code[1] in ("R", "C") else 1
+
+    wt_cfg = cfg.data["worktree"]
+    wt_root = os.path.realpath(args[0])
+    leftovers = []
+    for p in ignored:
+        if classify_ignored(p, wt_cfg) is not None:
+            continue
+        if p.endswith("/") and _dir_may_contain_allowed(p, wt_cfg):
+            full_dir = os.path.join(wt_root, p.rstrip("/"))
+            if os.path.isdir(full_dir) and not os.path.islink(full_dir):
+                dir_leftovers = []
+                found_any = False
+                for cur_root, dirnames, filenames in os.walk(full_dir, followlinks=False):
+                    rel_root = os.path.relpath(cur_root, wt_root).replace(os.sep, "/")
+                    kept_dirs = []
+                    for dname in sorted(dirnames):
+                        rel_d = f"{rel_root}/{dname}"
+                        d_full = os.path.join(cur_root, dname)
+                        if classify_ignored(rel_d, wt_cfg) is not None:
+                            found_any = True
+                            continue
+                        if os.path.islink(d_full):
+                            found_any = True
+                            dir_leftovers.append(rel_d)
+                            continue
+                        if _dir_may_contain_allowed(rel_d + "/", wt_cfg):
+                            kept_dirs.append(dname)
+                        else:
+                            found_any = True
+                            dir_leftovers.append(rel_d + "/")
+                    dirnames[:] = kept_dirs
+                    for fname in sorted(filenames):
+                        found_any = True
+                        rel_f = f"{rel_root}/{fname}"
+                        if classify_ignored(rel_f, wt_cfg) is None:
+                            dir_leftovers.append(rel_f)
+                if not found_any:
+                    leftovers.append(p)
+                else:
+                    leftovers.extend(dir_leftovers)
+                continue
+        leftovers.append(p)
+
     for path in leftovers:
         print(path)
     if not leftovers:
@@ -513,10 +580,11 @@ def cmd_merge_watch(cfg, args):
     anchor = merge_cfg.get("anchorCheck")
 
     # 1. A conflicting PR dispatches no pull_request workflow, so only webhook checks would ever
-    #    show and it would look green. Refuse before watching.
+    #    show and it would look green. Refuse before watching. Also pin headRefOid so a concurrent
+    #    push after checks start cannot sneak an unverified commit into the merge.
     view = None
     for _ in range(10):
-        view = gh_json(["pr", "view", n, "--json", "mergeable,mergeStateStatus,state"])
+        view = gh_json(["pr", "view", n, "--json", "mergeable,mergeStateStatus,state,headRefOid"])
         if view is None:
             print("NOT MERGED - could not read the PR (gh failed; check `gh auth status`)")
             return 1
@@ -532,6 +600,10 @@ def cmd_merge_watch(cfg, args):
         return 1
     if view.get("mergeable") == "UNKNOWN":
         print("NOT MERGED - GitHub still reports mergeable=UNKNOWN after 5 minutes")
+        return 1
+    head_oid = (view.get("headRefOid") or "").strip()
+    if not head_oid:
+        print("NOT MERGED - could not determine the PR's head commit SHA")
         return 1
 
     def checks():
@@ -573,6 +645,16 @@ def cmd_merge_watch(cfg, args):
             print(f"{c.get('bucket')}\t{c.get('name')}\t{c.get('link')}")
         return 1
 
+    # 4b. Re-verify head SHA did not move while watching checks (catches concurrent pushes before
+    #     editing any self-approval body or attempting the merge).
+    latest_head = ((gh_json(["pr", "view", n, "--json", "headRefOid"]) or {}).get("headRefOid") or "").strip()
+    if not latest_head:
+        print("NOT MERGED - could not re-verify the PR's head commit SHA after checks settled")
+        return 1
+    if latest_head != head_oid:
+        print(f"NOT MERGED - PR head changed while watching checks ({head_oid} -> {latest_head}); re-run merge-watch")
+        return 1
+
     # 5. Green. Merge only when the configuration and the holds allow it.
     reasons = []
     if "--no-merge" in flags:
@@ -612,7 +694,12 @@ def cmd_merge_watch(cfg, args):
                 return 1
 
     # 7. Merge. Never --auto: without required status checks on the target branch it merges at once with checks pending.
-    merged = subprocess.run(["gh", "pr", "merge", n, f"--{merge_cfg['method']}", "--delete-branch"], capture_output=True, text=True)
+    #    Pin --match-head-commit so a concurrent push between check verification and merge is rejected atomically by GitHub.
+    merged = subprocess.run(
+        ["gh", "pr", "merge", n, f"--{merge_cfg['method']}", "--delete-branch", "--match-head-commit", head_oid],
+        capture_output=True,
+        text=True,
+    )
     after = gh_json(["pr", "view", n, "--json", "state,mergeCommit"]) or {}
     if after.get("state") == "MERGED":
         print(f"MERGED {(after.get('mergeCommit') or {}).get('oid', '')} ({tally})")

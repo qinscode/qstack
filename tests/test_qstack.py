@@ -214,6 +214,29 @@ class QstackTest(unittest.TestCase):
         os.rmdir(os.path.join(self.repo, "notes"))
         self.assertEqual(run(["worktree-leftovers", self.repo], self.repo, self.home).returncode, 0)
 
+    def test_worktree_leftovers_expands_ignored_dir_with_allowlisted_copied_file(self):
+        self.write(".claude/qstack.json", {"worktree": {
+            "linked": ["CLAUDE.local.md"],
+            "copied": [".agents/rules/claude-local.md", "apps/*/.env.local"],
+            "regenerable": ["node_modules", ".DS_Store"],
+        }})
+        with open(os.path.join(self.repo, ".gitignore"), "w", encoding="utf-8") as fh:
+            fh.write(".agents/\n")
+        allowed = os.path.join(self.repo, ".agents", "rules", "claude-local.md")
+        os.makedirs(os.path.dirname(allowed), exist_ok=True)
+        with open(allowed, "w", encoding="utf-8") as fh:
+            fh.write("local rules\n")
+        # Git collapses `.agents/` to a single ignored dir entry; it contains only the allowlisted file.
+        ok = run(["worktree-leftovers", self.repo], self.repo, self.home)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        # Adding an unallowlisted sibling file inside `.agents/rules/` must still be caught.
+        extra = os.path.join(self.repo, ".agents", "rules", "extra.md")
+        with open(extra, "w", encoding="utf-8") as fh:
+            fh.write("unexpected\n")
+        bad = run(["worktree-leftovers", self.repo], self.repo, self.home)
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertEqual(bad.stdout.split(), [".agents/rules/extra.md"])
+
     def test_init_never_overwrites(self):
         self.assertEqual(run(["init"], self.repo, self.home).returncode, 0)
         starter = json.loads(read(os.path.join(self.repo, ".claude", "qstack.json")))

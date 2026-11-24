@@ -50,7 +50,14 @@ elif args[:2] == ["pr", "view"]:
     if scenario.get("strictRepo"):
         enforce_repo()
     if fields().startswith("mergeable"):
-        print(json.dumps(scenario.get("view", {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "state": "OPEN"})))
+        default_view = {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "state": "OPEN", "headRefOid": "deadbeef1111"}
+        view = dict(default_view)
+        view.update(scenario.get("view") or {})
+        print(json.dumps(view))
+    elif fields() == "headRefOid":
+        base_head = (scenario.get("view") or {}).get("headRefOid", "deadbeef1111")
+        head = scenario.get("headAfterChecks", base_head)
+        print(json.dumps({"headRefOid": head} if head is not None else {}))
     elif fields() == "body":
         print(json.dumps({"body": scenario.get("body", "")}))
     elif fields().startswith("state"):
@@ -78,6 +85,12 @@ elif args[:2] == ["pr", "edit"]:
     with open(scenario_path + ".body", "w", encoding="utf-8") as fh:
         fh.write(body)
 elif args[:2] == ["pr", "merge"]:
+    base_head = (scenario.get("view") or {}).get("headRefOid", "deadbeef1111")
+    current_head = scenario.get("headAtMerge", scenario.get("headAfterChecks", base_head))
+    matched_head = flag_value("--match-head-commit")
+    if matched_head and current_head and matched_head != current_head:
+        print(f"Head branch was modified ({matched_head} != {current_head}). Review and try the merge again.", file=sys.stderr)
+        sys.exit(1)
     if not scenario.get("mergeFails"):
         open(merged_marker, "w").close()
     if scenario.get("mergeFails") or scenario.get("branchCleanupFails"):

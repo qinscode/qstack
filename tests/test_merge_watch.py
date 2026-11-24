@@ -58,8 +58,32 @@ class MergeWatchTest(unittest.TestCase):
         out = self.watch({"checks": GREEN})
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("MERGED abc1234", out.stdout)
-        self.assertEqual(self.merge_calls(), [["pr", "merge", "42", "--merge", "--delete-branch"]])
+        self.assertEqual(
+            self.merge_calls(),
+            [["pr", "merge", "42", "--merge", "--delete-branch", "--match-head-commit", "deadbeef1111"]],
+        )
         self.assertFalse(any("--auto" in c for c in self.calls()))
+
+    def test_head_change_during_watch_refuses_before_edit_or_merge(self):
+        body = "## High-risk self-approval\n- **CI result:** pending\n"
+        out = self.watch(
+            {"checks": GREEN, "body": body, "view": {"headRefOid": "aaaa1111"}, "headAfterChecks": "bbbb2222"},
+            team={"selfApproval": RECORD},
+        )
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("PR head changed while watching checks (aaaa1111 -> bbbb2222)", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+        self.assertFalse(os.path.exists(self.scenario + ".body"))
+
+    def test_concurrent_push_at_merge_time_is_rejected_by_match_head_commit(self):
+        out = self.watch({"checks": GREEN, "view": {"headRefOid": "aaaa1111"}, "headAtMerge": "cccc3333"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("NOT MERGED - `gh pr merge` failed", out.stdout)
+        self.assertIn("Head branch was modified", out.stdout)
+        self.assertEqual(
+            self.merge_calls(),
+            [["pr", "merge", "42", "--merge", "--delete-branch", "--match-head-commit", "aaaa1111"]],
+        )
 
     def test_squash_method(self):
         self.watch({"checks": GREEN}, team={"method": "squash"})
