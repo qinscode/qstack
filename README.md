@@ -13,6 +13,7 @@
 ## Table of contents
 
 - [Why qstack?](#why-qstack)
+- [Design Philosophy & Architecture](#design-philosophy--architecture)
 - [How it works (Lifecycle & Tiers)](#how-it-works-lifecycle--tiers)
 - [Requirements](#requirements)
 - [Install & Upgrade](#install--upgrade)
@@ -39,6 +40,63 @@ Most agent workflows break down in four predictable ways:
 2. **Prose-driven destructive commands.** Asking an LLM to re-type 40 lines of bash + GraphQL for CI merge gates, Sprint field updates, worktree creation, or folder archiving eventually drops an ID, swallows a flag, or merges on a cancelled check. → `qstack` moves every mechanical step into tested stdlib Python commands (`merge-watch`, `board-sync`, `pull-main`, `task`, `hold-check`, `worktree-leftovers`).
 3. **Orchestration overhead.** Uncapped reviewer subagents, cold Workflow fan-outs, and repeated full-suite test runs easily burn hours without shipping a browser-testable PR. → `qstack` enforces incident-backed pace rules (`rules/pace.md`), stage budgets, and explicit opt-in fan-outs (`arena`, `swarm`).
 4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → As of `v0.4.0`, `qstack` bundles all 24 skills natively with zero external plugin dependencies.
+
+---
+
+## Design Philosophy & Architecture
+
+`qstack` is a lightweight, runtime-agnostic, evidence-driven engineering harness — not a heavyweight agent orchestration platform:
+
+> Don't duplicate state.  
+> Don't orchestrate what agents can reason about.  
+> Don't delegate what code can guarantee.  
+> Don't introduce complexity without evidence.
+
+### Stateless Control Plane (Single Source of Truth)
+
+`qstack` does **not** maintain a separate authoritative workflow database or `run-state.json`. Instead, it reads, reconciles, and enforces gates against **derived state** computed directly from the systems that already hold ground truth:
+
+| State domain | Single Source of Truth |
+|---|---|
+| **Code & branches** | Git commits & linked worktrees |
+| **Requirements & design** | GitHub Issues & requirement/design docs |
+| **Task progress** | GitHub Projects (`Status`, `Sprint`) |
+| **Session resume notes** | Task Note issue comments (`qstack task note`) |
+| **Review & test verification** | SHA-bound evidence ledger (`evidence.jsonl` via `qstack verify` / `evidence`) |
+| **CI status** | GitHub Actions / check runs |
+| **Delivery state** | GitHub Pull Requests (`merge-watch`) |
+| **Run telemetry** | Append-only event log (`events.jsonl`) |
+| **Architecture decisions** | ADRs (`docs/adr/`) |
+| **Engineering knowledge** | Repository knowledge notes & rules (`docs/knowledge/`, `.claude/rules/`) |
+| **Security & merge policy** | Trusted team baseline (`origin/<defaultBranch>:.claude/qstack.json`) |
+
+### Responsibility Boundaries
+
+- **The coding agent decides *how***: understands requirements, designs changes, writes code/tests, and chooses next steps.
+- **`qstack` decides *what is allowed* and executes mechanics**: enforces trusted policies, guards merges/holds/clean-tree checks, and runs deterministic Git/GitHub CLI operations.
+- **Git and GitHub record *what actually happened***: if you merge a PR on GitHub.com or switch between Claude Code, Codex, and Antigravity, the truth stays intact without any local state file drifting out of sync.
+
+### Core Principles
+
+1. **Single Source of Truth** — Never duplicate authoritative state already owned by Git or GitHub.
+2. **Stateless Orchestration** — Compute derived state on demand (`task status`, `merge-watch`, `worktree sweep`) instead of persisting fragile workflow state machines.
+3. **Deterministic Operations vs. Probabilistic Reasoning** — Leave judgement calls to the model; move error-prone mechanics (`merge-watch`, `board-sync`, `pull-main`, `verify`, `reviewers`) into tested CLI code.
+4. **Evidence-Driven Delivery** — Gate merges on real SHA-bound execution (`qstack verify`) and check buckets rather than model self-reports.
+5. **Runtime Agnostic** — Works uniformly across Claude Code, Codex (CLI & Desktop), and Antigravity without locking into one agent runtime.
+6. **Repository Native** — Conventions, requirements, ADRs, and learned traps live as plain files inside the repository.
+7. **Human Sovereignty** — Developers can inspect, pause, override, or finish any step manually at any time.
+8. **Minimal Ceremony** — Scale process by change tier (`Small` / `Medium` / `Large`); never let workflow overhead exceed its engineering value.
+9. **Progressive Hardening** — Tighten guardrails in response to real failure modes rather than speculative harness theory.
+10. **Zero External Dependencies** — Standard-library Python 3.9+ and Markdown only; no runtime packages, brokers, or external plugin dependencies.
+
+### Explicit Non-Goals
+
+To keep complexity low and avoid fighting Git/GitHub as sources of truth, `qstack` explicitly **does not** aim to build:
+
+- an independent persistent workflow state machine (`run-state.json`, `workflow.db`, `checkpoint.json`);
+- a DAG scheduler or central task database;
+- a standalone evaluation platform or web dashboard;
+- custom approver-identity verification (teams needing multi-person approval enforcement should use GitHub Branch Protection, Required Reviews, and Rulesets).
 
 ---
 
