@@ -43,9 +43,16 @@ as far as `cfg.autonomy` allows, and nothing beyond them. A write the list does 
 
 ## Calling bundled skills
 
-Call every bundled skill by its full `qstack:<name>` name (`qstack:code-review`, `qstack:pr`,
-`qstack:tdd`, ...). The bare `code-review` is Claude Code's built-in review: it reads neither the
-spec nor `cfg.docs.codingStandards`, so it is never a substitute for step E's `qstack:code-review`.
+- **Model-invocable skills** (`qstack:grilling`, `qstack:domain-modeling`, `qstack:tdd`,
+  `qstack:code-review`, `qstack:pr`, `qstack:codex-*`) are called via the Skill tool by their full
+  `qstack:<name>` name. The bare `code-review` is Claude Code's built-in review: it reads neither
+  the spec nor `cfg.docs.codingStandards`, so it is never a substitute for step E's review. If
+  `cfg.docs.workflow` explicitly names a different team review skill, follow `cfg.docs.workflow`.
+- **Manual-only outward-writing skills** (`to-spec`, `to-tickets`, `implement-spec`) carry
+  `disable-model-invocation: true` (and `allow_implicit_invocation: false` for Codex) so an agent
+  can never trigger them spontaneously on an ordinary request. When an explicit `flow` run reaches
+  one of those steps, read its bundled sibling file `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`
+  directly and follow it verbatim.
 
 ## 1. Size the change
 
@@ -112,9 +119,10 @@ The task skill's `note` runs at every stop (see [Notes](#notes)).
 The spec files for this change are what the gates review and what `qstack:code-review` checks:
 
 - **Medium:** the issue body. If it lacks a user story, Given/When/Then acceptance criteria numbered
-  `AC-nn`, the test seams, or Out of Scope, update it in place with `qstack:to-spec`. The medium
-  tier has no spec review gates (step C is large only). For the reviews in steps E and F, save the
-  body to `<main checkout>/<cfg.task.workDir>/<n>/issue-<n>.md` after every edit and use that path.
+  `AC-nn`, the test seams, or Out of Scope, read `${CLAUDE_PLUGIN_ROOT}/skills/to-spec/SKILL.md` and
+  update the issue in place. The medium tier has no spec review gates (step C is large only). For
+  the reviews in steps E and F, save the body to `<main checkout>/<cfg.task.workDir>/<n>/issue-<n>.md`
+  after every edit and use that path.
 - **Large:** written by hand; do not use `qstack:to-spec`. The requirement document goes under
   `cfg.spec.large.requirementDir` as `cfg.spec.large.fileName`, from
   `cfg.spec.large.requirementTemplate`, with the id `cfg.spec.large.idFormat` and every heading
@@ -143,8 +151,9 @@ The spec files for this change are what the gates review and what `qstack:code-r
 Split when the change is more than one PR-sized deliverable: deliverables that merge and are verified
 on their own, or a production schema change that must land as expand, then use. Otherwise skip.
 
-Call `qstack:to-tickets`. After the split, each sub-issue is its own PR. Unless the developer asks
-otherwise, stop here with a task note and offer one flow run per sub-issue, in blocker order.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/to-tickets/SKILL.md` and follow it. After the split, each
+sub-issue is its own PR. Unless the developer asks otherwise, stop here with a task note and offer
+one flow run per sub-issue, in blocker order.
 
 ### E. Implement
 
@@ -161,8 +170,9 @@ otherwise, stop here with a task note and offer one flow run per sub-issue, in b
      from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards` and
      spec alignment); do not add extra reviewer or lens agents beyond this and step F's
      `qstack:codex-review-code`. Do not commit yet — steps F–I follow.
-- **`qstack:implement-spec`** only when the developer asks for a whole multi-ticket spec in one run
-  (confirm one integration PR may close the parent and every sub-issue before starting).
+- **`implement-spec`** (read `${CLAUDE_PLUGIN_ROOT}/skills/implement-spec/SKILL.md`) only when the
+  developer explicitly asks for a whole multi-ticket spec in one run (confirm one integration PR may
+  close the parent and every sub-issue before starting).
 - **Small:** implement directly in the worktree. Call `qstack:tdd` when the fix has a natural
   regression test; run the targeted tests and the cheap gates. No `code-review`.
 

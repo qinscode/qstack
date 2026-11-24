@@ -1,0 +1,3 @@
+interface:
+  display_name: "Diagnosing Bugs"
+  short_description: "Tight feedback-loop diagnosis for hard bugs and regressions"

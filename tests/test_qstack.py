@@ -80,6 +80,14 @@ class QstackTest(unittest.TestCase):
                 resolved = os.path.normpath(os.path.join(skills_dir, name, rel))
                 self.assertTrue(os.path.isfile(resolved), f"broken link {target} in {skill_md}")
 
+        # Outward-writing and manual-only skills must stay locked in both Claude Code and Codex.
+        for locked in ("to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff"):
+            text = read(os.path.join(skills_dir, locked, "SKILL.md"))
+            self.assertIn("disable-model-invocation: true", text, f"{locked} must lock model invocation")
+            codex_yaml = os.path.join(skills_dir, locked, "agents", "openai.yaml")
+            self.assertTrue(os.path.isfile(codex_yaml), f"missing {codex_yaml}")
+            self.assertIn("allow_implicit_invocation: false", read(codex_yaml), codex_yaml)
+
     def test_default_hold_paths_include_dot_agents(self):
         self.write(".claude/qstack.json", {"version": 1})
         held = run(["hold-check", "--stdin"], self.repo, self.home, stdin="src/app.ts\n.agents/rules/local.md\n")

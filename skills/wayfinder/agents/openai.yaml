@@ -1,0 +1,5 @@
+interface:
+  display_name: "Wayfinder"
+  short_description: "Plan multi-session foggy work as a shared decision map"
+policy:
+  allow_implicit_invocation: false

@@ -98,13 +98,18 @@ claude plugin install qstack@qstack
 
 ### Upgrading (and migrating from `v0.3.x` / `mattpocock-skills`)
 
-Because `v0.4.0` bundles all required engineering skills natively, you can update `qstack` and uninstall `mattpocock-skills` to keep a single clean skill namespace:
+If you already have `qstack` installed:
 
 ```bash
 claude plugin marketplace update qstack
 claude plugin update qstack@qstack
-claude plugin uninstall mattpocock-skills@claude-plugins-official   # optional, avoids duplicate skills
 ```
+
+Because `v0.4.0` bundles all required engineering skills natively, projects that do not require
+`mattpocock-skills` can uninstall it at user scope (`claude plugin uninstall mattpocock-skills@claude-plugins-official`).
+If a repository's tracked `.claude/settings.json` enables `mattpocock-skills` at project scope or
+its workflow document mandates `/mattpocock-skills:code-review`, keep it installed for that team
+until the repository itself migrates.
 
 ### Enabling for a whole team
 
@@ -208,8 +213,8 @@ task done                                  # verify PR, promote & archive .work/
 |---|---|---|
 | `qstack:grilling` | Model-invocable & slash | Design-tree frontier grilling in rounds; supports interactive mode or autonomous spec-gate mode per `autonomy.selfAnswerSpecGates`. |
 | `qstack:domain-modeling` | Model-invocable & slash | Sharpens domain terms, maintains `GLOSSARY.md` inline (no implementation detail), and records ADRs only when the 3-part bar holds. |
-| `qstack:to-spec` | Model-invocable & slash | Synthesises conversation context into a structured spec (with seams, `AC-nn`, and Out of Scope) on a new or existing issue. |
-| `qstack:to-tickets` | Model-invocable & slash | Splits a spec into vertical tracer-bullet tickets (or expand–contract batches for wide refactors) with native sub-issues and blocking edges. |
+| `qstack:to-spec` | Manual (`/qstack:to-spec`) or via explicit `flow` | Synthesises conversation context into a structured spec (with seams, `AC-nn`, and Out of Scope) on a new or existing issue (`disable-model-invocation: true`). |
+| `qstack:to-tickets` | Manual (`/qstack:to-tickets`) or via explicit `flow` | Splits a spec into vertical tracer-bullet tickets (or expand–contract batches for wide refactors) with native sub-issues and blocking edges (`disable-model-invocation: true`). |
 | `qstack:wayfinder` | Manual (`/qstack:wayfinder`) | Charts multi-session foggy initiatives as a shared map of HITL/AFK decision tickets (`research`, `prototype`, `grilling`, `task`). |
 | `qstack:triage` | Manual (`/qstack:triage`) | Moves issues and external PRs through triage roles, verifies claims, writes durable `AGENT-BRIEF.md` briefs, and maintains `.out-of-scope/`. |
 
@@ -219,7 +224,7 @@ task done                                  # verify PR, promote & archive .work/
 |---|---|---|
 | `qstack:tdd` | Model-invocable & slash | Vertical red–green TDD at pre-agreed seams (`tests.md`, `mocking.md`), naming proven ACs per `spec.acceptanceIdFormats`. |
 | `qstack:codebase-design` | Model-invocable & slash | Shared deep-module vocabulary (`module`, `interface`, `depth`, `seam`, `adapter`, `leverage`, `locality`), plus `DEEPENING.md` and `DESIGN-IT-TWICE.md`. |
-| `qstack:implement-spec` | Model-invocable & slash | Executes a multi-ticket task graph onto one integration branch via parallel worktree subagents (only when explicitly requested). |
+| `qstack:implement-spec` | Manual (`/qstack:implement-spec`) or via explicit `flow` | Executes a multi-ticket task graph onto one integration branch via parallel worktree subagents (`disable-model-invocation: true`). |
 | `qstack:code-review` | Model-invocable & slash | Parallel two-axis review: **Standards** (`CODING_STANDARDS.md` + Fowler smell baseline) and **Spec** (issue/requirement alignment). |
 | `qstack:pr` | Model-invocable & slash | High-signal PR bodies with visual summaries (pseudocode, trees, Mermaid, diffs), before/after evidence, Merge Danger, and `## AC → evidence`. |
 

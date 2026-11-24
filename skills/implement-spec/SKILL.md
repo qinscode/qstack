@@ -1,6 +1,7 @@
 ---
 name: implement-spec
-description: Implement the result of `qstack:to-spec` and `qstack:to-tickets` across a dependency graph of tickets onto one integration branch using parallel worktree subagents. Use only when the developer explicitly asks to build a whole multi-ticket spec in one run.
+description: Implement the result of `qstack:to-spec` and `qstack:to-tickets` across a dependency graph of tickets onto one integration branch using parallel worktree subagents. Start ONLY when the developer explicitly invokes `/qstack:implement-spec` to build a whole multi-ticket spec in one run; never invoke on your own initiative.
+disable-model-invocation: true
 ---
 
 # Implement Spec

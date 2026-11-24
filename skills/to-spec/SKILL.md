@@ -1,6 +1,7 @@
 ---
 name: to-spec
-description: Turn the current conversation into a spec and publish or update it on the project issue tracker (synthesis, no interview). Use when drafting a medium-tier issue spec or publishing discussed requirements to an issue.
+description: Turn the current conversation into a spec and publish or update it on the project issue tracker (synthesis, no interview). Start ONLY when the developer explicitly invokes `/qstack:to-spec` or when `qstack:flow` runs step B; never invoke on your own initiative.
+disable-model-invocation: true
 ---
 
 # To Spec

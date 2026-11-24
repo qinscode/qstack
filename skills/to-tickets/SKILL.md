@@ -1,6 +1,7 @@
 ---
 name: to-tickets
-description: Break a plan, spec, or the current conversation into tracer-bullet tickets with blocking edges and publish them to the project issue tracker (native sub-issues and dependencies on GitHub, or local markdown files when no tracker is configured).
+description: Break a plan, spec, or the current conversation into tracer-bullet tickets with blocking edges and publish them to the project issue tracker (native sub-issues and dependencies on GitHub, or local markdown files when no tracker is configured). Start ONLY when the developer explicitly invokes `/qstack:to-tickets` or when `qstack:flow` runs step D; never invoke on your own initiative.
+disable-model-invocation: true
 ---
 
 # To Tickets
