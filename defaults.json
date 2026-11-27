@@ -104,6 +104,25 @@
   "shared": {
     "rules": []
   },
+  "dashboard": {
+    "enabled": true,
+    "title": null,
+    "subtitle": null,
+    "outputPath": ".work/dashboard.html",
+    "defaultPort": 4173,
+    "statsDays": 30,
+    "issueLimit": 200,
+    "closedIssueLimit": 50,
+    "roadmapFile": null,
+    "sections": [
+      "overview",
+      "timeline",
+      "board",
+      "specs",
+      "workspace",
+      "metrics"
+    ]
+  },
   "autonomy": {
     "selfAnswerSpecGates": false,
     "actOnReviewFindings": false,

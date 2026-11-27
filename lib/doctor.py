@@ -268,6 +268,35 @@ def cmd_doctor(cfg, args):
     elif ap_cfg is not None:
         add("FAIL", f"pace.autopilot = {ap_cfg!r}: must be an object")
 
+    dash_cfg = data.get("dashboard")
+    if isinstance(dash_cfg, dict):
+        if not isinstance(dash_cfg.get("enabled", True), bool):
+            add("FAIL", f"dashboard.enabled = {dash_cfg.get('enabled')!r}: must be a boolean")
+        port_val = dash_cfg.get("defaultPort", 4173)
+        if isinstance(port_val, bool) or not isinstance(port_val, int) or not (port_val == 0 or 1024 <= port_val <= 65535):
+            add("FAIL", f"dashboard.defaultPort = {port_val!r}: must be 0 or an integer between 1024 and 65535")
+        for key in ("statsDays", "issueLimit", "closedIssueLimit"):
+            val = dash_cfg.get(key)
+            if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+                add("FAIL", f"dashboard.{key} = {val!r}: must be an integer >= 1")
+        out_path = dash_cfg.get("outputPath")
+        if out_path is not None:
+            if not isinstance(out_path, str) or not out_path.strip():
+                add("FAIL", f"dashboard.outputPath = {out_path!r}: must be a non-empty relative path or null")
+            else:
+                norm_out = os.path.normpath(out_path.strip())
+                if os.path.isabs(out_path.strip()) or norm_out == ".." or norm_out.startswith(".." + os.sep):
+                    add("FAIL", f"dashboard.outputPath = {out_path!r}: must stay inside the repository")
+                else:
+                    add("OK", f"dashboard.outputPath = {out_path.strip()}")
+        check_path("dashboard.roadmapFile", dash_cfg.get("roadmapFile"), want_dir=False)
+        sections = dash_cfg.get("sections")
+        valid_sections = {"overview", "timeline", "board", "specs", "workspace", "metrics"}
+        if not isinstance(sections, list) or not sections or any(s not in valid_sections for s in sections):
+            add("FAIL", f"dashboard.sections = {sections!r}: must be a non-empty subset of {sorted(valid_sections)}")
+    elif dash_cfg is not None:
+        add("FAIL", f"dashboard = {dash_cfg!r}: must be an object")
+
     if cfg.main_checkout:
         wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=cfg.main_checkout)
         if wt_out.returncode == 0:

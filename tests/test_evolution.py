@@ -92,7 +92,7 @@ class EvolutionTest(unittest.TestCase):
         return bindir
 
     def test_python_isolated_mode_runs_all_top_level_commands(self):
-        for sub in ("--help", "evidence --help", "stats --help", "worktree --help", "sync-antigravity --help"):
+        for sub in ("--help", "autopilot --help", "trail --help", "evidence --help", "stats --help", "worktree --help", "sync-antigravity --help"):
             parts = sub.split()
             out = run(parts, self.repo, self.home)
             self.assertEqual(out.returncode, 0, f"{sub}: {out.stdout + out.stderr}")
@@ -400,11 +400,12 @@ exit 0
         # Real sync.
         synced = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
         self.assertEqual(synced.returncode, 0, synced.stderr)
-        # 18 wrappers exist (flow updated; 5 locked deleted/skipped; triage custom left untouched + warning).
+        # 19 wrappers exist (flow updated, dashboard added; 5 locked deleted/skipped; triage custom left untouched + warning).
         self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "to-spec", "SKILL.md")))
-        for locked in ("to-tickets", "implement-spec", "wayfinder", "handoff"):
+        for locked in ("autopilot", "to-tickets", "implement-spec", "wayfinder", "handoff"):
             self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", locked, "SKILL.md")))
         self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
+        self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "dashboard", "SKILL.md")))
         self.assertIn("<!-- qstack-wrapper: flow -->", read_text(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
         self.assertIn("custom override", read_text(os.path.join(agents_dir, "skills", "triage", "SKILL.md")))
         self.assertIn("custom", read_text(os.path.join(agents_dir, "skills", "my-custom", "SKILL.md")))
@@ -419,8 +420,187 @@ exit 0
         # Re-running sync-antigravity is idempotent.
         again = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertIn("created=0 updated=0 unchanged=18", again.stdout)
+        self.assertIn("created=0 updated=0 unchanged=19", again.stdout)
         self.assertIn("Hooks:            unchanged", again.stdout)
+
+    def test_session_context_inlines_effective_facts_and_economy_rules(self):
+        # Default config: compact effective facts + fast-path + deterministic CLI + autopilot preserved.
+        default_out = run(["session-context"], self.repo, self.home)
+        self.assertEqual(default_out.returncode, 0, default_out.stderr)
+        text = default_out.stdout
+        self.assertIn("## Effective project facts", text)
+        self.assertIn("`agentMerge=allowed`", text)
+        self.assertIn("`method=merge`", text)
+        self.assertIn("`^\\.claude/`", text)
+        self.assertIn("**Reviewers (`reviewers.default`):** `auto`", text)
+        self.assertIn("## Fast-path & tool economy", text)
+        self.assertIn("Deterministic CLI first", text)
+        self.assertIn("qstack hold-check <pr>", text)
+        self.assertIn("qstack merge-watch <pr>", text)
+        self.assertIn("qstack evidence record", text)
+        self.assertIn("autopilot", text)
+        self.assertNotIn("{{", text)
+
+        # Full config: all optional facts rendered in <= 10 lines, empty reviewers -> none (disabled).
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "docs": {"workflow": "docs/workflow.md"},
+            "board": {"enabled": True, "number": 6},
+            "merge": {
+                "agentMerge": "never",
+                "method": "squash",
+                "anchorCheck": "ci/build",
+                "holdPaths": ["^infra/"],
+                "highRiskPaths": ["^db/"],
+                "requireEvidence": ["review", "test"],
+            },
+            "tests": {
+                "never": [{"command": "npm run test:all", "why": "CI runs it"}],
+                "targeted": [
+                    {"name": "Unit", "command": "pytest tests/unit", "cwd": "svc"},
+                    {"name": "Lint", "command": "ruff check"},
+                ],
+            },
+        })
+        self.write_json(".claude/qstack.local.json", {"reviewers": {"default": []}})
+        rich = run(["session-context"], self.repo, self.home).stdout
+        self.assertIn("`agentMerge=never`", rich)
+        self.assertIn("`method=squash`", rich)
+        self.assertIn("`anchorCheck=ci/build`", rich)
+        self.assertIn("`requireEvidence=review,test`", rich)
+        self.assertIn("`^infra/`", rich)
+        self.assertIn("`^db/`", rich)
+        self.assertIn("**Reviewers (`reviewers.default`):** none (disabled)", rich)
+        self.assertIn("`npm run test:all`", rich)
+        self.assertIn("Unit: `pytest tests/unit` (`svc/`)", rich)
+        self.assertIn("`board.enabled=true` (project #6)", rich)
+        self.assertIn("`docs/workflow.md`", rich)
+        self.assertNotIn("{{", rich)
+        self.assertLess(len(rich), 10000)
+
+        # Verify Effective project facts block stays <= 10 compact lines.
+        facts_section = rich.split("## Effective project facts\n", 1)[1].split("\n## ", 1)[0].strip()
+        fact_lines = [ln for ln in facts_section.splitlines() if ln.strip()]
+        self.assertLessEqual(len(fact_lines), 10, fact_lines)
+
+        # > 5 targeted entries collapse to a count.
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "tests": {
+                "targeted": [{"name": f"Suite {i}", "command": f"pytest t{i}"} for i in range(6)],
+            },
+        })
+        many = run(["session-context"], self.repo, self.home).stdout
+        self.assertIn("6 entries configured", many)
+
+    def test_sync_antigravity_inlines_single_hop_skills_and_resolves_paths(self):
+        bin_dir = os.path.join(self.home, ".local", "bin")
+        res = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir, "--no-hooks"], self.repo, self.home)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        def read_skill(name):
+            with open(os.path.join(self.repo, ".agents", "skills", name, "SKILL.md"), encoding="utf-8") as fh:
+                return fh.read()
+
+        # flow: single-hop body inlined, ${CLAUDE_PLUGIN_ROOT} resolved, no 2-hop read_file pointer, no companion note.
+        flow_text = read_skill("flow")
+        self.assertIn("<!-- qstack-wrapper: flow -->", flow_text)
+        self.assertIn("# flow", flow_text)
+        self.assertNotIn("Call `read_file` on", flow_text)
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", flow_text)
+        self.assertIn(os.path.join(ROOT, "bin", "qstack"), flow_text)
+        self.assertNotIn("Companion `.md` files", flow_text)
+        self.assertIn("Do NOT use for questions about the workflow", flow_text)
+
+        # arena: companion note + resolved backends.md link + empty reviewers.default skip rule.
+        arena_text = read_skill("arena")
+        self.assertIn("<!-- qstack-wrapper: arena -->", arena_text)
+        self.assertIn("Companion `.md` files referenced below live in", arena_text)
+        self.assertIn(os.path.join(ROOT, "skills", "peer-review-code", "backends.md"), arena_text)
+        self.assertIn("if `cfg.reviewers.default` is empty (`[]`), skip the", arena_text)
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", arena_text)
+
+        # peer-review-code: companion files + compacted description retains trigger cues without broken punctuation.
+        pr_code_text = read_skill("peer-review-code")
+        self.assertIn("<!-- qstack-wrapper: peer-review-code -->", pr_code_text)
+        self.assertIn("Companion `.md` files referenced below live in", pr_code_text)
+        self.assertIn(os.path.join(ROOT, "skills", "peer-review-code", "backends.md"), pr_code_text)
+        self.assertIn("Use after finishing a feature/task", pr_code_text)
+        self.assertIn("用 antigravity review", pr_code_text)
+
+    def test_qstack_user_file_env_override_and_case_insensitive_task_state(self):
+        # Write host-like user file under self.home/.claude/qstack.json.
+        self.write_json(".claude/qstack.json", {
+            "autonomy": {"commitWhenVerified": True},
+            "reviewers": {"default": ["antigravity"]},
+        }, base=self.home)
+
+        # Unset QSTACK_USER_FILE reads ~/.claude/qstack.json.
+        base_cfg = json.loads(run(["config"], self.repo, self.home).stdout)
+        self.assertTrue(base_cfg["autonomy"]["commitWhenVerified"])
+        self.assertEqual(base_cfg["reviewers"]["default"], ["antigravity"])
+
+        # QSTACK_USER_FILE="" hermetically disables ~/.claude/qstack.json.
+        iso_out = run(["config"], self.repo, self.home, extra_env={"QSTACK_USER_FILE": ""})
+        self.assertEqual(iso_out.returncode, 0, iso_out.stderr)
+        iso_cfg = json.loads(iso_out.stdout)
+        self.assertFalse(iso_cfg["autonomy"]["commitWhenVerified"])
+        self.assertEqual(iso_cfg["reviewers"]["default"], ["auto"])
+        sources_out = run(["sources"], self.repo, self.home, extra_env={"QSTACK_USER_FILE": ""}).stdout
+        self.assertIn("absent   personal (all projects)", sources_out)
+
+        # QSTACK_USER_FILE=<path> reads that alternate user config file.
+        alt_user = self.write_json("alt-user.json", {
+            "autonomy": {"commitWhenVerified": True},
+            "reviewers": {"default": ["claude"]},
+        }, base=self.tmp.name)
+        alt_cfg = json.loads(run(["config"], self.repo, self.home, extra_env={"QSTACK_USER_FILE": alt_user}).stdout)
+        self.assertTrue(alt_cfg["autonomy"]["commitWhenVerified"])
+        self.assertEqual(alt_cfg["reviewers"]["default"], ["claude"])
+
+        # Case-insensitive issue state check in `qstack task start` / `resolve_current_issue` (OPEN / CLOSED).
+        bare = os.path.join(self.tmp.name, "task-origin.git")
+        git_run(self.tmp.name, "init", "--bare", "-q", "-b", "main", bare)
+        git_run(self.repo, "remote", "set-url", "origin", bare)
+        git_run(self.repo, "push", "-q", "-u", "origin", "main")
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "board": {"enabled": False},
+        })
+
+        import shutil
+        fake_bin = os.path.join(self.tmp.name, "fake-gh-bin")
+        os.makedirs(fake_bin, exist_ok=True)
+        gh_path = os.path.join(fake_bin, "gh")
+        shutil.copy(os.path.join(ROOT, "tests", "fake_gh.py"), gh_path)
+        os.chmod(gh_path, 0o755)
+        scenario_path = os.path.join(self.tmp.name, "task-state-scenario.json")
+        with open(scenario_path, "w", encoding="utf-8") as fh:
+            json.dump({
+                "issues": {
+                    "42": {"number": 42, "state": "OPEN", "title": "Uppercase open issue"},
+                    "43": {"number": 43, "state": "CLOSED", "title": "Uppercase closed issue"},
+                }
+            }, fh)
+        gh_env = {
+            "FAKE_GH": scenario_path,
+            "PATH": fake_bin + os.pathsep + os.environ["PATH"],
+            "QSTACK_USER_FILE": "",
+        }
+        started = run(["task", "start", "42"], self.repo, self.home, extra_env=gh_env)
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("Action: created", started.stdout)
+
+        closed = run(["task", "start", "43"], self.repo, self.home, extra_env=gh_env)
+        self.assertEqual(closed.returncode, 1)
+        self.assertIn("#43 is CLOSED", closed.stderr)
+
+        # resolve_current_issue also rejects uppercase CLOSED when inferred from branch name.
+        git_run(self.repo, "checkout", "-q", "-b", "43-uppercase-closed")
+        status_closed = run(["task", "status"], self.repo, self.home, extra_env=gh_env)
+        self.assertEqual(status_closed.returncode, 1)
+        self.assertIn("#43 is closed", status_closed.stderr)
 
 
 if __name__ == "__main__":
