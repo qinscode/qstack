@@ -16,6 +16,77 @@ QSTACK_WRAPPER_MARKERS = (
 )
 
 
+def _render_effective_facts(data):
+    """Render a compact (<= 10 lines) summary of effective config facts for session-context."""
+    lines = []
+    merge = data.get("merge") or {}
+    merge_parts = [
+        f"`agentMerge={merge.get('agentMerge', 'allowed')}`",
+        f"`method={merge.get('method', 'merge')}`",
+    ]
+    if merge.get("anchorCheck"):
+        merge_parts.append(f"`anchorCheck={merge['anchorCheck']}`")
+    req_ev = merge.get("requireEvidence") or []
+    if req_ev:
+        merge_parts.append("`requireEvidence=" + ",".join(str(x) for x in req_ev) + "`")
+    lines.append(f"- **Merge:** {', '.join(merge_parts)}")
+
+    hold_paths = merge.get("holdPaths") or []
+    hold_str = ", ".join(f"`{p}`" for p in hold_paths) if hold_paths else "none"
+    lines.append(f"- **Hold paths (`merge.holdPaths`):** {hold_str}")
+
+    high_risk = merge.get("highRiskPaths") or []
+    if high_risk:
+        lines.append(f"- **High-risk paths (`merge.highRiskPaths`):** {', '.join(f'`{p}`' for p in high_risk)}")
+
+    reviewers_default = (data.get("reviewers") or {}).get("default")
+    if isinstance(reviewers_default, list) and reviewers_default:
+        rev_str = ", ".join(f"`{r}`" for r in reviewers_default)
+    else:
+        rev_str = "none (disabled)"
+    lines.append(f"- **Reviewers (`reviewers.default`):** {rev_str}")
+
+    tests = data.get("tests") or {}
+    never_cmds = []
+    for entry in tests.get("never") or []:
+        cmd = entry.get("command") if isinstance(entry, dict) else entry
+        if cmd:
+            never_cmds.append(f"`{cmd}`")
+    if never_cmds:
+        lines.append(f"- **Never run (`tests.never`):** {', '.join(never_cmds)}")
+
+    targeted = tests.get("targeted") or []
+    if targeted:
+        if len(targeted) <= 5:
+            items = []
+            for entry in targeted:
+                if isinstance(entry, dict):
+                    label = entry.get("name") or entry.get("paths") or "tests"
+                    cmd = entry.get("command") or ""
+                    cwd = entry.get("cwd")
+                    part = f"{label}: `{cmd}`" if cmd else str(label)
+                    if cwd:
+                        part += f" (`{cwd}/`)"
+                    items.append(part)
+                else:
+                    items.append(f"`{entry}`")
+            lines.append(f"- **Targeted tests (`tests.targeted`):** {'; '.join(items)}")
+        else:
+            lines.append(f"- **Targeted tests (`tests.targeted`):** {len(targeted)} entries configured")
+
+    board = data.get("board") or {}
+    if board.get("enabled"):
+        bnum = board.get("number")
+        extra = f" (project #{bnum})" if bnum is not None else ""
+        lines.append(f"- **Board:** `board.enabled=true`{extra}")
+
+    workflow_doc = (data.get("docs") or {}).get("workflow")
+    if workflow_doc:
+        lines.append(f"- **Workflow doc (`docs.workflow`):** `{workflow_doc}`")
+
+    return "\n".join(lines)
+
+
 def cmd_session_context(cfg, args):
     """Always-on rules, printed only in a project that has opted in with a team file."""
     parser = argparse.ArgumentParser(prog="qstack session-context", allow_abbrev=False)
@@ -58,6 +129,7 @@ def cmd_session_context(cfg, args):
     pace, autonomy = cfg.data["pace"], cfg.data["autonomy"]
     on = [k for k, v in autonomy.items() if v is True]
     off = [k for k, v in autonomy.items() if v is not True]
+    effective_facts = _render_effective_facts(cfg.data)
     text = (text.replace("{{SPEC_BUDGET}}", str(pace["specBudgetMinutes"]))
             .replace("{{PR_BUDGET}}", str(pace["prBudgetMinutes"]))
             .replace("{{ANNOUNCE}}", str(pace["announceOverMinutes"]))
@@ -65,6 +137,7 @@ def cmd_session_context(cfg, args):
             .replace("{{DESIGN_LINES}}", str(cfg.data["spec"]["maxDesignLines"]))
             .replace("{{AUTONOMY_ON}}", ", ".join(on) or "none")
             .replace("{{AUTONOMY_OFF}}", ", ".join(off) or "none")
+            .replace("{{EFFECTIVE_FACTS}}", effective_facts)
             .replace("{{PLUGIN_ROOT}}", PLUGIN_ROOT))
     if ns.runtime in ("codex", "antigravity"):
         with open(os.path.join(PLUGIN_ROOT, "rules", f"{ns.runtime}.md"), encoding="utf-8") as fh:
@@ -327,41 +400,147 @@ def parse_frontmatter(text):
     return result
 
 
+_TRIGGER_SENTENCE_RE = re.compile(
+    r"^(?:Start ONLY|Use when|Use after|Use right after|Do NOT|NOT for)\b"
+)
+_MD_LINK_RE = re.compile(r"(\[[^\]]+\]\()([^)\s]+)(\))")
+
+
+def _split_frontmatter_and_body(text):
+    """Return `(frontmatter_dict, body_text)` for a SKILL.md document."""
+    fm = parse_frontmatter(text)
+    lines = text.splitlines(keepends=True)
+    if lines and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                return fm, "".join(lines[idx + 1:]).lstrip("\r\n")
+    return fm, text.lstrip("\r\n")
+
+
+def _split_sentences(text):
+    """Split prose into sentences while ignoring punctuation inside parentheses or e.g./i.e."""
+    sentences = []
+    start = 0
+    depth = 0
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif depth == 0 and ch in ".!?" and (i + 1 == n or text[i + 1].isspace()):
+            prefix = text[max(0, i - 3):i + 1].lower()
+            if not (prefix.endswith("e.g.") or prefix.endswith("i.e.")):
+                seg = text[start:i + 1].strip()
+                if seg:
+                    sentences.append(seg)
+                j = i + 1
+                while j < n and text[j].isspace():
+                    j += 1
+                start = j
+                i = j
+                continue
+        i += 1
+    tail = text[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return sentences
+
+
+def _compact_skill_description(description, max_len=240):
+    """Trim verbose body prose from long skill descriptions while keeping trigger & negative cues intact."""
+    desc = " ".join(str(description or "").split())
+    if len(desc) <= max_len:
+        return desc
+    sents = _split_sentences(desc)
+    if len(sents) <= 1:
+        return desc
+    kept = [sents[0]]
+    for sent in sents[1:]:
+        if _TRIGGER_SENTENCE_RE.search(sent) or '"用 ' in sent or '"/' in sent:
+            kept.append(sent)
+    joined = " ".join(kept)
+    return joined if len(joined) < len(desc) else desc
+
+
+def _resolve_inlined_skill_body(name, raw_body):
+    """Resolve `${CLAUDE_PLUGIN_ROOT}` and relative companion `.md` links for single-hop inlining."""
+    skill_dir = os.path.join(PLUGIN_ROOT, "skills", name)
+    body = raw_body.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN_ROOT)
+    companion_files = set()
+    if os.path.isdir(skill_dir):
+        companion_files = {
+            f for f in os.listdir(skill_dir)
+            if f.endswith(".md") and f != "SKILL.md"
+        }
+
+    has_companion_ref = False
+    out_lines = []
+    in_fence = False
+
+    def _rewrite_link(match):
+        nonlocal has_companion_ref
+        prefix, target, suffix = match.group(1), match.group(2), match.group(3)
+        if target.startswith(("http://", "https://", "#", "/")):
+            return match.group(0)
+        rel_path, _, anchor = target.partition("#")
+        if not rel_path.endswith(".md"):
+            return match.group(0)
+        resolved = os.path.normpath(os.path.join(skill_dir, rel_path))
+        if os.path.isfile(resolved):
+            has_companion_ref = True
+            new_target = f"{resolved}#{anchor}" if anchor else resolved
+            return f"{prefix}{new_target}{suffix}"
+        return match.group(0)
+
+    for line in body.splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            out_lines.append(line)
+            continue
+        if in_fence:
+            out_lines.append(line)
+            continue
+        rewritten = _MD_LINK_RE.sub(_rewrite_link, line)
+        if not has_companion_ref and companion_files:
+            for comp in companion_files:
+                if comp in rewritten:
+                    has_companion_ref = True
+                    break
+        out_lines.append(rewritten)
+
+    return "".join(out_lines).rstrip("\n"), has_companion_ref
+
+
 def is_qstack_antigravity_wrapper(content):
     """True when an existing `.agents/skills/<name>/SKILL.md` is managed by qstack."""
     return any(marker in (content or "") for marker in QSTACK_WRAPPER_MARKERS)
 
 
-def _render_antigravity_wrapper(name, description):
+def _render_antigravity_wrapper(name, description, raw_body=None):
     skill_dir = os.path.join(PLUGIN_ROOT, "skills", name)
     skill_md = os.path.join(skill_dir, "SKILL.md")
-    cache_root = os.path.dirname(PLUGIN_ROOT)
-    cur_ver = os.path.basename(PLUGIN_ROOT)
-    has_version_dir = os.path.basename(cache_root) == "qstack" and bool(re.match(r"^\d+\.\d+\.\d+", cur_ver))
+    if raw_body is None and os.path.isfile(skill_md):
+        with open(skill_md, encoding="utf-8") as fh:
+            _, raw_body = _split_frontmatter_and_body(fh.read())
+    compact_desc = _compact_skill_description(description)
+    resolved_body, has_companion_ref = _resolve_inlined_skill_body(name, raw_body or "")
+
     lines = [
         "---",
         f"name: {name}",
-        f"description: {json.dumps(description, ensure_ascii=False)}",
+        f"description: {json.dumps(compact_desc, ensure_ascii=False)}",
         "---",
         "",
         f"<!-- qstack-wrapper: {name} -->",
-        f"# {name} (Antigravity live wrapper for `qstack:{name}`)",
-        "",
-        f"This skill live-wraps your installed `qstack` plugin skill (`{skill_md}`) so Antigravity, Codex, and Claude Code share one source of truth.",
-        "",
-        f"1. Call `read_file` on `{skill_md}` in full (and any companion `.md` or reference files it links to in `{skill_dir}/`).",
     ]
-    next_step = 2
-    if has_version_dir:
-        lines.append(
-            f"2. If `{cache_root}/` has a newer version directory than `{cur_ver}`, "
-            f"read that newest version's `skills/{name}/SKILL.md` instead."
-        )
-        next_step = 3
-    lines.append(
-        f"{next_step}. Resolve `${{CLAUDE_PLUGIN_ROOT}}` to that `qstack` directory and follow those instructions verbatim, "
-        f"applying the Antigravity tool mappings in `rules/antigravity.md` (and the project's `.agents/rules/` adapter if present)."
-    )
+    if has_companion_ref:
+        lines.append(f"> Companion `.md` files referenced below live in `{skill_dir}/`.")
+        lines.append("")
+    if resolved_body:
+        lines.append(resolved_body)
     lines.append("")
     return "\n".join(lines)
 
@@ -418,7 +597,7 @@ def cmd_sync_antigravity(cfg, args):
     for name in bundled_names:
         with open(os.path.join(skills_src_root, name, "SKILL.md"), encoding="utf-8") as fh:
             raw_skill = fh.read()
-        fm = parse_frontmatter(raw_skill)
+        fm, raw_body = _split_frontmatter_and_body(raw_skill)
         locked = str(fm.get("disable-model-invocation", "")).strip().lower() == "true"
         desc = fm.get("description") or name
         wrapper_dir = os.path.join(agents_skills_dir, name)
@@ -447,7 +626,7 @@ def cmd_sync_antigravity(cfg, args):
                 skipped_locked.append(name)
             continue
 
-        body = _render_antigravity_wrapper(name, desc)
+        body = _render_antigravity_wrapper(name, desc, raw_body=raw_body)
         if os.path.isfile(wrapper_file):
             try:
                 with open(wrapper_file, encoding="utf-8") as fh:

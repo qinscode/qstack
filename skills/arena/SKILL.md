@@ -83,10 +83,16 @@ two usable candidates there is no arena: finish the task on the single path and 
 
 ## C. Cross-judge
 
-While you read the candidates yourself (phase D), one read-only cross-vendor judge scores them.
-Resolve the single judge via `qstack reviewers` (use `cfg.reviewers.default[0]` when cross-vendor
-for the host runtime, else `--select claude` or `--select antigravity` when running inside Codex,
-or `--select codex` otherwise):
+**Check `cfg.reviewers.default` first:** if `cfg.reviewers.default` is empty (`[]`), skip the
+cross-judge completely — do **NOT** fall back to `--select codex` or any other backend — and
+record in the report that cross-judge was skipped because `reviewers.default` is empty.
+
+Only when `cfg.reviewers.default` is non-empty, have one read-only cross-vendor judge score the
+candidates while you read them yourself (phase D). Resolve the single judge via `qstack reviewers`:
+use `cfg.reviewers.default[0]` when it is cross-vendor for the host runtime; only if
+`cfg.reviewers.default` is non-empty and matches the host runtime, resolve a cross-vendor fallback
+(`--select claude` or `--select antigravity` when running inside Codex, or `--select codex`
+otherwise):
 
 ```bash
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers [--select <backend>] --json
