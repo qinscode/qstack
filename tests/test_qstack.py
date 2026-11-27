@@ -106,10 +106,10 @@ class QstackTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(codex_yaml), f"missing {codex_yaml}")
 
         # Outward-writing and manual-only skills must stay locked in Claude Code and Codex.
-        for locked in ("to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff"):
+        for locked in ("autopilot", "to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff"):
             text = read(os.path.join(skills_dir, locked, "SKILL.md"))
             self.assertIn("disable-model-invocation: true", text, f"{locked} must lock model invocation")
-        for explicit_only in ("to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff", "flow", "arena", "swarm"):
+        for explicit_only in ("autopilot", "to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff", "flow", "arena", "swarm"):
             codex_yaml = os.path.join(skills_dir, explicit_only, "agents", "openai.yaml")
             self.assertIn("allow_implicit_invocation: false", read(codex_yaml), codex_yaml)
 

@@ -29,7 +29,8 @@ Third-party notices:
    `skills/triage`, `skills/wayfinder`, `skills/diagnosing-bugs`, `skills/research`,
    `skills/codebase-design`, and `skills/handoff` are adapted from
    `mattpocock/skills` v1.3.1 (Copyright (c) 2026 Matt Pocock, MIT License).
-2. `skills/arena`, `skills/swarm`, and the bar and report sections of `rules/worker.md`
+2. `skills/arena`, `skills/swarm`, `skills/autopilot` (inspired by `poteto-mode` and
+   `show-me-your-work`), and the bar and report sections of `rules/worker.md`
    are adapted from `pstack` (cursor/plugins, MIT License).
 3. `skills/pr`'s Summary visuals menu is adapted from `show-me` by Dex Horthy
    (Humanlayer).

@@ -23,11 +23,17 @@ Usage (run from any checkout or worktree of the project):
   qstack merge-watch <pr>       wait for the PR's checks, then merge only when the gate and the
                                 configuration allow it; --no-merge watches only; --approved stands
                                 for the developer's own word when autonomy.mergeOnGreen is off;
+                                --unattended enforces autonomy.unattendedMerge and holds high-risk PRs;
                                 --cleanup-worktree / --no-cleanup-worktree overrides post-merge cleanup
+  qstack autopilot <start|tick|status|pause|resume|finish|check-gate> [...]
+                                local circuit-breaker, pause/pickup checkpoint, and trusted unattended
+                                merge-gate helper for qstack:autopilot runs
+  qstack trail <log|show|audit-check> [...]
+                                append-only TSV decision trail (decisions.tsv) for autonomous runs
   qstack verify --kind <k> -- <cmd...>
                                 run a command cleanly and record exitCode + durationMs evidence
   qstack evidence <record|list|check> [...]
-                                SHA-bound verification evidence ledger for HEAD / PR commits
+                                SHA-bound verification evidence ledger (with patch-id carry-over for review)
   qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
                                 summarize workflow events and arena/swarm trials
   qstack board-sync [--issue <N>] [--pr <M>]
@@ -66,6 +72,7 @@ if PLUGIN_ROOT not in sys.path:
     sys.path.insert(0, PLUGIN_ROOT)
 
 from lib.adapters import cmd_session_context, cmd_setup_codex, cmd_sync_antigravity  # noqa: E402
+from lib.autopilot import cmd_autopilot  # noqa: E402
 from lib.board import cmd_board_sync, cmd_sprint_name, sprint_name  # noqa: E402,F401 (sprint_name imported by tests)
 from lib.config import (  # noqa: E402
     Config,
@@ -82,6 +89,7 @@ from lib.merge import cmd_hold_check, cmd_merge_watch  # noqa: E402
 from lib.pull_main import cmd_pull_main  # noqa: E402
 from lib.reviewers import cmd_reviewers  # noqa: E402
 from lib.task import cmd_task  # noqa: E402
+from lib.trail import cmd_trail  # noqa: E402
 from lib.tree import cmd_tree_snapshot  # noqa: E402
 from lib.upstream import cmd_upgrade, cmd_upstream  # noqa: E402
 from lib.worktree import cmd_worktree, cmd_worktree_leftovers  # noqa: E402
@@ -100,6 +108,8 @@ COMMANDS = {
     "upstream": cmd_upstream,
     "hold-check": cmd_hold_check,
     "merge-watch": cmd_merge_watch,
+    "autopilot": cmd_autopilot,
+    "trail": cmd_trail,
     "verify": cmd_verify,
     "evidence": cmd_evidence,
     "stats": cmd_stats,

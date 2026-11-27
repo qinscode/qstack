@@ -92,7 +92,7 @@ class EvolutionTest(unittest.TestCase):
         return bindir
 
     def test_python_isolated_mode_runs_all_top_level_commands(self):
-        for sub in ("--help", "evidence --help", "stats --help", "worktree --help", "sync-antigravity --help"):
+        for sub in ("--help", "autopilot --help", "trail --help", "evidence --help", "stats --help", "worktree --help", "sync-antigravity --help"):
             parts = sub.split()
             out = run(parts, self.repo, self.home)
             self.assertEqual(out.returncode, 0, f"{sub}: {out.stdout + out.stderr}")
@@ -402,7 +402,7 @@ exit 0
         self.assertEqual(synced.returncode, 0, synced.stderr)
         # 18 wrappers exist (flow updated; 5 locked deleted/skipped; triage custom left untouched + warning).
         self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "to-spec", "SKILL.md")))
-        for locked in ("to-tickets", "implement-spec", "wayfinder", "handoff"):
+        for locked in ("autopilot", "to-tickets", "implement-spec", "wayfinder", "handoff"):
             self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", locked, "SKILL.md")))
         self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
         self.assertIn("<!-- qstack-wrapper: flow -->", read_text(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))

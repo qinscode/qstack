@@ -67,9 +67,10 @@ text, this file wins. None of them relaxes a rule of the project (`AGENTS.md`, t
   checkout's absolute path, the task, and the bar (what must be true for the task to count as
   done). A rule every subagent must follow goes into the project's `shared.rules` or the plugin's
   `rules/worker.md`, not into each brief.
-- **Arena and swarm run only when the developer asks for them by name.** Never on your own
+- **Arena, swarm, and autopilot run only when the developer asks for them by name.** Never on your own
   initiative, as a step of `flow`, or as a second review of a PR. Saying in one line that an arena
-  would fit is fine.
+  or autopilot run would fit is fine. Every autopilot run is capped by `pace.autopilot`
+  (`maxIterations`, `maxStagnant`, `budgetMinutes`) enforced in code by `qstack autopilot`.
 - **Start independent pieces at the start.** When planning, name every piece that needs nothing
   from the others and start it in its own worktree at the same time as the first piece.
 - **Say when it will finish.** When launching anything expected to run over

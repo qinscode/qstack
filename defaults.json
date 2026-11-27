@@ -97,6 +97,7 @@
     ],
     "highRiskPaths": [],
     "requireEvidence": [],
+    "carryReviewOnPatchId": true,
     "notes": [],
     "selfApproval": null
   },
@@ -108,6 +109,7 @@
     "actOnReviewFindings": false,
     "commitWhenVerified": false,
     "mergeOnGreen": false,
+    "unattendedMerge": false,
     "cleanupWorktreeOnMerge": false
   },
   "reviewers": {
@@ -159,6 +161,13 @@
       "workers": 6,
       "maxWorkers": 10,
       "budgetMinutes": 20
+    },
+    "autopilot": {
+      "maxIterations": 8,
+      "maxStagnant": 2,
+      "budgetMinutes": 120,
+      "crossModelTrailAudit": true,
+      "heartbeatMinutes": 15
     },
     "trialLog": "~/.claude/qstack/trial-log.tsv",
     "eventLog": "~/.claude/qstack/events.jsonl"

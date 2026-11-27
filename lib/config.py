@@ -79,9 +79,13 @@ class Config:
             self._warn_unknown(layer, path)
             data = deep_merge(data, layer)
         # Team caps on personal autonomy.
-        if data["merge"].get("agentMerge") == "never" and data["autonomy"].get("mergeOnGreen"):
-            data["autonomy"]["mergeOnGreen"] = False
-            self.warnings.append("merge.agentMerge is 'never' for this project: autonomy.mergeOnGreen forced to false")
+        if data["merge"].get("agentMerge") == "never":
+            if data["autonomy"].get("mergeOnGreen"):
+                data["autonomy"]["mergeOnGreen"] = False
+                self.warnings.append("merge.agentMerge is 'never' for this project: autonomy.mergeOnGreen forced to false")
+            if data["autonomy"].get("unattendedMerge"):
+                data["autonomy"]["unattendedMerge"] = False
+                self.warnings.append("merge.agentMerge is 'never' for this project: autonomy.unattendedMerge forced to false")
         # Facts read from git when the team file does not state them.
         repo = data["repo"]
         if not repo.get("slug"):
