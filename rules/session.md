@@ -36,7 +36,7 @@ A switch that is off means that step is proposed to the developer and waits for 
   about {{REQ_LINES}} lines or a design document past about {{DESIGN_LINES}} means more than one
   deliverable: stop and split.
 - **The session does the work.** A subagent is for a bounded search or one independent piece. A
-  Workflow, an arena or a swarm runs only when the developer asks for it by name in this conversation.
+  Workflow, an arena, a swarm or an autopilot runs only when the developer asks for it by name in this conversation.
 - **Every subagent brief starts with the worker rules:** run
   `python3 -I "{{PLUGIN_ROOT}}/bin/qstack" worker-rules`, and make the first line of the brief
   `Read <the path it printed> before anything else.`

@@ -95,7 +95,7 @@ def cmd_merge_watch(cfg, args):
     `MERGED <sha>`, `GREEN ... not merged: <why>` (exit 0), or `NOT MERGED ...` (exit 1)."""
     flags = {a for a in args if a.startswith("--")}
     numbers = [a for a in args if a.isdigit()]
-    allowed_flags = {"--no-merge", "--approved", "--cleanup-worktree", "--no-cleanup-worktree"}
+    allowed_flags = {"--no-merge", "--approved", "--unattended", "--cleanup-worktree", "--no-cleanup-worktree"}
     if (
         len(numbers) != 1
         or (flags - allowed_flags)
@@ -103,12 +103,13 @@ def cmd_merge_watch(cfg, args):
         or ("--cleanup-worktree" in flags and "--no-cleanup-worktree" in flags)
     ):
         print(
-            "usage: qstack merge-watch <pr-number> [--no-merge] [--approved] [--cleanup-worktree|--no-cleanup-worktree]",
+            "usage: qstack merge-watch <pr-number> [--no-merge] [--approved] [--unattended] [--cleanup-worktree|--no-cleanup-worktree]",
             file=sys.stderr,
         )
         return 2
     n = numbers[0]
     pr_int = int(n)
+    unattended = "--unattended" in flags
     started = time.monotonic()
     head_branch = ""
 
@@ -116,6 +117,7 @@ def cmd_merge_watch(cfg, args):
         emit_event(cfg, "merge_watch.result", {
             "pr": pr_int,
             "outcome": outcome,
+            "unattended": unattended,
             "headOid": head_oid or None,
             "branch": head_branch or None,
             "issue": issue_number_from_branch_name(head_branch),
@@ -235,11 +237,19 @@ def cmd_merge_watch(cfg, args):
         reasons.append("--no-merge was passed")
     if merge_cfg.get("agentMerge") == "never":
         reasons.append("merge.agentMerge is 'never' for this project")
-    elif not cfg.data["autonomy"].get("mergeOnGreen") and "--approved" not in flags:
-        reasons.append("autonomy.mergeOnGreen is off")
+    elif "--approved" not in flags:
+        if not cfg.data["autonomy"].get("mergeOnGreen"):
+            reasons.append("autonomy.mergeOnGreen is off")
+        if unattended and not cfg.data["autonomy"].get("unattendedMerge"):
+            reasons.append("autonomy.unattendedMerge is off (unattended autopilot stops at merge-ready)")
     req_evidence = merge_cfg.get("requireEvidence") or []
     if req_evidence:
-        ev_res = check_evidence(cfg, sha=head_oid, required=req_evidence)
+        ev_res = check_evidence(
+            cfg,
+            sha=head_oid,
+            required=req_evidence,
+            allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)),
+        )
         if not ev_res["ok"]:
             unmet = [
                 *ev_res["missing"],
@@ -261,7 +271,11 @@ def cmd_merge_watch(cfg, args):
     record = merge_cfg.get("selfApproval")
     body = None
     section = None
-    if high_risk and not record:
+    if high_risk and unattended:
+        reasons.append(
+            f"unattended runs never merge high-risk paths ({', '.join(high_risk)})"
+        )
+    elif high_risk and not record:
         reasons.append(
             f"it touches high-risk paths ({', '.join(high_risk)}) and merge.selfApproval is not configured"
         )
