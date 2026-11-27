@@ -5,7 +5,8 @@
 ## Repository Layout
 
 - `bin/qstack` — Python 3.12+ stdlib CLI entrypoint (`python3 -I` isolated-mode safe).
-- `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `dashboard_proxy`, `upstream`, `common`).
+- `install.sh` — Zero-dependency POSIX `sh` bootstrap script that checks Python 3.12+, locates/fetches `qstack`, and launches `qstack install`.
+- `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `tui`, `installer`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `dashboard_proxy`, `upstream`, `common`).
 - `plugins/qstack-dashboard/` — Optional companion plugin (`qstack-dashboard@qstack`) registered in `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, containing `.claude-plugin/`, `.codex-plugin/`, `bin/qstack-dashboard`, `dashboard_lib/` (`dashboard`, `dashboard_data`, `dashboard_ui`), and `skills/dashboard/`.
 - `defaults.json` — Layer-1 schema and default configuration values.
 - `upstream-skills.json` — Pinned upstream skill baseline for `qstack upstream`.
@@ -92,3 +93,4 @@ Targeted test modules:
 - `tests/test_v090.py` — trusted policy baseline, dynamic shim, `qstack verify` & dirty-tree guard, timing stats, post-merge worktree cleanup.
 - `tests/test_v091.py` — auto cross-vendor reviewers, priority resolution, and `reviewers setup`.
 - `tests/test_v092.py` — upstream skill check/diff/three-way sync and multi-runtime `qstack upgrade`.
+- `tests/test_installer.py` — `lib/tui` widgets/width/color degradation, `qstack install` interactive/flag/dry-run/JSON flows, `qstack init` interactive & `--smart`, `reviewers setup` TUI, and `install.sh` bootstrap checks.

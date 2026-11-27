@@ -548,6 +548,150 @@ def _interactive_setup_wizard(cfg, status):
     return scope, updates
 
 
+def _tui_setup_wizard(cfg, status, meta, no_color=False):
+    from lib.adapters import get_plugin_version
+    from lib.tui import TUI, Choice, TuiCancelled
+
+    ui = TUI(force_color=False if no_color else None, force_plain=bool(no_color), total_steps=4)
+    ui.hero(get_plugin_version(), "CROSS-VENDOR PEER REVIEWER SETUP")
+    ui.intro("REVIEWERS SETUP", tag=f"mode={meta['mode']}")
+
+    avail_rows = []
+    for name in ("codex", "claude", "antigravity"):
+        info = status[name]
+        state_badge = ui.theme.green("installed") if info["available"] else ui.theme.slate("missing")
+        en_badge = ui.theme.cyan("enabled") if info["enabled"] else ui.theme.slate("disabled")
+        mod_txt = info["defaultModel"] or "(cli default)"
+        extra = ""
+        if "probe" in info:
+            p = info["probe"]
+            extra = ui.theme.green(f" · probe OK ({p['latencyMs']}ms)") if p["ok"] else ui.theme.coral(f" · probe FAIL ({p['error']})")
+        avail_rows.append((name, f"{state_badge} · {en_badge} · cli={info['cli']} · model={mod_txt}{extra}"))
+    ui.note_card("Reviewer CLI Availability", avail_rows, tone="accent")
+
+    matrix_rows = [
+        (f"inside {rt}", f"{meta['matrix'][rt]['selected'] or '(none eligible)'}  {ui.theme.slate('(' + ', '.join(meta['matrix'][rt]['priority']) + ')')}")
+        for rt in HOST_RUNTIMES
+    ]
+    ui.note_card("Current Cross-Vendor Matrix", matrix_rows, tone="dim")
+
+    has_proj = bool(cfg.main_checkout)
+    scope = "project" if has_proj else "user"
+    ui.step_header(1, "Configuration Scope", "Personal preference layer — never modifies team guardrails.")
+    if has_proj:
+        scope = ui.select_one(
+            "Where should reviewer preferences be saved?",
+            [
+                Choice("project", "This project (.claude/qstack.local.json)", hint="gitignored · shared across worktrees", badge="project", badge_tone="accent"),
+                Choice("user", f"Global ({cfg.user_path or '~/.claude/qstack.json'})", hint="applies to every qstack project"),
+            ],
+            default="project",
+        )
+    else:
+        ui.step_done("Configuration Scope", f"Global ({cfg.user_path or '~/.claude/qstack.json'})")
+
+    ui.step_header(2, "Enabled Reviewer CLIs", "Toggle which installed CLIs may act as peer reviewers.")
+    installed = [name for name in ("codex", "claude", "antigravity") if status[name]["available"]]
+    default_on = set(installed) if installed else {name for name in ("codex", "claude", "antigravity") if status[name]["enabled"]}
+    cli_choices = [
+        Choice(
+            value=b,
+            label=f"{b} ({status[b]['cli']})",
+            badge="installed" if status[b]["available"] else "not on PATH",
+            badge_tone="ok" if status[b]["available"] else "warn",
+            hint=f"model: {status[b]['defaultModel'] or 'cli default'}",
+            selected=(b in default_on),
+        )
+        for b in ("codex", "claude", "antigravity")
+    ]
+    enabled_list = ui.select_many("Enabled reviewer backends", cli_choices)
+    enabled_set = set(enabled_list)
+
+    ui.step_header(3, "Selection Mode", "Auto cross-vendor avoids matching your active host runtime.")
+    mode = ui.select_one(
+        "Reviewer resolution mode",
+        [
+            Choice("auto", "Auto cross-vendor (Recommended)", hint="automatically picks highest eligible non-host CLI", badge="smart", badge_tone="accent"),
+            Choice("fixed", "Fixed reviewer(s)", hint="always run a specific backend or multi-model list"),
+            Choice("off", "Off (disable external peer review)", hint="sets reviewers.default = []"),
+        ],
+        default="auto",
+    )
+
+    updates = {
+        b: {"enabled": (b in enabled_set)} for b in ("codex", "claude", "antigravity")
+    }
+
+    ui.step_header(4, "Priority & Routing", "Order preferred cross-vendor backends.")
+    if mode == "off":
+        updates["default"] = []
+        ui.step_done("Priority & Routing", "External peer review disabled")
+    elif mode == "fixed":
+        cur_default = ",".join(s for s in (cfg.data["reviewers"].get("default") or []) if s != "auto") or ",".join(enabled_list)
+        raw_def = ui.prompt_text(
+            "Fixed reviewer spec(s) (comma-separated, e.g. codex,claude:opus)",
+            default=cur_default,
+        )
+        parsed = parse_candidate_specs(_split_csv_items([raw_def or ""]), "default")
+        updates["default"] = [_canonical_spec(b, m) for b, m in parsed]
+    else:
+        updates["default"] = ["auto"]
+        cur_prio = list(cfg.data["reviewers"].get("priority") or DEFAULT_PRIORITY)
+        ordered = [s for s in cur_prio if parse_reviewer_spec(s)[0] in enabled_set]
+        for b in DEFAULT_PRIORITY:
+            if all(parse_reviewer_spec(s)[0] != b for s in ordered):
+                ordered.append(b)
+        for s in cur_prio:
+            if s not in ordered:
+                ordered.append(s)
+
+        prio_choices = [
+            Choice(
+                value=spec,
+                label=spec,
+                badge="enabled" if parse_reviewer_spec(spec)[0] in enabled_set else "disabled",
+                badge_tone="ok" if parse_reviewer_spec(spec)[0] in enabled_set else "dim",
+            )
+            for spec in ordered
+        ]
+        new_prio = ui.reorder_list(
+            "Global priority order",
+            prio_choices,
+            subtitle="Highest enabled & installed non-host backend wins.",
+        )
+        parsed_prio = parse_candidate_specs(new_prio, "priority")
+        updates["priority"] = [_canonical_spec(b, m) for b, m in parsed_prio]
+
+        want_overrides = ui.confirm(
+            "Customize per-runtime priority overrides?",
+            default=False,
+            subtitle="Optional: e.g. prefer claude first when running inside Antigravity.",
+            yes_label="Yes, customize",
+            no_label="Inherit global order",
+        )
+        by_rt = {}
+        existing_by_rt = cfg.data["reviewers"].get("priorityByRuntime") or {}
+        if want_overrides:
+            for rt in HOST_RUNTIMES:
+                cur_rt = existing_by_rt.get(rt)
+                cur_rt_txt = ",".join(cur_rt) if cur_rt else "inherit"
+                ans = ui.prompt_text(f"Priority inside {rt} ('inherit' or comma list)", default=cur_rt_txt).strip()
+                if ans.lower() in ("inherit", "clear", "default", "none", ""):
+                    by_rt[rt] = None
+                else:
+                    parsed_rt = parse_candidate_specs(_split_csv_items([ans]), f"priorityByRuntime.{rt}")
+                    by_rt[rt] = [_canonical_spec(b, m) for b, m in parsed_rt]
+        else:
+            for rt in HOST_RUNTIMES:
+                by_rt[rt] = None
+        updates["priorityByRuntime"] = by_rt
+
+    target_path = _setup_target_path(cfg, scope)
+    if not ui.confirm(f"Save settings to {target_path}?", default=True, yes_label="Save settings", no_label="Cancel"):
+        raise TuiCancelled()
+    return ui, scope, target_path, updates
+
+
 def _write_reviewer_settings(target_path, updates):
     if os.path.exists(target_path):
         try:
@@ -620,6 +764,7 @@ def cmd_reviewers_setup(cfg, args):
     parser.add_argument("--show", action="store_true", help="print status, matrix, and setup guidance without writing")
     parser.add_argument("--yes", action="store_true", help="apply flag updates without prompting")
     parser.add_argument("--interactive", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--no-color", action="store_true", help="disable ANSI colors in interactive mode")
     parser.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
     try:
         ns = parser.parse_args(args)
@@ -675,6 +820,29 @@ def cmd_reviewers_setup(cfg, args):
             return 0
 
         if not ns.show and not has_mutating_flags and (ns.interactive or sys.stdin.isatty()) and not ns.as_json:
+            from lib.tui import TuiCancelled, can_use_raw_tty
+
+            if can_use_raw_tty():
+                try:
+                    ui, scope, target_path, updates = _tui_setup_wizard(cfg, status, meta, no_color=ns.no_color)
+                except (TuiCancelled, KeyboardInterrupt, EOFError):
+                    print("\nAborted.", file=sys.stderr)
+                    return 1
+                _write_reviewer_settings(target_path, updates)
+                from lib.config import Config
+                new_cfg = Config(cwd=cfg.cwd)
+                _, _, new_meta = resolve_reviewers_detailed(new_cfg)
+                ui.note_card(
+                    "Effective Cross-Vendor Resolution",
+                    [
+                        (f"inside {rt}", f"{new_meta['matrix'][rt]['selected'] or '(none eligible)'}  ({', '.join(new_meta['matrix'][rt]['priority'])})")
+                        for rt in HOST_RUNTIMES
+                    ],
+                    tone="ok",
+                )
+                ui.outro(f"Saved reviewer preferences to {target_path}", tone="ok")
+                return 0
+
             _print_setup_overview(cfg, status, meta["matrix"], meta)
             print()
             try:

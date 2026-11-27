@@ -145,7 +145,23 @@ flowchart LR
 
 ## Install & Upgrade
 
-### First-time install
+### Interactive CLI installer (Recommended)
+
+Launch the zero-dependency interactive terminal installer (`qstack install`) to auto-detect installed runtimes (`Claude Code`, `Codex`, `Antigravity`), wire `~/.local/bin/qstack`, optionally include `qstack-dashboard`, configure cross-vendor reviewers & autonomy presets, initialize `.claude/qstack.json`, and run `qstack doctor` in one guided flow:
+
+```bash
+# From a local clone:
+./install.sh
+# Or directly via the CLI (supports --yes / --dry-run / --json for automation):
+qstack install
+qstack install --dry-run
+qstack install --yes --runtimes claude,codex --with-dashboard --autonomy balanced
+
+# First-time bootstrap on a fresh machine (private repo via gh, or public git):
+gh api repos/qinscode/qstack/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+### First-time install (manual per-runtime)
 
 Each developer installs the plugin once (the repository is private, so you need read access via `gh auth login` or an SSH key with no passphrase prompt):
 
@@ -474,7 +490,8 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack get [--lines] <dotted.key>` | Print one value (`--lines` prints list elements one per line). | `0` ok, `1` unset/unknown, `2` usage |
 | `qstack sources` | Show every config layer path and whether it was read or absent. | `0` |
 | `qstack doctor [--probe] [--probe-timeout S]` | Validate config paths, regexes, sprint format, skills, CLIs, and worktrees (`--probe` live-tests default reviewers). | `0` ok, `1` any `FAIL` |
-| `qstack init` | Write starter `.claude/qstack.json` (never overwrites). | `0` created, `1` exists |
+| `qstack install [--yes] [--dry-run] [--json] [...]` | Interactive TUI & deterministic installer for Claude/Codex/Antigravity, optional `qstack-dashboard`, personal preferences, repo init, and `doctor`. | `0` ok, `1` cancelled/failed, `2` usage |
+| `qstack init [--yes] [--smart] [--interactive]` | Write starter `.claude/qstack.json` (interactive onboarding wizard on TTY; `--smart` auto-fills slug/branch/existing docs; never overwrites). | `0` created, `1` exists/cancelled |
 | `qstack worker-rules [--print]` | Render `<git common dir>/qstack/worker-rules.md` for subagents and print its path. | `0` ok, `1` not in git |
 | `qstack session-context [--runtime claude\|codex\|antigravity] [--format text\|codex-hook\|antigravity-hook]` | Emit compact SessionStart rules (`codex` / `antigravity` append runtime adapters and emit hook JSON). | `0` |
 | `qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]` | Install self-healing `~/.local/bin/qstack` shim and idempotently register `SessionStart` in `~/.codex/hooks.json`. | `0` ok, `1` error |

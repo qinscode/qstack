@@ -1,5 +1,6 @@
 """Layered configuration loader and basic config/init/worker-rules commands."""
 
+import argparse
 import copy
 import json
 import os
@@ -17,6 +18,7 @@ from lib.common import (
     read_json,
     run_cmd,
     slug_from_remote,
+    write_atomic,
 )
 
 
@@ -231,20 +233,172 @@ def cmd_sources(cfg, _args):
     return 0
 
 
-def cmd_init(cfg, _args):
+def _interactive_init_wizard(cfg, no_color=False):
+    from lib.adapters import get_plugin_version
+    from lib.installer import _build_team_starter, detect_repo_profile
+    from lib.tui import TUI, Choice, TuiCancelled
+
+    repo_root = cfg.main_checkout or cfg.checkout
+    profile = detect_repo_profile(repo_root)
+    ui = TUI(force_color=False if no_color else None, force_plain=bool(no_color), total_steps=4)
+    ui.hero(get_plugin_version(), "PROJECT ONBOARDING · .claude/qstack.json")
+    ui.intro("QSTACK INIT", tag=profile["slug"] or os.path.basename(repo_root or "."))
+
+    docs_found = ", ".join(f"{k}={v}" for k, v in profile["docs"].items()) or "none detected"
+    stack_found = ", ".join(profile["stack"]) or "generic"
+    ui.note_card(
+        "Repository Scan",
+        [
+            ("Checkout", repo_root or "(unknown)"),
+            ("Repo / Branch", f"{profile['slug'] or '(unset)'} ({profile['defaultBranch']})"),
+            ("Stack", stack_found),
+            ("Existing Docs", docs_found),
+        ],
+        tone="accent",
+    )
+
+    try:
+        ui.step_header(1, "Starter Template", "Auto-fill detected repository facts or start blank.")
+        template_mode = ui.select_one(
+            "Choose starter template",
+            [
+                Choice("smart", "Smart starter (Recommended)", hint="pre-fill detected slug, branch, and existing docs", badge="auto-detect", badge_tone="accent"),
+                Choice("blank", "Minimal blank starter", hint="keep optional docs/repo fields as null"),
+            ],
+            default="smart",
+        )
+
+        ui.step_header(2, "Merge Policy", "Team guardrails stored in .claude/qstack.json (never weakened by personal layers).")
+        merge_choice = ui.select_one(
+            "Default PR merge policy",
+            [
+                Choice("merge-allowed", "Merge commit · agent merge allowed", hint="merge.method=merge, agentMerge=allowed", badge="default", badge_tone="accent"),
+                Choice("squash-allowed", "Squash merge · agent merge allowed", hint="merge.method=squash, agentMerge=allowed"),
+                Choice("rebase-allowed", "Rebase merge · agent merge allowed", hint="merge.method=rebase, agentMerge=allowed"),
+                Choice("human-only", "Human-only merge (agentMerge: never)", hint="agents prepare PRs; humans always click merge", badge="strict", badge_tone="warn"),
+            ],
+            default="merge-allowed",
+        )
+
+        overrides = {}
+        if merge_choice == "squash-allowed":
+            overrides["merge"] = {"method": "squash", "agentMerge": "allowed"}
+        elif merge_choice == "rebase-allowed":
+            overrides["merge"] = {"method": "rebase", "agentMerge": "allowed"}
+        elif merge_choice == "human-only":
+            overrides["merge"] = {"agentMerge": "never"}
+
+        ui.step_header(3, "Targeted Tests", "Fast file-scoped test command workers run before opening a PR.")
+        suggested = profile["suggestedTests"]
+        if suggested:
+            test_choices = [
+                Choice(f"preset:{idx}", f"{entry['name']}: {entry['command']}", badge="detected", badge_tone="ok")
+                for idx, entry in enumerate(suggested)
+            ]
+            test_choices.append(Choice("custom", "Enter a custom test command"))
+            test_choices.append(Choice("skip", "Skip for now (configure later)"))
+            t_pick = ui.select_one("Targeted test command", test_choices, default="preset:0")
+            if t_pick.startswith("preset:"):
+                idx = int(t_pick.split(":", 1)[1])
+                overrides["tests"] = {"targeted": [suggested[idx]]}
+            elif t_pick == "custom":
+                cmd = ui.prompt_text("Targeted test command", default="")
+                if cmd:
+                    overrides["tests"] = {"targeted": [{"name": "Targeted tests", "command": cmd}]}
+        else:
+            add_test = ui.confirm(
+                "Add a targeted test command now?",
+                default=False,
+                yes_label="Yes, add command",
+                no_label="Skip for now",
+            )
+            if add_test:
+                cmd = ui.prompt_text("Targeted test command", default="")
+                if cmd:
+                    overrides["tests"] = {"targeted": [{"name": "Targeted tests", "command": cmd}]}
+
+        ui.step_header(4, "GitHub Project Board", "Optional GitHub Projects v2 integration for `qstack task` & `board-sync`.")
+        use_board = ui.confirm(
+            "Enable GitHub Project board sync?",
+            default=False,
+            yes_label="Yes, enable board",
+            no_label="No, skip board",
+        )
+        if use_board:
+            num_raw = ui.prompt_text(
+                "GitHub Project number",
+                default="",
+                validator=lambda v: None if (not v or (v.isdigit() and int(v) > 0)) else "Enter a positive integer or leave blank",
+            )
+            board_cfg = {"enabled": True}
+            if num_raw:
+                board_cfg["number"] = int(num_raw)
+            overrides["board"] = board_cfg
+
+        starter = _build_team_starter(
+            cfg,
+            repo_profile=profile,
+            smart=(template_mode == "smart"),
+            overrides=overrides or None,
+        )
+        confirm = ui.confirm(
+            f"Write {cfg.team_path}?",
+            default=True,
+            yes_label="Write config",
+            no_label="Cancel",
+        )
+        if not confirm:
+            raise TuiCancelled()
+    except (TuiCancelled, KeyboardInterrupt, EOFError):
+        ui.outro("Init cancelled — no file was written.", tone="warn")
+        return 1
+
+    write_atomic(cfg.team_path, json.dumps(starter, indent=2, ensure_ascii=False) + "\n")
+    ui.note_card(
+        "Created Team Config",
+        [
+            ("File", cfg.team_path),
+            ("Next 1", "qstack doctor          (validate paths, regexes & CLIs)"),
+            ("Next 2", "qstack reviewers setup (configure cross-vendor peer reviewers)"),
+        ],
+        tone="ok",
+    )
+    ui.outro("Repository initialized.", tone="ok")
+    return 0
+
+
+def cmd_init(cfg, args):
+    parser = argparse.ArgumentParser(prog="qstack init", allow_abbrev=False)
+    parser.add_argument("--yes", "-y", "--defaults", dest="yes", action="store_true", help="write starter without prompts")
+    parser.add_argument("--smart", action="store_true", help="pre-fill detected repo slug, default branch, and existing docs")
+    parser.add_argument("--interactive", action="store_true", help="launch interactive repository setup wizard")
+    parser.add_argument("--no-color", action="store_true", help="disable ANSI colors")
+    try:
+        ns = parser.parse_args(args)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
     if not cfg.checkout:
         print("qstack: not inside a git checkout", file=sys.stderr)
         return 1
     if os.path.exists(cfg.team_path):
         print(f"qstack: {cfg.team_path} already exists; not overwritten", file=sys.stderr)
         return 1
-    skip_init = set(PERSONAL_SECTIONS) | {"version", "dashboard"}
-    starter = {"version": 1}
-    starter.update({k: copy.deepcopy(v) for k, v in cfg.defaults.items() if k not in skip_init})
-    os.makedirs(os.path.dirname(cfg.team_path), exist_ok=True)
-    with open(cfg.team_path, "w", encoding="utf-8") as fh:
-        json.dump(starter, fh, indent=2)
-        fh.write("\n")
+
+    want_interactive = (not ns.yes and not ns.smart) and (ns.interactive or (sys.stdin.isatty() and sys.stdout.isatty()))
+    if want_interactive:
+        return _interactive_init_wizard(cfg, no_color=ns.no_color)
+
+    if ns.smart:
+        from lib.installer import _build_team_starter, detect_repo_profile
+        profile = detect_repo_profile(cfg.main_checkout or cfg.checkout)
+        starter = _build_team_starter(cfg, repo_profile=profile, smart=True)
+    else:
+        skip_init = set(PERSONAL_SECTIONS) | {"version", "dashboard"}
+        starter = {"version": 1}
+        starter.update({k: copy.deepcopy(v) for k, v in cfg.defaults.items() if k not in skip_init})
+
+    write_atomic(cfg.team_path, json.dumps(starter, indent=2, ensure_ascii=False) + "\n")
     print(
         f"wrote {cfg.team_path}\n"
         "Fill in the null values this project has, delete the sections it does not use, then run `qstack doctor`.\n"

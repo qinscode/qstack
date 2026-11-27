@@ -7,7 +7,11 @@ Usage (run from any checkout or worktree of the project):
                                 --lines prints a list one item per line
   qstack sources                which files were read, in merge order
   qstack doctor [--probe]       check the configuration against the checkout; exit 1 on a FAIL
-  qstack init                   write a starter .claude/qstack.json (never overwrites)
+  qstack install [--yes] [--dry-run] [--json] [...]
+                                interactive TUI & deterministic installer for Claude, Codex, Antigravity,
+                                optional qstack-dashboard, personal preferences, and repo onboarding
+  qstack init [--yes] [--interactive]
+                                write a starter .claude/qstack.json (interactive wizard on TTY; never overwrites)
   qstack worker-rules           render the worker rules for subagents; prints the file's path
   qstack session-context [--runtime claude|codex|antigravity] [--format text|codex-hook|antigravity-hook]
                                 the always-on rules a SessionStart hook injects
@@ -89,6 +93,7 @@ from lib.dashboard_proxy import cmd_dashboard  # noqa: E402
 from lib.doctor import cmd_doctor  # noqa: E402
 from lib.events import cmd_stats  # noqa: E402
 from lib.evidence import cmd_evidence, cmd_verify  # noqa: E402
+from lib.installer import cmd_install  # noqa: E402
 from lib.merge import cmd_hold_check, cmd_merge_watch  # noqa: E402
 from lib.pull_main import cmd_pull_main  # noqa: E402
 from lib.reviewers import cmd_reviewers  # noqa: E402
@@ -103,6 +108,7 @@ COMMANDS = {
     "get": cmd_get,
     "sources": cmd_sources,
     "doctor": cmd_doctor,
+    "install": cmd_install,
     "init": cmd_init,
     "worker-rules": cmd_worker_rules,
     "session-context": cmd_session_context,
