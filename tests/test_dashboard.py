@@ -89,7 +89,7 @@ class DashboardTest(unittest.TestCase):
         self._git("config", "user.name", "Test Dev")
         self._git("config", "user.email", "dev@example.com")
         self._git("config", "commit.gpgsign", "false")
-        self._write_text(".gitignore", ".worktree/\n.work/\n.claude/qstack.local.json\n")
+        self._write_text(".gitignore", ".work/\n.worktree/\n")
         self._write_text("README.md", "# Demo Repo\n")
         self._write_json(".claude/qstack.json", {
             "version": 1,

@@ -26,7 +26,7 @@ Distilled from `pstack`'s `poteto-mode` principle library (cursor/plugins, MIT) 
 
 ## Verification
 
-- **Prove It Works.** Never declare done from code inspection or "it compiles". Run the real check on the real artifact and record it with `qstack evidence record`.
+- **Prove It Works.** Never declare done from code inspection or "it compiles". Run the real check cleanly on the real artifact (`qstack verify --kind test -- <cmd>`).
 - **Fix Root Causes.** Trace failures to the first place the system diverged and fix them there. A defensive guard is a fix only when the state it handles is legitimate.
 - **Sequence Work into Verifiable Units.** Break multi-step changes into small units that each end in a concrete check; verify unit `N` before starting unit `N+1`.
 - **Test Behavior, Not Implementation.** Assert observable user/caller contracts so tests break on regressions and survive internal refactoring.
@@ -35,7 +35,7 @@ Distilled from `pstack`'s `poteto-mode` principle library (cursor/plugins, MIT) 
 ## Delegation
 
 - **Guard the Context Window.** Keep large logs, long files, and exploratory searches out of the main thread via bounded subagents; keep concise pointers and summaries in the main thread and `decisions.tsv`.
-- **Never Block on the Human.** On reversible engineering choices inside your scope, make the sound call, record the rationale in `qstack trail log`, and proceed. Pause only for irreversible outward writes, genuine product/business calls no repo evidence can settle, or team guardrails (`merge.holdPaths`, `merge.highRiskPaths`, `merge.agentMerge: "never"`).
+- **Never Block on the Human.** On reversible engineering choices inside your scope, make the sound call, record the rationale in `qstack trail log`, and proceed. Pause only for irreversible outward writes, genuine product/business calls no repo evidence can settle, or trusted team guardrails (`merge.holdPaths`, `merge.highRiskPaths`, `merge.agentMerge: "never"`).
 
 ## Meta
 

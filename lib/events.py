@@ -155,8 +155,6 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
     sweep_runs = 0
     sweep_removed = 0
     sweep_failures = 0
-    task_starts = {}
-    issue_merges = {}
     ap_started = 0
     ap_completed = 0
     ap_parked = 0
@@ -164,6 +162,8 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
     ap_aborted = 0
     ap_ticks = 0
     ap_breakers = 0
+    task_starts = {}
+    issue_merges = {}
 
     for item in events:
         name = item.get("event")

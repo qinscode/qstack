@@ -92,7 +92,7 @@ class EvolutionTest(unittest.TestCase):
         return bindir
 
     def test_python_isolated_mode_runs_all_top_level_commands(self):
-        for sub in ("--help", "autopilot --help", "trail --help", "evidence --help", "stats --help", "worktree --help", "sync-antigravity --help"):
+        for sub in ("--help", "autopilot --help", "trail --help", "dashboard --help", "evidence --help", "stats --help", "worktree --help", "sync-antigravity --help"):
             parts = sub.split()
             out = run(parts, self.repo, self.home)
             self.assertEqual(out.returncode, 0, f"{sub}: {out.stdout + out.stderr}")
@@ -424,7 +424,7 @@ exit 0
         self.assertIn("Hooks:            unchanged", again.stdout)
 
     def test_session_context_inlines_effective_facts_and_economy_rules(self):
-        # Default config: compact effective facts + fast-path + deterministic CLI + autopilot preserved.
+        # Default config: compact effective facts + fast-path + deterministic CLI + Pace rules preserved.
         default_out = run(["session-context"], self.repo, self.home)
         self.assertEqual(default_out.returncode, 0, default_out.stderr)
         text = default_out.stdout
@@ -438,7 +438,7 @@ exit 0
         self.assertIn("qstack hold-check <pr>", text)
         self.assertIn("qstack merge-watch <pr>", text)
         self.assertIn("qstack evidence record", text)
-        self.assertIn("autopilot", text)
+        self.assertIn("an arena, a swarm or an autopilot", text)
         self.assertNotIn("{{", text)
 
         # Full config: all optional facts rendered in <= 10 lines, empty reviewers -> none (disabled).

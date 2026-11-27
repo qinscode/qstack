@@ -20,7 +20,7 @@
   "interface": {
     "displayName": "qstack",
     "shortDescription": "Configurable issue-to-PR workflow & deterministic CLIs",
-    "longDescription": "Self-contained issue-to-merged-PR workflow for coding agents with 26 native skills (including guarded autopilot and progress dashboard), deterministic task/board/merge/autopilot/trail/dashboard/worktree CLIs, multi-model peer review (Codex, Antigravity, Claude), and layered team/personal guardrails configured via .claude/qstack.json.",
+    "longDescription": "Self-contained issue-to-merged-PR workflow for coding agents with 26 native skills (including guarded poteto-mode autopilot and project dashboard), deterministic task/board/merge/autopilot/trail/dashboard/worktree CLIs, multi-model peer review (Codex, Antigravity, Claude), and layered team/personal guardrails configured via .claude/qstack.json.",
     "developerName": "qinscode",
     "category": "Developer Tools",
     "capabilities": [

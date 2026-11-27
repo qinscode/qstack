@@ -128,8 +128,8 @@
     "actOnReviewFindings": false,
     "commitWhenVerified": false,
     "mergeOnGreen": false,
-    "cleanupWorktreeOnMerge": false,
-    "unattendedMerge": false
+    "unattendedMerge": false,
+    "cleanupWorktreeOnMerge": false
   },
   "reviewers": {
     "default": [

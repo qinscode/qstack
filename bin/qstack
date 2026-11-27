@@ -23,15 +23,15 @@ Usage (run from any checkout or worktree of the project):
   qstack merge-watch <pr>       wait for the PR's checks, then merge only when the gate and the
                                 configuration allow it; --no-merge watches only; --approved stands
                                 for the developer's own word when autonomy.mergeOnGreen is off;
-                                --cleanup-worktree / --no-cleanup-worktree overrides post-merge cleanup;
-                                --unattended enforces autonomy.unattendedMerge and holds high-risk PRs
-  qstack verify --kind <k> -- <cmd...>
-                                run a command cleanly and record exitCode + durationMs evidence
+                                --unattended enforces autonomy.unattendedMerge and holds high-risk PRs;
+                                --cleanup-worktree / --no-cleanup-worktree overrides post-merge cleanup
   qstack autopilot <start|tick|status|pause|resume|finish|check-gate> [...]
-                                deterministic state machine, circuit breakers, pause/pickup, and
-                                unattended merge-gate checks for qstack:autopilot runs
+                                local circuit-breaker, pause/pickup checkpoint, and trusted unattended
+                                merge-gate helper for qstack:autopilot runs
   qstack trail <log|show|audit-check> [...]
                                 append-only TSV decision trail (decisions.tsv) for autonomous runs
+  qstack verify --kind <k> -- <cmd...>
+                                run a command cleanly and record exitCode + durationMs evidence
   qstack evidence <record|list|check> [...]
                                 SHA-bound verification evidence ledger (with patch-id carry-over for review)
   qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
@@ -112,9 +112,9 @@ COMMANDS = {
     "upstream": cmd_upstream,
     "hold-check": cmd_hold_check,
     "merge-watch": cmd_merge_watch,
-    "verify": cmd_verify,
     "autopilot": cmd_autopilot,
     "trail": cmd_trail,
+    "verify": cmd_verify,
     "evidence": cmd_evidence,
     "stats": cmd_stats,
     "dashboard": cmd_dashboard,

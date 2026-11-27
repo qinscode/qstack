@@ -1,8 +1,8 @@
 """SHA-bound local verification evidence ledger (`qstack evidence`, `qstack verify`).
 
-Supports optional `git patch-id --stable` carry-over for `review` evidence across clean
-rebases when `merge.carryReviewOnPatchId` is enabled. Test/build/verify evidence always
-remains strictly bound to the exact commit SHA.
+Supports optional `git patch-id --stable` carry-over for clean `review` evidence across
+clean rebases when `merge.carryReviewOnPatchId` is enabled. Test/build/verify evidence
+and any dirty-tree records always remain strictly bound to the exact commit SHA.
 """
 
 import argparse
@@ -49,7 +49,7 @@ def resolve_sha(cfg, raw_sha=None):
 
 
 def resolve_base_ref(cfg, explicit_base=None):
-    """Resolve a git base ref for computing a branch's stable patch-id, or None."""
+    """Resolve a git base ref for computing a branch's stable patch-id, or `(None, None)`."""
     if explicit_base is not None and str(explicit_base).strip():
         cand = str(explicit_base).strip()
         resolved = git("rev-parse", "--verify", f"{cand}^{{commit}}", cwd=cfg.cwd)
@@ -65,10 +65,10 @@ def resolve_base_ref(cfg, explicit_base=None):
 
 
 def compute_patch_id(cfg, sha, base_ref=None):
-    """Compute `(patch_id, base_ref_name)` for the branch diff `<base>...<sha>` using `git patch-id --stable`.
+    """Compute `(patch_id, base_ref_name)` for `<base>...<sha>` using `git patch-id --stable`.
 
-    Returns `(None, None)` if `sha` is not a local commit, has no resolvable base, equals its base,
-    or produces an empty diff. Never raises on synthetic SHAs (e.g. remote PR head SHAs not fetched locally).
+    Returns `(None, None)` when `sha` is not a local commit, has no resolvable base, equals
+    its base, or produces an empty diff.
     """
     commit_sha = git("rev-parse", "--verify", f"{sha}^{{commit}}", cwd=cfg.cwd)
     if not commit_sha:
@@ -241,8 +241,8 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
     """Verify each required evidence kind has a clean, latest 'pass' entry bound to `sha`.
 
     When `allow_patch_id` (defaulting to `merge.carryReviewOnPatchId`) is True, kinds in
-    `PATCH_ID_CARRY_KINDS` (`review`) may inherit a clean latest record whose `patchId` matches
-    the current commit's stable branch patch-id whenever no exact-SHA record exists.
+    `PATCH_ID_CARRY_KINDS` (`review`) may inherit a clean latest record whose `patchId`
+    matches the current commit's stable branch patch-id whenever no exact-SHA record exists.
     """
     resolved_sha = resolve_sha(cfg, sha)
     merge_cfg = cfg.data.get("merge") or {}
@@ -411,8 +411,8 @@ def cmd_evidence(cfg, args):
                 for r in records:
                     backend = f" [{r['backend']}]" if r.get("backend") else ""
                     dirty_tag = " [dirty]" if r.get("dirty") else ""
-                    src = r.get("source") or "manual"
                     pid = f" (patch:{str(r['patchId'])[:8]})" if r.get("patchId") else ""
+                    src = r.get("source") or "manual"
                     print(f"{r['ts']}  {str(r['sha'])[:12]}  {r['kind']:8} {r['status']:4} ({src}{dirty_tag}){backend}{pid}  {r['summary']}")
             return 0
 

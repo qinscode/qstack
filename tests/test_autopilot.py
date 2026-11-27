@@ -90,8 +90,7 @@ class AutopilotTest(unittest.TestCase):
             fh.write(text)
         return path
 
-    def test_patch_id_carries_review_across_clean_rebase_but_never_tests_or_changed_diff(self):
-        # Branch feat/alpha makes a real code change.
+    def test_patch_id_carries_clean_review_across_rebase_and_rejects_dirty_tests_or_changed_diff(self):
         git_run(self.repo, "checkout", "-q", "-b", "feat/alpha")
         self.write_text("app.py", "def value():\n    return 2\n")
         git_run(self.repo, "add", "app.py")
@@ -103,11 +102,12 @@ class AutopilotTest(unittest.TestCase):
         rec_rev_data = json.loads(rec_rev.stdout)["entry"]
         self.assertIsNotNone(rec_rev_data["patchId"])
         self.assertEqual(rec_rev_data["sha"], h1)
+        self.assertFalse(rec_rev_data["dirty"])
 
-        rec_test = run(["evidence", "record", "--kind", "test", "--summary", "pytest ok"], self.repo, self.home)
-        self.assertEqual(rec_test.returncode, 0, rec_test.stderr)
+        ver_test = run(["verify", "--kind", "test", "--", sys.executable, "-c", "print('ok')"], self.repo, self.home)
+        self.assertEqual(ver_test.returncode, 0, ver_test.stderr)
 
-        # Advance main with an unrelated file and rebase feat/alpha cleanly.
+        # Advance main with an unrelated file and cleanly rebase feat/alpha.
         git_run(self.repo, "checkout", "-q", "main")
         self.write_text("unrelated.txt", "hello\n")
         git_run(self.repo, "add", "unrelated.txt")
@@ -117,7 +117,7 @@ class AutopilotTest(unittest.TestCase):
         h2 = git_run(self.repo, "rev-parse", "HEAD").stdout.strip()
         self.assertNotEqual(h1, h2)
 
-        # Review carries over via stable patch-id; test does NOT carry over.
+        # Clean review carries over via stable patch-id; test NEVER carries over.
         chk_rev = run(["evidence", "check", "--require", "review", "--json"], self.repo, self.home)
         self.assertEqual(chk_rev.returncode, 0, chk_rev.stdout + chk_rev.stderr)
         rev_res = json.loads(chk_rev.stdout)
@@ -141,21 +141,37 @@ class AutopilotTest(unittest.TestCase):
         })
         self.assertEqual(run(["evidence", "check", "--require", "review"], self.repo, self.home).returncode, 1)
 
-        # Re-enable carry-over, then verify an explicit exact-SHA fail beats older carried pass.
-        self.write_json(".claude/qstack.json", {
-            "version": 1,
-            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
-            "merge": {"carryReviewOnPatchId": True},
-        })
+        # Restore clean config, then verify explicit exact-SHA fail overrides older carried pass.
+        git_run(self.repo, "checkout", "--", ".claude/qstack.json")
         self.assertEqual(run(["evidence", "record", "--kind", "review", "--status", "fail", "--summary", "issue on rebased head"], self.repo, self.home).returncode, 0)
         chk_exact_fail = run(["evidence", "check", "--require", "review", "--json"], self.repo, self.home)
         self.assertEqual(chk_exact_fail.returncode, 1)
         self.assertEqual(json.loads(chk_exact_fail.stdout)["failed"], ["review"])
 
-        # Modifying the branch code changes patch-id and invalidates review carry-over.
+        # Dirty review record (--allow-dirty) must NOT satisfy check after rebase.
         self.write_text("app.py", "def value():\n    return 3\n")
         git_run(self.repo, "add", "app.py")
         git_run(self.repo, "commit", "-q", "-m", "feat: return 3")
+        self.write_text("scratch.tmp", "dirty\n")
+        self.assertEqual(
+            run(["evidence", "record", "--kind", "review", "--allow-dirty", "--summary", "dirty review"], self.repo, self.home).returncode,
+            0,
+        )
+        os.unlink(os.path.join(self.repo, "scratch.tmp"))
+        git_run(self.repo, "checkout", "-q", "main")
+        self.write_text("unrelated2.txt", "world\n")
+        git_run(self.repo, "add", "unrelated2.txt")
+        git_run(self.repo, "commit", "-q", "-m", "docs: add unrelated 2")
+        git_run(self.repo, "checkout", "-q", "feat/alpha")
+        git_run(self.repo, "rebase", "-q", "main")
+        chk_dirty = run(["evidence", "check", "--require", "review", "--json"], self.repo, self.home)
+        self.assertEqual(chk_dirty.returncode, 1)
+        self.assertEqual(json.loads(chk_dirty.stdout)["dirty"], ["review"])
+
+        # Modifying branch code changes patch-id and invalidates review carry-over completely.
+        self.write_text("app.py", "def value():\n    return 4\n")
+        git_run(self.repo, "add", "app.py")
+        git_run(self.repo, "commit", "-q", "-m", "feat: return 4")
         chk_changed = run(["evidence", "check", "--require", "review", "--json"], self.repo, self.home)
         self.assertEqual(chk_changed.returncode, 1)
         self.assertEqual(json.loads(chk_changed.stdout)["missing"], ["review"])
@@ -181,12 +197,10 @@ class AutopilotTest(unittest.TestCase):
         self.assertNotIn("\n", row["decision"])
         self.assertTrue(row["why"].startswith("'+"))
 
-        # Audit passes cleanly when commit exists and evidence is populated.
         aud_ok = run(["trail", "audit-check", "--file", trail_file, "--json"], self.repo, self.home)
         self.assertEqual(aud_ok.returncode, 0, aud_ok.stdout + aud_ok.stderr)
         self.assertTrue(json.loads(aud_ok.stdout)["ok"])
 
-        # Broken commit pointer and INCONCLUSIVE result fail audit-check.
         self.assertEqual(run([
             "trail", "log",
             "--file", trail_file,
@@ -209,7 +223,6 @@ class AutopilotTest(unittest.TestCase):
 
     def test_autopilot_lifecycle_stagnation_pause_resume_finish_and_stats(self):
         git_run(self.repo, "checkout", "-q", "-b", "42-autopilot-feature")
-        # 1. Start run with tight stagnation cap.
         started = run([
             "autopilot", "start",
             "--goal", "Implement widget export",
@@ -226,12 +239,10 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(sdata["mergePolicy"], "merge-ready-only")
         self.assertTrue(sdata["run"]["trailPath"].endswith(os.path.join(".work", "42", "decisions.tsv")))
 
-        # Overlapping start without --force is refused.
         dup = run(["autopilot", "start", "--goal", "Other", "--predicate", "ok"], self.repo, self.home)
         self.assertEqual(dup.returncode, 1)
         self.assertIn("already running", dup.stderr)
 
-        # 2. Iteration 1 with real file edit -> treeChanged=True, continues.
         self.write_text("app.py", "def value():\n    return 42\n")
         git_run(self.repo, "add", "app.py")
         git_run(self.repo, "commit", "-q", "-m", "feat: return 42")
@@ -249,7 +260,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertTrue(t1_data["treeChanged"])
         self.assertEqual(t1_data["counters"]["stagnantStreak"], 0)
 
-        # 3. Iteration 2 with no tree change -> stagnantStreak=1, still continues.
         t2 = run([
             "autopilot", "tick",
             "--summary", "no-op attempt",
@@ -261,7 +271,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertFalse(json.loads(t2.stdout)["treeChanged"])
         self.assertEqual(json.loads(t2.stdout)["counters"]["stagnantStreak"], 1)
 
-        # 4. Iteration 3 reverted -> trips maxStagnant=2 circuit breaker!
         t3 = run([
             "autopilot", "tick",
             "--summary", "reverted bad hypothesis",
@@ -274,7 +283,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(t3_data["action"], "stop_stagnant")
         self.assertEqual(t3_data["status"], "parked")
 
-        # 5. Resume after breaker with extra iterations -> logs start handoff row, resets stagnantStreak.
         resumed = run([
             "autopilot", "resume",
             "--agent-id", "session-2",
@@ -287,7 +295,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(rdata["run"]["counters"]["stagnantStreak"], 0)
         self.assertEqual(rdata["run"]["limits"]["maxIterations"], 8)
 
-        # 6. Dirty edit + pause --wip-commit -> saves wip commit, writes resume note, tree becomes clean.
         self.write_text("app.py", "def value():\n    return 99\n")
         paused = run([
             "autopilot", "pause",
@@ -307,7 +314,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertIn("Implement widget export", note_body)
         self.assertIn("verify edge cases and open PR", note_body)
 
-        # 7. Resume again, mark predicate met, and finish with strict trail audit.
         self.assertEqual(run(["autopilot", "resume", "--agent-id", "session-3"], self.repo, self.home).returncode, 0)
         c2 = git_run(self.repo, "rev-parse", "HEAD").stdout.strip()
         tv = run([
@@ -336,7 +342,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(fdata["run"]["trailAuditedBy"], "codex")
         self.assertTrue(fdata["trailAudit"]["ok"])
 
-        # 8. Events and stats aggregated the autopilot lifecycle.
         st = json.loads(run(["stats", "--days", "7", "--json"], self.repo, self.home).stdout)
         self.assertEqual(st["autopilot"]["started"], 1)
         self.assertEqual(st["autopilot"]["completed"], 1)
@@ -346,7 +351,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(run(["autopilot", "status", "--run", run_id], self.repo, self.home).returncode, 0)
 
     def test_autopilot_iteration_and_wall_clock_breakers(self):
-        # Max iterations = 2 breaker.
         s = json.loads(run([
             "autopilot", "start",
             "--goal", "Bounded run",
@@ -363,7 +367,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(t2.returncode, 1)
         self.assertEqual(json.loads(t2.stdout)["action"], "stop_iterations")
 
-        # Wall-clock budget breaker (backdate startedAt in manifest).
         self.assertEqual(run(["autopilot", "resume", "--run", run_id, "--extra-iterations", "5"], self.repo, self.home).returncode, 0)
         run_file = os.path.join(self.repo, ".git", "qstack", "autopilot", "runs", f"{run_id}.json")
         with open(run_file, encoding="utf-8") as fh:
@@ -402,8 +405,7 @@ class AutopilotTest(unittest.TestCase):
         with open(self.scenario + ".log", encoding="utf-8") as fh:
             return [json.loads(line) for line in fh if json.loads(line)[:2] == ["pr", "merge"]]
 
-    def test_unattended_merge_watch_and_check_gate_guardrails(self):
-        # 1. Default: mergeOnGreen=True but unattendedMerge=False -> stops at merge-ready.
+    def test_unattended_merge_watch_and_trusted_check_gate_guardrails(self):
         out = self._watch_unattended(
             {"checks": GREEN},
             personal_autonomy={"mergeOnGreen": True, "unattendedMerge": False},
@@ -412,7 +414,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertIn("autonomy.unattendedMerge is off", out.stdout)
         self.assertEqual(self._merge_calls(), [])
 
-        # 2. Both switches on, clean non-held non-high-risk PR -> merges cleanly.
         out_ok = self._watch_unattended(
             {"checks": GREEN},
             personal_autonomy={"mergeOnGreen": True, "unattendedMerge": True},
@@ -421,7 +422,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertIn("MERGED abc1234", out_ok.stdout)
         self.assertEqual(len(self._merge_calls()), 1)
 
-        # 3. Team cap merge.agentMerge="never" forces both switches off and holds merge.
         out_never = self._watch_unattended(
             {"checks": GREEN},
             team_merge={"agentMerge": "never"},
@@ -431,7 +431,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertIn("merge.agentMerge is 'never'", out_never.stdout)
         self.assertEqual(self._merge_calls(), [])
 
-        # 4. High-risk paths ALWAYS hold in unattended mode, even with a populated self-approval record!
         populated_body = (
             "## High-risk self-approval\n"
             "- **Author's statement:** Approved by owner.\n"
@@ -446,30 +445,48 @@ class AutopilotTest(unittest.TestCase):
         self.assertIn("unattended runs never merge high-risk paths", out_hr.stdout)
         self.assertEqual(self._merge_calls(), [])
 
-        # 5. check-gate evaluates local branch diff + evidence (including patch-id carried review) deterministically.
-        self.write_text(".gitignore", ".claude/qstack.local.json\n")
+        # Set up bare origin with trusted policy on origin/main and test check-gate from a worktree.
+        bare = os.path.join(self.tmp.name, "origin.git")
+        git_run(self.tmp.name, "init", "--bare", "-q", "-b", "main", bare)
+        git_run(self.repo, "remote", "set-url", "origin", bare)
         self.write_json(".claude/qstack.json", {
             "version": 1,
             "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
             "merge": {"requireEvidence": ["review", "test"], "highRiskPaths": ["^\\.github/"]},
         })
-        git_run(self.repo, "add", ".gitignore", ".claude/qstack.json")
-        git_run(self.repo, "commit", "-q", "-m", "chore: configure requireEvidence on main")
-        git_run(self.repo, "checkout", "-q", "-b", "feat/gate-check")
-        self.write_text("app.py", "def value():\n    return 7\n")
-        git_run(self.repo, "add", "app.py")
-        git_run(self.repo, "commit", "-q", "-m", "feat: gate check")
+        git_run(self.repo, "add", ".claude/qstack.json")
+        git_run(self.repo, "commit", "-q", "-m", "chore: require review and test evidence")
+        git_run(self.repo, "push", "-q", "-u", "origin", "main")
         self.write_json(".claude/qstack.local.json", {"autonomy": {"mergeOnGreen": True, "unattendedMerge": True}})
 
-        # Missing evidence -> merge-ready-only (exit 1).
-        g1 = run(["autopilot", "check-gate", "--json"], self.repo, self.home)
-        self.assertEqual(g1.returncode, 1)
-        self.assertEqual(json.loads(g1.stdout)["mergePolicy"], "merge-ready-only")
+        wt = os.path.join(self.tmp.name, "wt-gate")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "feat/gate-check", wt, "origin/main")
+        self.write_text("app.py", "def value():\n    return 7\n", base=wt)
+        git_run(wt, "add", "app.py")
+        git_run(wt, "commit", "-q", "-m", "feat: gate check")
 
-        # Record review + test -> auto-merge-eligible (exit 0).
-        self.assertEqual(run(["evidence", "record", "--kind", "review", "--summary", "ok"], self.repo, self.home).returncode, 0)
-        self.assertEqual(run(["evidence", "record", "--kind", "test", "--summary", "ok"], self.repo, self.home).returncode, 0)
-        g2 = run(["autopilot", "check-gate", "--json"], self.repo, self.home)
+        # Missing evidence -> merge-ready-only (exit 1).
+        g1 = run(["autopilot", "check-gate", "--json"], wt, self.home)
+        self.assertEqual(g1.returncode, 1)
+        g1_data = json.loads(g1.stdout)
+        self.assertEqual(g1_data["mergePolicy"], "merge-ready-only")
+        self.assertEqual(g1_data["policySource"], "origin/main")
+
+        # Branch attempting to clear requireEvidence cannot bypass trusted origin/main policy!
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "merge": {"requireEvidence": []},
+        }, base=wt)
+        g_bypass = run(["autopilot", "check-gate", "--json"], wt, self.home)
+        self.assertEqual(g_bypass.returncode, 1)
+        self.assertEqual(json.loads(g_bypass.stdout)["mergePolicy"], "merge-ready-only")
+        git_run(wt, "checkout", "--", ".claude/qstack.json")
+
+        # Record clean review + clean `qstack verify --kind test` -> auto-merge-eligible (exit 0).
+        self.assertEqual(run(["evidence", "record", "--kind", "review", "--summary", "ok"], wt, self.home).returncode, 0)
+        self.assertEqual(run(["verify", "--kind", "test", "--", sys.executable, "-c", "print('ok')"], wt, self.home).returncode, 0)
+        g2 = run(["autopilot", "check-gate", "--json"], wt, self.home)
         self.assertEqual(g2.returncode, 0, g2.stdout + g2.stderr)
         self.assertEqual(json.loads(g2.stdout)["mergePolicy"], "auto-merge-eligible")
 
@@ -487,7 +504,6 @@ class AutopilotTest(unittest.TestCase):
         self.assertIn("FAIL  pace.autopilot.maxIterations", bad.stdout)
         self.assertIn("FAIL  pace.autopilot.crossModelTrailAudit", bad.stdout)
 
-        # unattendedMerge without mergeOnGreen emits a warning.
         self.write_json(".claude/qstack.json", {"version": 1, "repo": {"slug": "acme/widgets", "defaultBranch": "main"}})
         self.write_json(".claude/qstack.local.json", {"autonomy": {"unattendedMerge": True, "mergeOnGreen": False}})
         warn = run(["doctor"], self.repo, self.home, extra_env=env)

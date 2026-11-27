@@ -1206,7 +1206,7 @@ def _build_burndown(tasks, sprint_name_val, win_start, win_end, today):
     """Build daily burndown & burnup points across the sprint/project window."""
     sprint_scoped = [t for t in tasks if sprint_name_val and t.get("sprint") == sprint_name_val]
     scope_tasks = sprint_scoped if sprint_scoped else list(tasks)
-    scope_name = sprint_name_val if sprint_scoped else "全项目任务"
+    scope_name = sprint_name_val if sprint_scoped else "All project tasks"
 
     total_days = max(1, (win_end - win_start).days + 1)
     total_scope = len(scope_tasks)
@@ -1549,7 +1549,7 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
     days_elapsed = max(0, min(days_total, (today - win_start).days + 1))
 
     sprint_window = {
-        "name": current_sprint or "近 14 天窗口",
+        "name": current_sprint or "14-day window",
         "startDate": win_start.isoformat(),
         "endDate": win_end.isoformat(),
         "today": today.isoformat(),
@@ -1589,9 +1589,9 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
         rm_done = roadmap_data["completed"]
         rm_rem = roadmap_data["total"] - rm_done
         if rm_done:
-            status_donut.append({"name": "已完成 (Roadmap)", "count": rm_done, "pct": _safe_pct(rm_done, roadmap_data["total"]) or 0, "tone": "ok"})
+            status_donut.append({"name": "Completed (Roadmap)", "count": rm_done, "pct": _safe_pct(rm_done, roadmap_data["total"]) or 0, "tone": "ok"})
         if rm_rem:
-            status_donut.append({"name": "待完成 (Roadmap)", "count": rm_rem, "pct": _safe_pct(rm_rem, roadmap_data["total"]) or 0, "tone": "info"})
+            status_donut.append({"name": "Remaining (Roadmap)", "count": rm_rem, "pct": _safe_pct(rm_rem, roadmap_data["total"]) or 0, "tone": "info"})
 
     # Delivery Pipeline Funnel.
     req_total = len(specs_data.get("requirements") or [])
@@ -1602,10 +1602,10 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
     open_pr_cnt = sum(1 for p in prs if p["state"] == "OPEN")
     merged_pr_cnt = sum(1 for p in prs if p["state"] == "MERGED")
     funnel_stages = [
-        {"stage": "需求与任务池", "count": max(t_total, req_total + rm_total), "tone": "violet", "hint": f"任务 {t_total} · Specs {req_total} · Roadmap {rm_total}"},
-        {"stage": "已进入执行", "count": in_prog_cnt + done_cnt, "tone": "info", "hint": f"进行中 {in_prog_cnt} + 已完成 {done_cnt}"},
-        {"stage": "PR 评审 / 合并", "count": open_pr_cnt + merged_pr_cnt, "tone": "warn", "hint": f"开放 PR {open_pr_cnt} · 已合并 {merged_pr_cnt}"},
-        {"stage": "已交付完成", "count": done_cnt if t_total > 0 else (roadmap_data.get("completed") or 0), "tone": "ok", "hint": f"完成率 {(_safe_pct(done_cnt, t_total) or 0) if t_total else (roadmap_data.get('pct') or 0)}%"},
+        {"stage": "Planned Scope", "count": max(t_total, req_total + rm_total), "tone": "violet", "hint": f"{t_total} tasks · {req_total} specs · {rm_total} roadmap"},
+        {"stage": "In Execution", "count": in_prog_cnt + done_cnt, "tone": "info", "hint": f"{in_prog_cnt} in progress · {done_cnt} done"},
+        {"stage": "PRs & Review", "count": open_pr_cnt + merged_pr_cnt, "tone": "warn", "hint": f"{open_pr_cnt} open · {merged_pr_cnt} merged"},
+        {"stage": "Delivered", "count": done_cnt if t_total > 0 else (roadmap_data.get("completed") or 0), "tone": "ok", "hint": f"{(_safe_pct(done_cnt, t_total) or 0) if t_total else (roadmap_data.get('pct') or 0)}% completion rate"},
     ]
     base_top = max(1, funnel_stages[0]["count"])
     for st_obj in funnel_stages:
@@ -1614,7 +1614,7 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
     # Workload by assignee.
     workload_map = {}
     for t in tasks:
-        owners = t.get("assignees") or ["未分配"]
+        owners = t.get("assignees") or ["Unassigned"]
         for owner in owners:
             w = workload_map.setdefault(owner, {"assignee": owner, "total": 0, "completed": 0, "inProgress": 0, "todo": 0})
             w["total"] += 1
@@ -1890,7 +1890,7 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
         overall_basis = f"{req_completed}/{req_total} requirement specs completed"
     else:
         overall_pct = None
-        overall_basis = "No tracked tasks or specs yet"
+        overall_basis = "No tracked tasks or specs"
 
     slug = repo_cfg.get("slug")
     repo_name = slug.split("/")[-1] if slug and "/" in slug else (os.path.basename(cfg.main_checkout or cfg.cwd) or "qstack")

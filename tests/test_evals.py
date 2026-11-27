@@ -2328,7 +2328,7 @@ class CalibrationAndOptimizationTest(unittest.TestCase):
             self.assertIn("## Fast-path & tool economy", ctx)
             self.assertIn("qstack hold-check <pr>", ctx)
             self.assertIn("qstack merge-watch <pr>", ctx)
-            self.assertIn("autopilot", ctx)
+            self.assertIn("an arena, a swarm or an autopilot", ctx)
             self.assertNotIn("{{", ctx)
 
             # Single-hop sync-antigravity wrappers inline full skill body & resolve ${CLAUDE_PLUGIN_ROOT}

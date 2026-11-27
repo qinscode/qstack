@@ -25,7 +25,7 @@ Trigger this playbook on `autopilot resume` or when continuing a paused/parked a
    - Name the exact resume point in one line.
 4. **Hand off execution to the active playbook.**
    - Continue directly in [autonomous-run.md](autonomous-run.md) starting at Step 3 (Iterate in Verifiable Units) with the same immutable **Exit Predicate**.
-   - Before declaring the whole run complete, verify inherited claims against the real artifact (`Prove It Works`): a prior session's self-report is not proof unless backed by valid SHA/patch-id evidence (`qstack evidence check`).
+   - Before declaring the whole run complete, verify inherited claims against the real artifact (`Prove It Works`): a prior session's self-report is not proof unless backed by clean SHA/patch-id evidence (`qstack evidence check`).
 
 ## Reply Note (at pickup or in final summary)
 

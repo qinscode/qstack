@@ -248,13 +248,16 @@ def cmd_doctor(cfg, args):
             add("FAIL", f"merge.requireEvidence = {req_evidence!r}: must be a list of evidence kind strings (e.g. review, test)")
         elif req_evidence:
             add("OK", f"merge.requireEvidence = {', '.join(req_evidence)}")
-    cleanup_wt = data["autonomy"].get("cleanupWorktreeOnMerge")
-    if cleanup_wt is not None and not isinstance(cleanup_wt, bool):
-        add("FAIL", f"autonomy.cleanupWorktreeOnMerge = {cleanup_wt!r}: must be a boolean")
     carry_review = data["merge"].get("carryReviewOnPatchId", True)
     if not isinstance(carry_review, bool):
         add("FAIL", f"merge.carryReviewOnPatchId = {carry_review!r}: must be a boolean")
-    if data["autonomy"].get("unattendedMerge") and not data["autonomy"].get("mergeOnGreen"):
+    cleanup_wt = data["autonomy"].get("cleanupWorktreeOnMerge")
+    if cleanup_wt is not None and not isinstance(cleanup_wt, bool):
+        add("FAIL", f"autonomy.cleanupWorktreeOnMerge = {cleanup_wt!r}: must be a boolean")
+    unattended_merge = data["autonomy"].get("unattendedMerge")
+    if unattended_merge is not None and not isinstance(unattended_merge, bool):
+        add("FAIL", f"autonomy.unattendedMerge = {unattended_merge!r}: must be a boolean")
+    elif unattended_merge and not data["autonomy"].get("mergeOnGreen"):
         add("WARN", "autonomy.unattendedMerge is true while autonomy.mergeOnGreen is false: unattended runs will still stop at merge-ready")
     ap_cfg = (data.get("pace") or {}).get("autopilot")
     if isinstance(ap_cfg, dict):

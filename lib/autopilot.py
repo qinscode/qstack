@@ -1,4 +1,9 @@
-"""Deterministic state machine, circuit breakers, pause/resume, and merge-gate checks for `qstack:autopilot`."""
+"""Local circuit-breaker, pause/pickup checkpoint, and trusted merge-gate helper for `qstack:autopilot`.
+
+Git commits, GitHub Issues/PRs, `evidence.jsonl`, and `decisions.tsv` remain the sources of truth;
+files under `<git-common-dir>/qstack/autopilot/` track only local iteration/stagnation/budget guards
+for an active autopilot run.
+"""
 
 import argparse
 import datetime
@@ -8,6 +13,7 @@ import re
 import sys
 
 from lib.common import git, parse_positive_int, read_json, run_cmd, utc_now_iso, write_atomic
+from lib.config import load_trusted_team_config
 from lib.events import emit_event, parse_iso_utc
 from lib.evidence import check_evidence, compute_patch_id, resolve_base_ref
 from lib.merge import held_paths, pr_paths
@@ -21,7 +27,7 @@ SLUG_CLEAN_RE = re.compile(r"[^a-z0-9]+")
 
 
 def resolve_autopilot_dir(cfg):
-    """Return directory storing autopilot run manifests (`<git-common-dir>/qstack/autopilot`)."""
+    """Return directory storing ephemeral autopilot circuit-breaker runs (`<git-common-dir>/qstack/autopilot`)."""
     env_dir = os.environ.get("QSTACK_AUTOPILOT_DIR", "").strip()
     if env_dir:
         return os.path.abspath(os.path.expanduser(env_dir))
@@ -121,7 +127,6 @@ def load_run(cfg, run_id=None, required=True):
             if os.path.isfile(path):
                 return read_json(path), path
 
-    # Fallback: most recent non-terminal run, or most recent run overall.
     runs = _list_runs(base_dir)
     if runs:
         non_terminal = [item for item in runs if item[0].get("status") in ("running", "paused", "parked")]
@@ -140,10 +145,10 @@ def _elapsed_minutes(started_iso, now_dt=None):
     return max(0.0, (now - start_dt).total_seconds() / 60.0)
 
 
-def _merge_policy_summary(cfg):
-    merge_cfg = cfg.data.get("merge") or {}
+def _merge_policy_summary(cfg, merge_cfg=None):
+    mcfg = merge_cfg if merge_cfg is not None else (cfg.data.get("merge") or {})
     autonomy = cfg.data.get("autonomy") or {}
-    if merge_cfg.get("agentMerge") == "never":
+    if mcfg.get("agentMerge") == "never":
         return "merge-ready-only", ["merge.agentMerge is 'never' for this project"]
     reasons = []
     if not autonomy.get("mergeOnGreen"):
@@ -179,9 +184,14 @@ def _changed_paths_against_base(cfg, base_ref_name):
 
 
 def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
-    """Deterministically evaluate whether an autopilot PR/branch is eligible for unattended merge."""
-    merge_cfg = cfg.data.get("merge") or {}
-    policy, reasons = _merge_policy_summary(cfg)
+    """Deterministically evaluate whether an autopilot PR/branch is eligible for unattended merge.
+
+    Reads team merge policy from the trusted baseline (`load_trusted_team_config`), matching
+    `qstack hold-check` and `qstack merge-watch`.
+    """
+    trusted_data, policy_source = load_trusted_team_config(cfg, fetch=False)
+    merge_cfg = trusted_data.get("merge") or {}
+    policy, reasons = _merge_policy_summary(cfg, merge_cfg=merge_cfg)
     reasons = list(reasons)
 
     head = git("rev-parse", "--verify", "HEAD", cwd=cfg.cwd) or ""
@@ -190,7 +200,7 @@ def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
         resolved_base, _ = resolve_base_ref(cfg, explicit_base=base_ref)
 
     if pr_number is not None:
-        paths = pr_paths(cfg, str(pr_number))
+        paths = pr_paths(cfg, str(pr_number), repo_slug=(trusted_data.get("repo") or {}).get("slug"))
         path_source = f"pr #{pr_number}"
     elif resolved_base:
         paths = _changed_paths_against_base(cfg, resolved_base)
@@ -219,7 +229,13 @@ def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
         if not head:
             reasons.append("cannot check required evidence without HEAD commit")
         else:
-            ev_res = check_evidence(cfg, sha=head, required=req_evidence, base_ref=base_ref)
+            ev_res = check_evidence(
+                cfg,
+                sha=head,
+                required=req_evidence,
+                base_ref=base_ref,
+                allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)),
+            )
             if not ev_res["ok"]:
                 unmet = [
                     *ev_res["missing"],
@@ -232,6 +248,7 @@ def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
     return {
         "mergePolicy": final_policy,
         "configPolicy": policy,
+        "policySource": policy_source,
         "head": head or None,
         "patchId": patch_id,
         "baseRef": resolved_base,
@@ -259,7 +276,7 @@ def _write_resume_note(path, run_data, reason, next_step, wip_sha, dirty_lines):
         "",
         f"- **Paused at:** {utc_now_iso()}",
         f"- **Mode:** `{run_data['mode']}`",
-        f"- **Status:** `paused`",
+        "- **Status:** `paused`",
         f"- **Issue:** #{run_data['issue']}" if run_data.get("issue") else "- **Issue:** (none)",
         f"- **Branch:** `{run_data.get('branch') or '(detached)'}`",
         f"- **Worktree:** `{run_data.get('worktree')}`",
@@ -334,8 +351,7 @@ def _make_wip_commit(cwd, run_id, reason, exclude_paths=()):
     if not dirty:
         return None, []
     specs = _artifact_exclude_specs(cwd, exclude_paths)
-    add_cmd = ["git", "add", "--all", "--", ".", *specs]
-    add_res = run_cmd(add_cmd, cwd=cwd)
+    add_res = run_cmd(["git", "add", "--all", "--", ".", *specs], cwd=cwd)
     if add_res.returncode != 0:
         add_res = run_cmd(["git", "add", "-u"], cwd=cwd)
         if add_res.returncode != 0:
@@ -408,7 +424,7 @@ def cmd_autopilot(cfg, args):
     p_finish.add_argument("--strict-trail", action="store_true", help="refuse outcome=completed if trail audit-check fails")
     p_finish.add_argument("--json", dest="as_json", action="store_true")
 
-    p_gate = sub.add_parser("check-gate", help="check unattended merge policy, holds, high-risk paths, and evidence", allow_abbrev=False)
+    p_gate = sub.add_parser("check-gate", help="check trusted unattended merge policy, holds, high-risk paths, and evidence", allow_abbrev=False)
     p_gate.add_argument("--pr", type=int, help="PR number (reads PR files via gh api)")
     p_gate.add_argument("--base", help="base ref for local branch diff (default: origin/<defaultBranch>)")
     p_gate.add_argument("--json", dest="as_json", action="store_true")
@@ -430,7 +446,10 @@ def cmd_autopilot(cfg, args):
                 json.dump(report, sys.stdout, indent=2, ensure_ascii=False)
                 print()
             else:
-                print(f"Autopilot merge policy: {report['mergePolicy']} (head: {(report['head'] or 'none')[:12]})")
+                print(
+                    f"Autopilot merge policy: {report['mergePolicy']} "
+                    f"(head: {(report['head'] or 'none')[:12]}, policy: {report['policySource']})"
+                )
                 if report["patchId"]:
                     print(f"  Patch-ID: {report['patchId'][:12]} (base: {report['baseRef']})")
                 if report["reasons"]:
@@ -584,7 +603,7 @@ def cmd_autopilot(cfg, args):
                 counters["reverted"] += 1
                 counters["stagnantStreak"] += 1
                 stagnant_this = True
-            else:  # blocked
+            else:
                 stagnant_this = True
 
             action = "continue"

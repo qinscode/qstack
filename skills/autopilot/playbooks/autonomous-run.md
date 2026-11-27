@@ -7,7 +7,7 @@
 1. Confirm the task is concrete enough for one autonomous run (Small or Medium tier, or a Large tier whose spec gates are already settled / split into a concrete sub-ticket). If the destination itself is foggy across multiple sessions, stop and recommend `/qstack:wayfinder`.
 2. If working on a GitHub issue, run `qstack task start #N` (or `cfg.task.skill` `start #N`) so all edits happen in an isolated worktree — never in `cfg.repo.mainCheckout`. For an issue-less change, create a worktree per `qstack:git-worktree`.
 3. State the **Exit Predicate** as a falsifiable check before making any edit (for example: `"Issue #42 AC-01..AC-03 covered by targeted tests, lint/typecheck green, peer-review-code clean, PR open and CI green"`).
-4. Start the deterministic run tracker:
+4. Start the deterministic circuit-breaker tracker:
    ```bash
    python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" autopilot start \
      --goal "<one-line goal>" \
@@ -51,17 +51,16 @@ Repeat until the Exit Predicate is proven or a circuit breaker trips:
 
 Once the Exit Predicate holds locally (`action=ready_to_finish` or before shipping):
 
-1. Run the change's final targeted test & cheap-gate pass once after the last edit (`rules/pace.md`), and record SHA-bound test evidence:
+1. Commit all final edits so the working tree is clean, run the change's final targeted test & cheap-gate pass once after the last edit (`rules/pace.md`), and record clean SHA-bound test evidence via `qstack verify`:
    ```bash
-   python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" evidence record \
-     --kind test --command "<exact cmd>" --summary "<pass summary>"
+   python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" verify --kind test -- <exact targeted test command>
    ```
 2. Run `qstack:code-review` against `origin/<cfg.repo.defaultBranch>` and the spec/issue.
-3. Run independent cross-vendor `qstack:peer-review-code` (unless `cfg.reviewers.default` is `[]`):
+3. Run independent cross-vendor `qstack:peer-review-code` (with `reviewers.default: ["auto"]`, `qstack reviewers` automatically chooses an eligible cross-vendor backend; skipped when `cfg.reviewers.default` is `[]`):
    - Handle verified findings per `cfg.autonomy.actOnReviewFindings` (skip wrong findings with disproof; never silently override settled ADRs/decisions or unverifiable items — batch those for the human).
-   - If fixes moved `HEAD`, re-run the affected targeted tests once and record fresh `test` + `review` evidence on the new `HEAD`.
-   - On a clean rebase where `git patch-id --stable` did not change and `cfg.merge.carryReviewOnPatchId` is `true`, `review` evidence carries over automatically; still re-run targeted tests on the rebased `HEAD`.
-4. Verify the unattended merge gate deterministically:
+   - If fixes moved `HEAD`, commit cleanly, re-run `qstack verify --kind test -- ...` once, and record clean `review` evidence on the new `HEAD`.
+   - On a clean rebase where `git patch-id --stable` did not change and trusted `merge.carryReviewOnPatchId` is `true`, clean `review` evidence carries over automatically; still re-run `qstack verify --kind test` on the rebased `HEAD`.
+4. Verify the trusted unattended merge gate deterministically:
    ```bash
    python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" autopilot check-gate --json
    ```
@@ -76,10 +75,10 @@ Once the Exit Predicate holds locally (`action=ready_to_finish` or before shippi
      ```bash
      python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" merge-watch <pr> --unattended
      ```
-   - `merge-watch --unattended` enforces every guardrail mechanically:
-     - Stops at **merge-ready** (`GREEN ... - not merged`) whenever `autonomy.unattendedMerge` is `false` (default), `autonomy.mergeOnGreen` is `false`, `merge.agentMerge` is `"never"`, any `merge.holdPaths` match, **any `merge.highRiskPaths` match**, or `merge.requireEvidence` is unmet.
+   - `merge-watch --unattended` enforces every trusted guardrail mechanically (`origin/<defaultBranch>:.claude/qstack.json`):
+     - Stops at **merge-ready** (`GREEN ... - not merged`) whenever `autonomy.unattendedMerge` is `false` (default), `autonomy.mergeOnGreen` is `false`, `merge.agentMerge` is `"never"`, any `merge.holdPaths` match, **any `merge.highRiskPaths` match**, or `merge.requireEvidence` lacks clean `pass` entries.
      - On a red CI check, compare against `origin/<defaultBranch>` before any re-run (`rules/pace.md`); at most one re-run for flakes.
-   - If the PR merged: run `qstack pull-main` from `cfg.repo.mainCheckout`, `qstack task done` (if issue-backed), and—if `merge-watch` did not already remove the managed worktree via `cfg.autonomy.cleanupWorktreeOnMerge`—run `qstack worktree sweep` (apply only when `cfg.autonomy.cleanupWorktreeOnMerge` is `true` and leftovers are clear).
+   - If the PR merged: run `qstack pull-main` from `cfg.repo.mainCheckout` and `qstack task done` (if issue-backed). Post-merge worktree cleanup follows `cfg.autonomy.cleanupWorktreeOnMerge` (handled automatically by `merge-watch` when enabled, or later via `qstack worktree sweep --apply`).
 
 ## 6. Audit the Trail & Finalize
 

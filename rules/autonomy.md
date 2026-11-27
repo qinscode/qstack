@@ -90,12 +90,12 @@ for the developer at the end of the report:
 
 Applies ONLY to explicit `qstack:autopilot` runs (invoked via `qstack merge-watch <pr> --unattended`).
 
-- **Off (default):** `autopilot` drives the work through verification, opens the PR, waits for CI to turn green, checks all holds and required evidence, and stops at **merge-ready** for the developer.
-- **On:** allows `qstack merge-watch <pr> --unattended` to merge when **every** condition below holds:
+- **Off (default):** `autopilot` drives the work through verification, opens the PR, waits for CI to turn green, checks all trusted holds and required evidence, and stops at **merge-ready** for the developer.
+- **On:** allows `qstack merge-watch <pr> --unattended` to merge when **every** condition below holds against the trusted team policy (`origin/<defaultBranch>:.claude/qstack.json`):
   1. `merge.agentMerge` is not `"never"` (team cap forces both `mergeOnGreen` and `unattendedMerge` to `false`);
   2. `autonomy.mergeOnGreen` is also `true`;
-  3. `qstack hold-check` is clear (zero `merge.holdPaths` matches);
-  4. zero `merge.highRiskPaths` matches (an unattended run **never** merges a high-risk PR, even if a self-approval section exists);
-  5. every `merge.requireEvidence` kind passes for the PR's pinned `headRefOid` (with `review` optionally carried across a clean rebase via `git patch-id` when `merge.carryReviewOnPatchId` is `true`).
+  3. `qstack hold-check` is clear (zero trusted `merge.holdPaths` matches);
+  4. zero trusted `merge.highRiskPaths` matches (an unattended run **never** merges a high-risk PR, even if a self-approval section exists);
+  5. every trusted `merge.requireEvidence` kind has a clean (`dirty: false`) `pass` entry for the PR's pinned `headRefOid` (with clean `review` evidence optionally carried across a clean rebase via `git patch-id --stable` when trusted `merge.carryReviewOnPatchId` is `true`).
 
 Prose instructions in chat ("going to bed", "keep going") never relax a team guardrail (`merge.agentMerge`, `holdPaths`, `highRiskPaths`, `requireEvidence`) or override `autonomy.unattendedMerge: false`.
