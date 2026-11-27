@@ -92,7 +92,7 @@ def resolve_current_issue(cfg, explicit_issue=None, allow_closed=False):
     data = json.loads(must_run(["gh", "api", f"repos/{repo_slug}/issues/{num}"], cwd=cfg.cwd))
     if "pull_request" in data:
         raise RuntimeError(f"#{num} is a pull request, not an issue ({data.get('title', '')}). Pass the issue number.")
-    if data.get("state") == "closed" and not explicit and not allow_closed:
+    if str(data.get("state") or "").strip().lower() == "closed" and not explicit and not allow_closed:
         raise RuntimeError(
             f"#{num} is closed ({data.get('title', '')}). Pass --issue {num} explicitly to use it anyway."
         )
@@ -386,7 +386,7 @@ def task_start(cfg, ns):
     issue_data = json.loads(must_run(["gh", "api", f"repos/{repo_slug}/issues/{num}"], cwd=cfg.cwd))
     if "pull_request" in issue_data:
         raise RuntimeError(f"#{num} is a pull request, not an issue")
-    if issue_data.get("state") != "open":
+    if str(issue_data.get("state") or "").strip().lower() != "open":
         raise RuntimeError(f"#{num} is {issue_data.get('state')}")
 
     title = issue_data.get("title", "")
