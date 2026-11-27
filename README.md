@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.10.1` (2026-11-27) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.10.2` (2026-11-28) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -621,6 +621,10 @@ claude plugin validate .
 
 ## Release history
 
+- **`v0.10.2` (2026-11-28)** — `qstack-dashboard` GitHub Issue & Requirements Management Upgrade:
+  - **Opt-in guarded GitHub writes & single-issue refresh:** added team-only `dashboard.allowGitHubWrites` (default `false`) gating `POST /api/github/checkbox/toggle` (remote `updatedAt` CAS + line-drift `409`), `POST /api/github/board/update` (powered by generalized `lib/board.py:update_board_item_fields` supporting single-select Status/Sprint & native Iterations), `POST /api/github/task/note`, `POST /api/github/issue/labels`, and `POST /api/github/issue/create` (including promoting local todos to GitHub Issues), plus `POST /api/refresh/issue`, `GET /api/doc`, `GET /api/issue`, and inline local todo editing.
+  - **Hierarchy, dependencies & Triage/Drift workbench:** switched GraphQL issue queries to `repository.issues` (avoiding Search API rate limits) with `parent`/`subIssues`/`blockedBy`/`blocking` + `## Blocked by` fallback, Frontier/Blocked/Hierarchy board views, container-parent deduplication in burndown/workload, a `Triage & Drift` sub-view (`docs.triageLabels`, reporter-replied `needs-info`, `.out-of-scope/`, and 7 automated Spec/Issue/Board/PR/Roadmap drift checks), and `.scratch/` local ticket discovery.
+  - **Real schedule fields, parsing fixes & activated views:** integrated Projects v2 Iterations, Priority, Start/Target dates, Estimates, and GitHub Milestones into Gantt scheduling (`dateSource`), fixed AC queue duplication (`acInheritedFromSpec`), `firstComments` + `last` deduplication for long-lived `task:status` notes, `to-spec` numbered/table AC & `medium` tier detection, multi-PR `verifyPending` false positives, header-driven `index.md` parsing, truncation warnings, full Wayfinder Decisions/Fog/Tickets & Design Docs panels, PR conflict badges, cross-drawer jumping, and URL hash deep-linking.
 - **`v0.10.1` (2026-11-27)** — `qstack-dashboard` Requirements, AC & Todos Workbench and UI polish:
   - **Requirements, ACs & Todos workbench:** upgraded the `Requirements` (`specs`) view to default to truly unfinished work across active specs and open GitHub Issues with 4 clickable focus KPIs (`Unfinished`, `Verify Pending`, `Unchecked ACs`, `Todos & Roadmap`), source/area/unchecked-AC filters, urgency & remaining-AC sorting, a flat `AC & Verify Queue` sub-view, and a `Todos & Roadmap` sub-view backed by gitignored `.work/dashboard-todos.json`.
   - **Accurate requirement & AC parsing:** excluded `index.md` and `evidence/` from spec scans, separated `Legacy`/`Abandoned`/`Superseded` docs into `archived`, parsed optional `index.md` delivery states (`Shipped · verify pending`), linked issue-numbered `REQ-<n>`/`BUG-<n>` docs, isolated `## Acceptance Criteria` checkboxes & `### AC-nn` headings from `## Affected Components`, and elevated `verify-later`/`verify pending` to a first-class `Verify Pending` status.
