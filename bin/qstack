@@ -36,6 +36,9 @@ Usage (run from any checkout or worktree of the project):
                                 SHA-bound verification evidence ledger (with patch-id carry-over for review)
   qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
                                 summarize workflow events and arena/swarm trials
+  qstack dashboard [serve|build|data] [...]
+                                project-scoped progress dashboard (local live server, static
+                                single-file HTML export, or JSON snapshot)
   qstack board-sync [--issue <N>] [--pr <M>]
                                 add issue/PR to the project board, set Status, ensure and set the
                                 active Sprint (triple-guarded against partial GraphQL responses)
@@ -82,6 +85,7 @@ from lib.config import (  # noqa: E402
     cmd_sources,
     cmd_worker_rules,
 )
+from lib.dashboard import cmd_dashboard  # noqa: E402
 from lib.doctor import cmd_doctor  # noqa: E402
 from lib.events import cmd_stats  # noqa: E402
 from lib.evidence import cmd_evidence, cmd_verify  # noqa: E402
@@ -113,6 +117,7 @@ COMMANDS = {
     "verify": cmd_verify,
     "evidence": cmd_evidence,
     "stats": cmd_stats,
+    "dashboard": cmd_dashboard,
     "board-sync": cmd_board_sync,
     "pull-main": cmd_pull_main,
     "task": cmd_task,

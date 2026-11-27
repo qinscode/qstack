@@ -92,7 +92,7 @@ class EvolutionTest(unittest.TestCase):
         return bindir
 
     def test_python_isolated_mode_runs_all_top_level_commands(self):
-        for sub in ("--help", "autopilot --help", "trail --help", "evidence --help", "stats --help", "worktree --help", "sync-antigravity --help"):
+        for sub in ("--help", "autopilot --help", "trail --help", "dashboard --help", "evidence --help", "stats --help", "worktree --help", "sync-antigravity --help"):
             parts = sub.split()
             out = run(parts, self.repo, self.home)
             self.assertEqual(out.returncode, 0, f"{sub}: {out.stdout + out.stderr}")
@@ -400,11 +400,12 @@ exit 0
         # Real sync.
         synced = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
         self.assertEqual(synced.returncode, 0, synced.stderr)
-        # 18 wrappers exist (flow updated; 5 locked deleted/skipped; triage custom left untouched + warning).
+        # 19 wrappers exist (flow updated, dashboard added; 5 locked deleted/skipped; triage custom left untouched + warning).
         self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "to-spec", "SKILL.md")))
         for locked in ("autopilot", "to-tickets", "implement-spec", "wayfinder", "handoff"):
             self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", locked, "SKILL.md")))
         self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
+        self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "dashboard", "SKILL.md")))
         self.assertIn("<!-- qstack-wrapper: flow -->", read_text(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
         self.assertIn("custom override", read_text(os.path.join(agents_dir, "skills", "triage", "SKILL.md")))
         self.assertIn("custom", read_text(os.path.join(agents_dir, "skills", "my-custom", "SKILL.md")))
@@ -419,7 +420,7 @@ exit 0
         # Re-running sync-antigravity is idempotent.
         again = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertIn("created=0 updated=0 unchanged=18", again.stdout)
+        self.assertIn("created=0 updated=0 unchanged=19", again.stdout)
         self.assertIn("Hooks:            unchanged", again.stdout)
 
     def test_session_context_inlines_effective_facts_and_economy_rules(self):

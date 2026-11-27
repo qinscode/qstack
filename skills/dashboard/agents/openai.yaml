@@ -1,0 +1,3 @@
+interface:
+  display_name: "Dashboard"
+  short_description: "Project-scoped progress dashboard (live local server & static HTML export)"
