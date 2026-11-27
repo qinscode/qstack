@@ -30,14 +30,19 @@ class Config:
         common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.cwd)
         self.common_dir = common
         self.main_checkout = os.path.dirname(common) if common and os.path.basename(common) == ".git" else self.checkout
-        # QSTACK_TEAM_FILE / QSTACK_LOCAL_FILE: try a configuration before it is in the repository.
+        # QSTACK_TEAM_FILE / QSTACK_USER_FILE / QSTACK_LOCAL_FILE: override config paths
+        # (QSTACK_USER_FILE="" disables reading ~/.claude/qstack.json).
         self.team_path = os.environ.get("QSTACK_TEAM_FILE") or (os.path.join(self.checkout, TEAM_FILE) if self.checkout else None)
         # A project that keeps its configuration untracked has it only in the main checkout:
         # a worktree without the file reads the main checkout's.
         if (self.team_path and not os.path.isfile(self.team_path) and self.main_checkout
                 and self.main_checkout != self.checkout and os.path.isfile(os.path.join(self.main_checkout, TEAM_FILE))):
             self.team_path = os.path.join(self.main_checkout, TEAM_FILE)
-        self.user_path = os.path.expanduser(USER_FILE)
+        if "QSTACK_USER_FILE" in os.environ:
+            user_env = os.environ["QSTACK_USER_FILE"].strip()
+            self.user_path = os.path.expanduser(user_env) if user_env else None
+        else:
+            self.user_path = os.path.expanduser(USER_FILE)
         self.local_path = os.environ.get("QSTACK_LOCAL_FILE") or (os.path.join(self.main_checkout, LOCAL_FILE) if self.main_checkout else None)
         self.defaults = read_json(os.path.join(PLUGIN_ROOT, "defaults.json"))
         self.data = self._load()

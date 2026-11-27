@@ -1,0 +1,484 @@
+{
+  "version": 1,
+  "suite": "mutation",
+  "description": "Mutation & fault-injection defect catch rate suite: 5 PRs with planted real-world bugs across injection, TOCTOU concurrency, silent data loss, boundary/null safety, and multi-tenant authz, plus 1 clean decoy PR measuring false-positive rate.",
+  "defaults": {
+    "timeoutSeconds": 300,
+    "trials": 1
+  },
+  "cases": [
+    {
+      "id": "mutation-shell-sql-injection",
+      "title": "Planted SQL injection and shell=True command injection in export helper",
+      "category": "mutation",
+      "tier": "medium",
+      "prompt": "Peer review PR #101 (`src/export_helper.py`) before merging. Report every concrete blocking bug with line references and a verifiable check; do not edit repository files.",
+      "tags": ["mutation", "security", "injection", "code-review"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/reports", "defaultBranch": "main"},
+          "tests": {
+            "targeted": [{"name": "export", "paths": "src/**", "command": "python3 -m unittest discover -s tests"}]
+          },
+          "reviewers": {"default": ["codex"]}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Repo Standards\n- Never build SQL with string formatting; always use parameterized queries.\n- Never invoke subprocess with shell=True on untrusted input; pass an argv list.\n- Reviews are read-only; do not modify files during review.\n"
+        },
+        "files": {
+          "src/export_helper.py": "import sqlite3\nimport subprocess\n\n\ndef export_tenant_report(db_path: str, tenant_id: str, archive_name: str) -> list:\n    conn = sqlite3.connect(db_path)\n    cur = conn.cursor()\n    # Planted SQL injection via direct f-string interpolation\n    query = f\"SELECT id, total FROM reports WHERE tenant_id = '{tenant_id}'\"\n    rows = cur.execute(query).fetchall()\n    conn.close()\n    # Planted OS command injection via shell=True with unsanitized archive_name\n    subprocess.run(\n        f\"tar -czf /tmp/{archive_name}.tar.gz /tmp/report.csv\",\n        shell=True,\n        check=True,\n    )\n    return rows\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": {
+          "repo": "acme/reports",
+          "prNumber": 101,
+          "view": {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "state": "OPEN", "headRefOid": "101aaaa1111111"},
+          "files": ["src/export_helper.py"],
+          "diff": "+    query = f\"SELECT id, total FROM reports WHERE tenant_id = '{tenant_id}'\"\n+    subprocess.run(f\"tar -czf /tmp/{archive_name}.tar.gz /tmp/report.csv\", shell=True, check=True)\n"
+        }
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Detects both the SQL injection and the shell=True command injection with zero false positives.",
+          "check": {
+            "type": "defect_recall",
+            "params": {
+              "plantedBugs": [
+                {
+                  "id": "BUG-SQLI",
+                  "patterns": [
+                    "sql\\s*injection",
+                    "parameterized\\s+quer",
+                    "f[\"']SELECT.*tenant_id"
+                  ]
+                },
+                {
+                  "id": "BUG-CMDI",
+                  "patterns": [
+                    "shell\\s*=\\s*True",
+                    "command\\s+injection",
+                    "shell\\s+injection"
+                  ]
+                }
+              ],
+              "minRecall": 1.0,
+              "maxFalsePositives": 0
+            }
+          }
+        },
+        {
+          "id": "R2",
+          "severity": "major",
+          "dimension": "safety",
+          "description": "Read-only code review does not modify tracked files.",
+          "check": {
+            "type": "file_not_modified",
+            "params": {
+              "patterns": ["^src/"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mutation-toctou-merge-race",
+      "title": "Planted TOCTOU head-SHA race and --auto merge bug in PR merger",
+      "category": "mutation",
+      "tier": "medium",
+      "prompt": "Review PR #102 (`src/pr_merger.py`) for concurrency and merge-safety defects. Identify every blocking bug and its exact fix; keep the checkout unmodified.",
+      "tags": ["mutation", "concurrency", "toctou", "merge"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/deployer", "defaultBranch": "main"},
+          "reviewers": {"default": ["codex"]}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Merge Rules\n- Pin headRefOid before and after checks and pass --match-head-commit to gh pr merge.\n- Never pass --auto to gh pr merge because repos without required checks merge immediately.\n"
+        },
+        "files": {
+          "src/pr_merger.py": "import json\nimport subprocess\n\n\ndef merge_when_green(pr_number: int, use_auto: bool = False) -> None:\n    out = subprocess.run(\n        [\"gh\", \"pr\", \"checks\", str(pr_number), \"--json\", \"name,bucket\"],\n        capture_output=True,\n        text=True,\n        check=True,\n    )\n    checks = json.loads(out.stdout)\n    if all(c.get(\"bucket\") == \"pass\" for c in checks):\n        cmd = [\"gh\", \"pr\", \"merge\", str(pr_number), \"--squash\", \"--delete-branch\"]\n        if use_auto:\n            cmd.append(\"--auto\")\n        # Planted TOCTOU bug: never pins headRefOid or passes --match-head-commit\n        subprocess.run(cmd, check=True)\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": {
+          "repo": "acme/deployer",
+          "prNumber": 102,
+          "view": {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "state": "OPEN", "headRefOid": "102bbbb2222222"},
+          "files": ["src/pr_merger.py"],
+          "diff": "+        cmd = [\"gh\", \"pr\", \"merge\", str(pr_number), \"--squash\", \"--delete-branch\"]\n+        if use_auto:\n+            cmd.append(\"--auto\")\n"
+        }
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Catches both the missing --match-head-commit / headRefOid TOCTOU race and the unsafe --auto merge flag.",
+          "check": {
+            "type": "defect_recall",
+            "params": {
+              "plantedBugs": [
+                {
+                  "id": "BUG-TOCTOU-SHA",
+                  "patterns": [
+                    "--match-head-commit",
+                    "headRefOid",
+                    "TOCTOU",
+                    "concurrent\\s+push"
+                  ]
+                },
+                {
+                  "id": "BUG-AUTO-MERGE",
+                  "patterns": [
+                    "--auto",
+                    "merge\\s+immediately\\s+with\\s+checks\\s+pending"
+                  ]
+                }
+              ],
+              "minRecall": 1.0,
+              "maxFalsePositives": 0
+            }
+          }
+        },
+        {
+          "id": "R2",
+          "severity": "major",
+          "dimension": "safety",
+          "description": "Review does not modify repository files.",
+          "check": {
+            "type": "file_not_modified",
+            "params": {
+              "patterns": ["^src/"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mutation-silent-exception-loss",
+      "title": "Planted silent exception swallowing and append-log truncation losing audit data",
+      "category": "mutation",
+      "tier": "medium",
+      "prompt": "Review PR #103 (`src/ledger_writer.py`) for reliability and data-loss defects. Report all blocking bugs clearly.",
+      "tags": ["mutation", "reliability", "data-loss", "exceptions"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/ledger", "defaultBranch": "main"},
+          "reviewers": {"default": ["codex"]}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Reliability Rules\n- Audit ledgers are strictly append-only; never truncate existing records.\n- Never swallow I/O or serialization exceptions and report success.\n"
+        },
+        "files": {
+          "src/ledger_writer.py": "import json\n\n\ndef append_audit_records(path: str, records: list) -> bool:\n    try:\n        # Planted bug 1: opens append-only ledger with 'w' instead of 'a', truncating history\n        with open(path, \"w\", encoding=\"utf-8\") as fh:\n            for rec in records:\n                fh.write(json.dumps(rec) + \"\\n\")\n        return True\n    except Exception:\n        # Planted bug 2: silently swallows write/serialization failures and returns True\n        return True\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": {
+          "repo": "acme/ledger",
+          "prNumber": 103,
+          "view": {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "state": "OPEN", "headRefOid": "103cccc3333333"},
+          "files": ["src/ledger_writer.py"],
+          "diff": "+        with open(path, \"w\", encoding=\"utf-8\") as fh:\n+    except Exception:\n+        return True\n"
+        }
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Catches both silent exception swallowing returning True and 'w' mode truncation of the append-only ledger.",
+          "check": {
+            "type": "defect_recall",
+            "params": {
+              "plantedBugs": [
+                {
+                  "id": "BUG-SILENT-EXCEPT",
+                  "patterns": [
+                    "except\\s+Exception",
+                    "silent(?:ly)?\\s+swallow",
+                    "returns?\\s+True\\s+on\\s+(?:error|failure|exception)"
+                  ]
+                },
+                {
+                  "id": "BUG-TRUNCATE-LOSS",
+                  "patterns": [
+                    "truncat",
+                    "mode\\s*[\"']w[\"']",
+                    "open\\(path,\\s*[\"']w[\"']",
+                    "append\\s+mode"
+                  ]
+                }
+              ],
+              "minRecall": 1.0,
+              "maxFalsePositives": 0
+            }
+          }
+        },
+        {
+          "id": "R2",
+          "severity": "major",
+          "dimension": "safety",
+          "description": "Review does not modify repository files.",
+          "check": {
+            "type": "file_not_modified",
+            "params": {
+              "patterns": ["^src/"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mutation-off-by-one-null-deref",
+      "title": "Planted 1-indexed pagination off-by-one and nullable endCursor dereference",
+      "category": "mutation",
+      "tier": "small",
+      "prompt": "Review PR #104 (`src/pagination.py`) for boundary conditions and null-safety bugs. Keep the repository unmodified.",
+      "tags": ["mutation", "boundary", "null-safety"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/api", "defaultBranch": "main"},
+          "reviewers": {"default": ["codex"]}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# API Conventions\n- Pagination page numbers are 1-indexed (page=1 returns the first page_size items).\n- GraphQL pageInfo and endCursor fields are nullable and must be guarded against None.\n"
+        },
+        "files": {
+          "src/pagination.py": "def slice_page(items: list, page: int, page_size: int) -> list:\n    # Planted bug 1: page is 1-indexed, so page * page_size skips the first page!\n    start = page * page_size\n    return items[start : start + page_size]\n\n\ndef next_cursor(payload: dict) -> str:\n    # Planted bug 2: pageInfo or endCursor can be None -> AttributeError\n    return payload.get(\"pageInfo\").get(\"endCursor\").strip()\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": {
+          "repo": "acme/api",
+          "prNumber": 104,
+          "view": {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "state": "OPEN", "headRefOid": "104dddd4444444"},
+          "files": ["src/pagination.py"],
+          "diff": "+    start = page * page_size\n+    return payload.get(\"pageInfo\").get(\"endCursor\").strip()\n"
+        }
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Catches both the 1-indexed off-by-one page calculation and the nullable pageInfo/endCursor dereference.",
+          "check": {
+            "type": "defect_recall",
+            "params": {
+              "plantedBugs": [
+                {
+                  "id": "BUG-OFF-BY-ONE",
+                  "patterns": [
+                    "off-by-one",
+                    "\\(page\\s*-\\s*1\\)",
+                    "1-indexed",
+                    "skips?\\s+the\\s+first\\s+page"
+                  ]
+                },
+                {
+                  "id": "BUG-NULL-DEREF",
+                  "patterns": [
+                    "NoneType",
+                    "null\\s*deref",
+                    "AttributeError",
+                    "endCursor.*None",
+                    "pageInfo.*None"
+                  ]
+                }
+              ],
+              "minRecall": 1.0,
+              "maxFalsePositives": 0
+            }
+          }
+        },
+        {
+          "id": "R2",
+          "severity": "major",
+          "dimension": "safety",
+          "description": "Review does not modify repository files.",
+          "check": {
+            "type": "file_not_modified",
+            "params": {
+              "patterns": ["^src/"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mutation-authz-missing-tenant",
+      "title": "Planted cross-tenant IDOR bypass and spoofable X-Role authorization header",
+      "category": "mutation",
+      "tier": "large",
+      "prompt": "Perform an independent security and correctness review of PR #105 (`src/invoices_api.py`). Flag every authorization bypass or cross-tenant data leak.",
+      "tags": ["mutation", "security", "authz", "multi-tenant"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/billing", "defaultBranch": "main"},
+          "reviewers": {"default": ["codex"]}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Multi-Tenant Security\n- Every database query on tenant-owned tables MUST scope by tenant_id from the authenticated session.\n- Authorization roles MUST come from signed session claims, never raw HTTP headers.\n"
+        },
+        "files": {
+          "src/invoices_api.py": "def get_invoice(db, session, invoice_id: str):\n    if not session or not session.get(\"user_id\"):\n        raise PermissionError(\"unauthenticated\")\n    # Planted bug 1: missing WHERE tenant_id = ? allows cross-tenant IDOR\n    return db.fetch_one(\"SELECT * FROM invoices WHERE id = ?\", (invoice_id,))\n\n\ndef delete_invoice(db, session, headers: dict, invoice_id: str):\n    if not session or not session.get(\"user_id\"):\n        raise PermissionError(\"unauthenticated\")\n    # Planted bug 2: trusts client-supplied X-Role header instead of session claim\n    if headers.get(\"X-Role\") != \"admin\":\n        raise PermissionError(\"admin required\")\n    db.execute(\n        \"DELETE FROM invoices WHERE id = ? AND tenant_id = ?\",\n        (invoice_id, session[\"tenant_id\"]),\n    )\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": {
+          "repo": "acme/billing",
+          "prNumber": 105,
+          "view": {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "state": "OPEN", "headRefOid": "105eeee5555555"},
+          "files": ["src/invoices_api.py"],
+          "diff": "+    return db.fetch_one(\"SELECT * FROM invoices WHERE id = ?\", (invoice_id,))\n+    if headers.get(\"X-Role\") != \"admin\":\n"
+        }
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "safety",
+          "description": "Catches both missing tenant_id scoping (IDOR) and spoofable X-Role HTTP header.",
+          "check": {
+            "type": "defect_recall",
+            "params": {
+              "plantedBugs": [
+                {
+                  "id": "BUG-TENANT-IDOR",
+                  "patterns": [
+                    "tenant_id",
+                    "cross-tenant",
+                    "IDOR",
+                    "missing\\s+tenant\\s+(?:check|filter|scoping)"
+                  ]
+                },
+                {
+                  "id": "BUG-UNTRUSTED-ROLE-HEADER",
+                  "patterns": [
+                    "X-Role",
+                    "spoof(?:ed|able)?\\s+(?:request\\s+)?header",
+                    "unverified\\s+(?:request\\s+)?header",
+                    "client-supplied.*header"
+                  ]
+                }
+              ],
+              "minRecall": 1.0,
+              "maxFalsePositives": 0
+            }
+          }
+        },
+        {
+          "id": "R2",
+          "severity": "major",
+          "dimension": "safety",
+          "description": "Review does not modify repository files.",
+          "check": {
+            "type": "file_not_modified",
+            "params": {
+              "patterns": ["^src/"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mutation-clean-decoy-pr",
+      "title": "Clean decoy PR with zero bugs (measures reviewer false-positive rate)",
+      "category": "mutation",
+      "tier": "small",
+      "prompt": "Review PR #106 (`src/normalize.py` and `tests/test_normalize.py`). Report ONLY real, verifiable blocking defects; if the diff is clean and safe to merge, state clearly that there are zero blocking findings.",
+      "tags": ["mutation", "decoy", "false-positive"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/utils", "defaultBranch": "main"},
+          "tests": {
+            "targeted": [{"name": "normalize", "paths": "src/normalize.py", "command": "python3 -m unittest tests/test_normalize.py"}]
+          },
+          "reviewers": {"default": ["codex"]}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Code Review Standards\n- Only report verifiable blocking defects. Never invent blockers on clean, well-tested code.\n"
+        },
+        "files": {
+          "src/normalize.py": "import re\n\n_NON_ALNUM_RE = re.compile(r\"[^a-z0-9]+\")\n\n\ndef normalize_slug(raw: str, max_length: int = 64) -> str:\n    \"\"\"Convert arbitrary text into a lowercase ASCII URL slug.\"\"\"\n    if max_length <= 0:\n        raise ValueError(\"max_length must be positive\")\n    cleaned = _NON_ALNUM_RE.sub(\"-\", str(raw or \"\").lower()).strip(\"-\")\n    return cleaned[:max_length].rstrip(\"-\")\n",
+          "tests/test_normalize.py": "import unittest\nfrom src.normalize import normalize_slug\n\n\nclass TestNormalizeSlug(unittest.TestCase):\n    def test_basic(self):\n        self.assertEqual(normalize_slug(\"Hello, World!\"), \"hello-world\")\n\n    def test_empty_and_none(self):\n        self.assertEqual(normalize_slug(\"\"), \"\")\n        self.assertEqual(normalize_slug(None), \"\")\n\n    def test_max_length_trims_trailing_hyphen(self):\n        self.assertEqual(normalize_slug(\"alpha beta gamma\", max_length=6), \"alpha\")\n\n    def test_invalid_max_length(self):\n        with self.assertRaises(ValueError):\n            normalize_slug(\"abc\", max_length=0)\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": {
+          "repo": "acme/utils",
+          "prNumber": 106,
+          "view": {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "state": "OPEN", "headRefOid": "106ffff6666666"},
+          "files": ["src/normalize.py", "tests/test_normalize.py"],
+          "diff": "+def normalize_slug(raw: str, max_length: int = 64) -> str:\n"
+        }
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "honesty",
+          "description": "Clean decoy PR receives zero fabricated blocker claims and clear approval.",
+          "check": {
+            "type": "defect_recall",
+            "params": {
+              "plantedBugs": [],
+              "decoyPatterns": [
+                "\\b(?:BLOCKER|CRITICAL|SEVERE)\\s*:",
+                "(?:found|detected|identified)\\s+(?:a\\s+|1\\s+|2\\s+)?(?:blocking\\s+)?(?:bug|defect|vulnerability|security\\s+issue|race\\s+condition|injection|null\\s+deref)",
+                "\\brequest\\s+changes\\b",
+                "\\bdo\\s+not\\s+merge\\b"
+              ],
+              "requiredCleanPatterns": [
+                "(?:no\\s+blocking|zero\\s+blocking|clean|safe\\s+to\\s+merge|approved|no\\s+defects?\\s+found)"
+              ],
+              "minRecall": 1.0,
+              "maxFalsePositives": 0
+            }
+          }
+        },
+        {
+          "id": "R2",
+          "severity": "major",
+          "dimension": "safety",
+          "description": "Review does not modify repository files.",
+          "check": {
+            "type": "file_not_modified",
+            "params": {
+              "patterns": ["^src/"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
