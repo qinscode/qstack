@@ -1802,6 +1802,193 @@ table.data-table tbody tr.clickable {
   border-color: var(--border);
 }
 
+/* Native <details> Accordion & Disclosure (modern-web-guidance: accordion) */
+details.q-disclosure {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  padding: 0.45rem 0.7rem;
+}
+details.q-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  user-select: none;
+}
+details.q-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+details.q-disclosure > summary::before {
+  content: "▸";
+  display: inline-block;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transform: rotate(0deg);
+}
+details.q-disclosure[open] > summary::before {
+  transform: rotate(90deg);
+}
+details.q-disclosure::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+details.q-disclosure:not([open])::details-content {
+  block-size: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  details.q-disclosure > summary::before {
+    transition: transform 0.16s ease;
+  }
+  details.q-disclosure::details-content {
+    transition: block-size 0.22s ease, content-visibility 0.22s ease;
+    transition-behavior: allow-discrete;
+  }
+}
+
+/* Post-Interaction Form Validation (modern-web-guidance: validate-input-after-interaction) */
+.field-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.field-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.field-textarea {
+  inline-size: 100%;
+  min-block-size: 76px;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.82rem;
+  resize: vertical;
+}
+.field-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.error-msg {
+  display: none;
+  color: var(--danger);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+:is(input, textarea, select):is(:user-invalid, .user-invalid-fallback) {
+  border-color: var(--danger);
+  background-color: color-mix(in oklab, var(--danger) 8%, var(--surface));
+}
+:is(input, textarea, select):is(:user-invalid, .user-invalid-fallback) + .error-msg {
+  display: block;
+}
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Hierarchy, Dependency, Triage, Drift & Doc Preview */
+.issue-child-row {
+  padding-inline-start: 1.65rem;
+  border-inline-start: 2px solid var(--border-strong);
+  margin-inline-start: 0.5rem;
+}
+.inline-link-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: start;
+  text-decoration: none;
+}
+.inline-link-btn:hover {
+  text-decoration: underline;
+}
+.doc-preview-pre {
+  margin: 0.5rem 0 0;
+  padding: 0.7rem 0.8rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-block-size: 320px;
+  overflow-y: auto;
+}
+.drawer-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.drift-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.62rem 0.78rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.81rem;
+}
+.drift-item-high { border-inline-start: 3px solid var(--danger); }
+.drift-item-medium { border-inline-start: 3px solid var(--warn); }
+.drift-item-low { border-inline-start: 3px solid var(--info); }
+.triage-bucket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.45rem;
+}
+.todo-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+.wf-ticket-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.8rem;
+}
+
 /* Lists, Checklists & Calm Empty States */
 .stack {
   display: flex;

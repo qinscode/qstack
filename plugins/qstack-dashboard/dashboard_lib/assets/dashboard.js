@@ -216,7 +216,6 @@
       reqSubItems: "Unfinished & Specs",
       reqSubAcQueue: "AC & Verify Queue ({n})",
       reqSubTodos: "Todos & Roadmap ({n})",
-      reqSubDocs: "Wayfinder & ADRs ({n})",
       kpiUnfinishedTitle: "Unfinished",
       kpiUnfinishedSub: "{s} specs · {i} issues",
       kpiVerifyTitle: "Verify Pending",
@@ -376,6 +375,90 @@
       toastSweepFail: "Sweep failed: {e}",
       toastCopied: "Copied {lbl}",
       toastCopyFail: "Copy failed — select and copy manually",
+      boardFrontier: "Frontier {n}",
+      boardBlocked: "Blocked {n}",
+      boardNeedsHuman: "Human {n}",
+      hideWayfinder: "Hide Wayfinder",
+      allMilestones: "All milestones",
+      viewHierarchy: "Hierarchy",
+      reqSubTriageDrift: "Triage & Drift ({n})",
+      reqSubDocs: "Wayfinder, Designs & ADRs ({n})",
+      triageTitle: "Triage Intake Queue ({n} need attention)",
+      triageSub: "Honors docs.triageLabels — oldest first for attention buckets",
+      triageUnlabeled: "Unlabeled ({n})",
+      triageNeedsTriage: "Needs Triage ({n})",
+      triageInfoReplied: "Needs Info · Reporter Replied ({n})",
+      triageInfoWaiting: "Needs Info · Waiting ({n})",
+      triageReadyAgent: "Ready for Agent · AFK ({n})",
+      triageReadyHuman: "Ready for Human ({n})",
+      triageConflicts: "Conflicting State Labels ({n})",
+      triageOutOfScope: "Out of Scope Archive ({n})",
+      triageEmpty: "Triage inbox is clear — no issues waiting for triage.",
+      triageBtnAgent: "→ Agent",
+      triageBtnHuman: "→ Human",
+      triageBtnVerify: "Toggle Verify",
+      driftTitle: "Consistency Drift & Spec Hygiene ({n})",
+      driftSub: "Automated cross-checks across specs, GitHub issues, board, PRs, and roadmap",
+      driftEmpty: "No spec/issue/board/roadmap drift detected.",
+      driftHigh: "HIGH",
+      driftMedium: "MED",
+      driftLow: "LOW",
+      wfDecisionsList: "Decisions so far ({n})",
+      wfFogList: "Not yet specified / Fog ({n})",
+      wfTicketsTitle: "Decision Tickets ({n})",
+      wfFrontierTag: "Frontier",
+      wfClaimedTag: "Claimed",
+      wfBlockedTag: "Blocked",
+      designsTitle: "Design Documents ({n})",
+      designsOrphan: "Unlinked",
+      designsEmpty: "spec.large.designDir not configured or empty.",
+      overLimitWarn: "Over limit ({n}/{m}L)",
+      scratchTicketsTitle: "Local Scratch Tickets ({n})",
+      propMilestone: "Milestone",
+      propEstimate: "Estimate",
+      propSchedule: "Schedule",
+      propParent: "Parent",
+      subIssuesSec: "Sub-Issues ({c}/{t})",
+      blockedBySec: "Blocked By ({n})",
+      blockingSec: "Blocking ({n})",
+      acEvidenceSec: "AC Evidence & PR Traceability ({n})",
+      bodyPreviewSec: "Issue Spec / Description",
+      docPreviewSec: "Markdown Document Preview",
+      loadingDoc: "Loading document...",
+      loadDocBtn: "Load preview",
+      refreshIssueBtn: "Sync #{n}",
+      postNoteTitle: "Post Task Note / Milestone",
+      notePlaceholder: "**Done:** ...\n**Next:** ...\n**Blockers:** none",
+      noteMilestoneLabel: "Append as permanent Milestone comment",
+      postNoteBtn: "Post Note",
+      noteErrorEmpty: "Please enter a non-empty task note before posting.",
+      boardControlTitle: "GitHub Board & Labels",
+      githubWriteDisabledHint: "Read-only GitHub mode. Set `dashboard.allowGitHubWrites: true` in `.claude/qstack.json` to enable direct GitHub actions.",
+      githubCheckboxEditableTag: "GitHub (Editable)",
+      createIssueBtn: "+ New Issue",
+      createIssueTitle: "Create GitHub Issue",
+      issueTitleLabel: "Title",
+      issueTitlePlaceholder: "Concise issue title",
+      issueTitleError: "Please enter an issue title.",
+      issueBodyLabel: "Description / Acceptance Criteria",
+      issueBodyPlaceholder: "## What to build\n...\n\n## Acceptance Criteria\n- [ ] ...",
+      issueLabelsLabel: "Labels (comma-separated)",
+      issueLabelsPlaceholder: "enhancement, ready-for-agent",
+      promoteToIssueBtn: "→ Issue",
+      editBtn: "Edit",
+      saveBtn: "Save",
+      inspectIssueBtn: "Inspect #{n}",
+      inspectSpecBtn: "Inspect {id}",
+      prConflictBadge: "CONFLICT",
+      dateSourceScheduled: "Scheduled ({s})",
+      dateSourceEstimated: "Estimated",
+      toastIssueSynced: "Synced #{n}",
+      toastGhCbUpdated: "Updated AC checkbox on #{n}",
+      toastBoardUpdated: "Updated board fields for #{n}",
+      toastNotePosted: "Posted task note on #{n}",
+      toastLabelsUpdated: "Updated labels on #{n}",
+      toastIssueCreated: "Created GitHub Issue #{n}",
+      toastGhActionFail: "GitHub action failed: {e}",
       progSources: {
         closed: "Closed",
         "sub-issues+ac": "Sub-issues + ACs",
@@ -568,7 +651,6 @@
       reqSubItems: "未完成需求清单",
       reqSubAcQueue: "待验收 AC 清单 ({n})",
       reqSubTodos: "待办与路线图 ({n})",
-      reqSubDocs: "探索与 ADR ({n})",
       kpiUnfinishedTitle: "未完成需求",
       kpiUnfinishedSub: "需求文档 {s} · Issue {i}",
       kpiVerifyTitle: "待验收项",
@@ -728,6 +810,90 @@
       toastSweepFail: "清理失败: {e}",
       toastCopied: "已复制{lbl}",
       toastCopyFail: "复制失败，请手动复制",
+      boardFrontier: "可执行 Frontier {n}",
+      boardBlocked: "被阻塞 {n}",
+      boardNeedsHuman: "待人工 {n}",
+      hideWayfinder: "隐藏 Wayfinder",
+      allMilestones: "全部里程碑",
+      viewHierarchy: "层级",
+      reqSubTriageDrift: "分诊与漂移 ({n})",
+      reqSubDocs: "探索、设计与 ADR ({n})",
+      triageTitle: "Triage 分诊收件箱（{n} 项待处理）",
+      triageSub: "遵循 docs.triageLabels 映射 · 待处理桶按最早创建排序",
+      triageUnlabeled: "未打标签 ({n})",
+      triageNeedsTriage: "待分诊 needs-triage ({n})",
+      triageInfoReplied: "待补充 · 提出人已回复 ({n})",
+      triageInfoWaiting: "待补充 · 等待回复 ({n})",
+      triageReadyAgent: "可派发给 Agent · AFK ({n})",
+      triageReadyHuman: "需人工处理 ({n})",
+      triageConflicts: "状态标签冲突 ({n})",
+      triageOutOfScope: "Out of Scope 归档 ({n})",
+      triageEmpty: "分诊收件箱已清空，当前无待分诊 Issue。",
+      triageBtnAgent: "→ 交给 Agent",
+      triageBtnHuman: "→ 需人工",
+      triageBtnVerify: "切换待验收",
+      driftTitle: "一致性漂移与规格巡检 ({n})",
+      driftSub: "自动交叉检查需求文档、GitHub Issue、看板、PR 与 Roadmap 之间的状态错位",
+      driftEmpty: "未发现需求文档、Issue、看板或路线图状态漂移。",
+      driftHigh: "高",
+      driftMedium: "中",
+      driftLow: "低",
+      wfDecisionsList: "已敲定决策 ({n})",
+      wfFogList: "待探索迷雾 ({n})",
+      wfTicketsTitle: "探索决策单 ({n})",
+      wfFrontierTag: "可认领前沿",
+      wfClaimedTag: "已认领",
+      wfBlockedTag: "被阻塞",
+      designsTitle: "设计文档 ({n})",
+      designsOrphan: "未关联需求",
+      designsEmpty: "未配置 spec.large.designDir 或目录下无文档。",
+      overLimitWarn: "超篇幅 ({n}/{m}行)",
+      scratchTicketsTitle: "本地 Scratch 票据 ({n})",
+      propMilestone: "里程碑",
+      propEstimate: "估算点数",
+      propSchedule: "排期",
+      propParent: "父 Issue",
+      subIssuesSec: "子任务 Sub-Issues ({c}/{t})",
+      blockedBySec: "前置阻塞 Blocked By ({n})",
+      blockingSec: "阻塞下游 Blocking ({n})",
+      acEvidenceSec: "AC 证据与 PR 溯源 ({n})",
+      bodyPreviewSec: "Issue 需求正文预览",
+      docPreviewSec: "Markdown 文档正文预览",
+      loadingDoc: "正在加载文档...",
+      loadDocBtn: "加载正文",
+      refreshIssueBtn: "同步 #{n}",
+      postNoteTitle: "提交 Task Note / 里程碑说明",
+      notePlaceholder: "**Done:** ...\n**Next:** ...\n**Blockers:** none",
+      noteMilestoneLabel: "作为永久里程碑评论（--milestone）追加",
+      postNoteBtn: "发布说明",
+      noteErrorEmpty: "请填写非空的进度说明后再提交。",
+      boardControlTitle: "GitHub 看板与标签操作",
+      githubWriteDisabledHint: "当前为 GitHub 只读模式。如需在本地看板直接勾选 Issue AC、变更状态或写进度说明，请在 `.claude/qstack.json` 中设置 `dashboard.allowGitHubWrites: true`。",
+      githubCheckboxEditableTag: "GitHub（可直接勾选）",
+      createIssueBtn: "+ 新建 Issue",
+      createIssueTitle: "创建 GitHub Issue",
+      issueTitleLabel: "标题",
+      issueTitlePlaceholder: "简明描述要解决的需求或问题",
+      issueTitleError: "请输入 Issue 标题。",
+      issueBodyLabel: "需求描述 / 验收标准 AC",
+      issueBodyPlaceholder: "## What to build\n...\n\n## Acceptance Criteria\n- [ ] ...",
+      issueLabelsLabel: "标签（逗号分隔）",
+      issueLabelsPlaceholder: "enhancement, ready-for-agent",
+      promoteToIssueBtn: "→ 转 Issue",
+      editBtn: "编辑",
+      saveBtn: "保存",
+      inspectIssueBtn: "查看 #{n}",
+      inspectSpecBtn: "查看 {id}",
+      prConflictBadge: "合并冲突",
+      dateSourceScheduled: "真实排期 ({s})",
+      dateSourceEstimated: "估算排期",
+      toastIssueSynced: "已刷新 #{n}",
+      toastGhCbUpdated: "已更新 #{n} 中的 AC 勾选状态",
+      toastBoardUpdated: "已更新 #{n} 的看板字段",
+      toastNotePosted: "已在 #{n} 发布进度说明",
+      toastLabelsUpdated: "已更新 #{n} 的标签",
+      toastIssueCreated: "已创建 GitHub Issue #{n}",
+      toastGhActionFail: "GitHub 操作失败: {e}",
       progSources: {
         closed: "已完成",
         "sub-issues+ac": "子任务 + AC",
@@ -770,6 +936,8 @@
     sprintFilter: "all",
     assigneeFilter: "all",
     labelFilter: "all",
+    milestoneFilter: "all",
+    hideWayfinder: false,
     sortBy: "number",
     boardView: "kanban",
     specTab: "items",
@@ -782,6 +950,7 @@
     acQueueShowChecked: false,
     todoFilter: "open",
     todoDraftRef: "",
+    editingTodoId: null,
     busy: false,
   };
 
@@ -1408,6 +1577,7 @@
     if (!(opts && opts.preserveScroll) && prevTab !== tabId) {
       window.scrollTo(0, 0);
     }
+    syncHashFromState();
   }
 
   function initTabs() {
@@ -1542,6 +1712,398 @@
     }
   }
 
+  function canWriteGithubNow() {
+    return Boolean(
+      runtime.mode === "live" &&
+      !state.sampleMode &&
+      snapshot &&
+      snapshot.project &&
+      snapshot.project.allowGitHubWrites &&
+      !snapshot.project.offline
+    );
+  }
+
+  async function apiGet(path) {
+    if (runtime.mode !== "live") throw new Error("Live server API unavailable in static snapshot mode");
+    const res = await fetch(path, { method: "GET", headers: { Accept: "application/json" } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  /* ---- URL Hash Deep-Linking & State Persistence ---- */
+  let suppressHashSync = false;
+  function syncHashFromState() {
+    if (suppressHashSync) return;
+    try {
+      const params = new URLSearchParams();
+      if (state.activeTab === "specs" && state.specTab && state.specTab !== "items") params.set("sub", state.specTab);
+      if (state.activeTab === "board") {
+        if (state.completionFilter !== "all") params.set("f", state.completionFilter);
+        if (state.sprintFilter !== "all") params.set("sprint", state.sprintFilter);
+        if (state.labelFilter !== "all") params.set("label", state.labelFilter);
+        if (state.milestoneFilter !== "all") params.set("ms", state.milestoneFilter);
+        if (state.boardView !== "kanban") params.set("view", state.boardView);
+      }
+      const qs = params.toString();
+      const nextHash = `#${state.activeTab}${qs ? `?${qs}` : ""}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, "", nextHash);
+      }
+    } catch (_e) {}
+  }
+
+  function restoreStateFromHash() {
+    const raw = (window.location.hash || "").replace(/^#/, "");
+    if (!raw) return;
+    const [routePart, qsPart] = raw.split("?", 2);
+    const params = new URLSearchParams(qsPart || "");
+    const parts = routePart.split("/").filter(Boolean);
+    if (!parts.length) return;
+
+    suppressHashSync = true;
+    try {
+      if (parts[0] === "issue" && parts[1] && /^\d+$/.test(parts[1])) {
+        const num = parseInt(parts[1], 10);
+        selectTab("board", false);
+        const found = (snapshot.tasks || []).find((t) => t.number === num);
+        if (found) setTimeout(() => openTaskDetail(found), 0);
+        return;
+      }
+      if (parts[0] === "spec" && parts[1]) {
+        const sid = decodeURIComponent(parts[1]).toUpperCase();
+        selectTab("specs", false);
+        const found = ((snapshot.specs && snapshot.specs.requirements) || []).find((r) => String(r.id || "").toUpperCase() === sid);
+        if (found) setTimeout(() => openSpecDetail(found), 0);
+        return;
+      }
+      const validTabs = new Set(["overview", "timeline", "board", "specs", "workspace", "metrics"]);
+      if (validTabs.has(parts[0])) {
+        state.activeTab = parts[0];
+        if (parts[0] === "specs") {
+          const sub = parts[1] || params.get("sub");
+          if (sub && ["items", "ac_queue", "triage_drift", "todos", "docs"].includes(sub)) state.specTab = sub;
+        }
+        if (parts[0] === "board") {
+          if (params.get("f")) state.completionFilter = params.get("f");
+          if (params.get("sprint")) state.sprintFilter = params.get("sprint");
+          if (params.get("label")) state.labelFilter = params.get("label");
+          if (params.get("ms")) state.milestoneFilter = params.get("ms");
+          if (params.get("view") && ["kanban", "table", "hierarchy"].includes(params.get("view"))) state.boardView = params.get("view");
+        }
+        selectTab(state.activeTab, false);
+      }
+    } finally {
+      suppressHashSync = false;
+    }
+  }
+
+  /* ---- Post-Interaction Form Validation ARIA Sync (modern-web-guidance: validate-input-after-interaction) ---- */
+  function initFormValidationSync() {
+    const supportsUserInvalid = typeof CSS !== "undefined" && CSS.supports && CSS.supports("selector(:user-invalid)");
+    const dirtyState = new WeakMap();
+    const flagged = new WeakSet();
+
+    const linkError = (node, shown) => {
+      const errorId = node.dataset ? node.dataset.error : "";
+      if (!errorId) return;
+      const ids = (node.getAttribute("aria-describedby") || "").split(/\s+/).filter((id) => id && id !== errorId);
+      if (shown) ids.push(errorId);
+      if (ids.length) node.setAttribute("aria-describedby", ids.join(" "));
+      else node.removeAttribute("aria-describedby");
+    };
+
+    const syncAria = (node) => {
+      if (!node || !node.matches || !node.matches("input, select, textarea")) return;
+      const invalid = supportsUserInvalid
+        ? node.matches(":user-invalid")
+        : node.classList.contains("user-invalid-fallback");
+      if (invalid) {
+        node.setAttribute("aria-invalid", "true");
+        linkError(node, true);
+        flagged.add(node);
+      } else if (flagged.has(node) || node.getAttribute("aria-invalid") !== "true") {
+        node.setAttribute("aria-invalid", "false");
+        linkError(node, false);
+        flagged.delete(node);
+      }
+    };
+
+    const updateFallback = (node) => {
+      if (!node || !node.validity) return;
+      const ok = node.validity.valid;
+      node.classList.toggle("user-invalid-fallback", !ok);
+      syncAria(node);
+    };
+
+    document.addEventListener("blur", (e) => {
+      if (!e.target || !e.target.matches || !e.target.matches("input, select, textarea")) return;
+      if (!supportsUserInvalid) {
+        const st = dirtyState.get(e.target) || { interacted: false, blurred: false };
+        st.blurred = true;
+        dirtyState.set(e.target, st);
+        if (st.interacted) updateFallback(e.target);
+      } else {
+        syncAria(e.target);
+      }
+    }, true);
+
+    document.addEventListener("input", (e) => {
+      if (!e.target || !e.target.matches || !e.target.matches("input, select, textarea")) return;
+      if (!supportsUserInvalid) {
+        const st = dirtyState.get(e.target) || { interacted: false, blurred: false };
+        st.interacted = true;
+        dirtyState.set(e.target, st);
+        if (st.blurred) updateFallback(e.target);
+      } else if (e.target.hasAttribute("aria-invalid")) {
+        syncAria(e.target);
+      }
+    });
+
+    document.addEventListener("invalid", (e) => {
+      if (!e.target || !e.target.matches || !e.target.matches("input, select, textarea")) return;
+      if (!supportsUserInvalid) {
+        dirtyState.set(e.target, { interacted: true, blurred: true });
+        updateFallback(e.target);
+      } else {
+        syncAria(e.target);
+      }
+    }, true);
+  }
+
+  async function refreshSingleIssueAction(issueNum, onUpdated) {
+    if (runtime.mode !== "live" || state.sampleMode) return null;
+    try {
+      const data = await apiPost("/api/refresh/issue", { number: issueNum });
+      if (data.snapshot) {
+        liveSnapshot = data.snapshot;
+        snapshot = liveSnapshot;
+        renderAll();
+      }
+      showToast(tr("toastIssueSynced", { n: issueNum }), "ok");
+      if (typeof onUpdated === "function") onUpdated(data);
+      return data;
+    } catch (err) {
+      showToast(tr("toastGhActionFail", { e: err.message }), "danger");
+      return null;
+    }
+  }
+
+  async function toggleGithubCheckbox(task, lineNo, expectedText, nextChecked, onSuccess) {
+    if (!canWriteGithubNow()) {
+      showToast(tr("githubWriteDisabledHint"), "warn");
+      return null;
+    }
+    try {
+      const data = await apiPost("/api/github/checkbox/toggle", {
+        number: task.number,
+        line: lineNo,
+        expectedText,
+        checked: Boolean(nextChecked),
+        expectedUpdatedAt: task.updatedAt || null,
+      });
+      if (data.snapshot) {
+        liveSnapshot = data.snapshot;
+        snapshot = liveSnapshot;
+        renderAll();
+      }
+      showToast(tr("toastGhCbUpdated", { n: task.number }), "ok");
+      if (typeof onSuccess === "function") onSuccess(data);
+      return data;
+    } catch (err) {
+      showToast(tr("toastGhActionFail", { e: err.message }), "danger");
+      renderAll();
+      return null;
+    }
+  }
+
+  async function updateGithubBoard(issueNum, fieldsPayload, onSuccess) {
+    if (!canWriteGithubNow()) {
+      showToast(tr("githubWriteDisabledHint"), "warn");
+      return null;
+    }
+    try {
+      const data = await apiPost("/api/github/board/update", { number: issueNum, ...fieldsPayload });
+      if (data.snapshot) {
+        liveSnapshot = data.snapshot;
+        snapshot = liveSnapshot;
+        renderAll();
+      }
+      showToast(tr("toastBoardUpdated", { n: issueNum }), "ok");
+      if (typeof onSuccess === "function") onSuccess(data);
+      return data;
+    } catch (err) {
+      showToast(tr("toastGhActionFail", { e: err.message }), "danger");
+      return null;
+    }
+  }
+
+  async function postGithubTaskNote(issueNum, message, isMilestone, onSuccess) {
+    if (!canWriteGithubNow()) {
+      showToast(tr("githubWriteDisabledHint"), "warn");
+      return null;
+    }
+    try {
+      const data = await apiPost("/api/github/task/note", { number: issueNum, message, milestone: Boolean(isMilestone) });
+      if (data.snapshot) {
+        liveSnapshot = data.snapshot;
+        snapshot = liveSnapshot;
+        renderAll();
+      }
+      showToast(tr("toastNotePosted", { n: issueNum }), "ok");
+      if (typeof onSuccess === "function") onSuccess(data);
+      return data;
+    } catch (err) {
+      showToast(tr("toastGhActionFail", { e: err.message }), "danger");
+      return null;
+    }
+  }
+
+  async function updateGithubLabels(issueNum, add, remove, onSuccess) {
+    if (!canWriteGithubNow()) {
+      showToast(tr("githubWriteDisabledHint"), "warn");
+      return null;
+    }
+    try {
+      const data = await apiPost("/api/github/issue/labels", { number: issueNum, add: add || [], remove: remove || [] });
+      if (data.snapshot) {
+        liveSnapshot = data.snapshot;
+        snapshot = liveSnapshot;
+        renderAll();
+      }
+      showToast(tr("toastLabelsUpdated", { n: issueNum }), "ok");
+      if (typeof onSuccess === "function") onSuccess(data);
+      return data;
+    } catch (err) {
+      showToast(tr("toastGhActionFail", { e: err.message }), "danger");
+      return null;
+    }
+  }
+
+  async function createGithubIssueAction(payload, onSuccess) {
+    if (!canWriteGithubNow()) {
+      showToast(tr("githubWriteDisabledHint"), "warn");
+      return null;
+    }
+    try {
+      const data = await apiPost("/api/github/issue/create", payload);
+      if (data.snapshot) {
+        liveSnapshot = data.snapshot;
+        snapshot = liveSnapshot;
+        renderAll();
+      }
+      const num = data.created && data.created.number ? data.created.number : "";
+      showToast(tr("toastIssueCreated", { n: num || "new" }), "ok");
+      if (typeof onSuccess === "function") onSuccess(data);
+      return data;
+    } catch (err) {
+      showToast(tr("toastGhActionFail", { e: err.message }), "danger");
+      return null;
+    }
+  }
+
+  function openTaskByNumber(num) {
+    const found = (snapshot.tasks || []).find((x) => x.number === num);
+    if (found) { openTaskDetail(found); return true; }
+    return false;
+  }
+
+  function openSpecByIdOrPath(idOrPath) {
+    const list = (snapshot.specs && snapshot.specs.requirements) || [];
+    const upper = String(idOrPath || "").toUpperCase();
+    const found = list.find((r) => r.path === idOrPath || String(r.id || "").toUpperCase() === upper);
+    if (found) { openSpecDetail(found); return true; }
+    return false;
+  }
+
+  async function openDocDetail(relPath, titleText) {
+    const contentHost = el("div", { className: "card-sub" }, tr("loadingDoc"));
+    openInspector(titleText || relPath, el("div", { className: "card-sub mono" }, relPath), [contentHost], []);
+    if (runtime.mode !== "live" || state.sampleMode) {
+      contentHost.textContent = tr("todoStaticHint");
+      return;
+    }
+    try {
+      const data = await apiGet(`/api/doc?path=${encodeURIComponent(relPath)}`);
+      clearNode(contentHost);
+      contentHost.className = "";
+      contentHost.appendChild(el("pre", { className: "doc-preview-pre" }, (data.doc && data.doc.content) || ""));
+    } catch (err) {
+      contentHost.textContent = err.message;
+    }
+  }
+
+  function openCreateIssueDrawer(prefill) {
+    const pf = prefill || {};
+    const titleInp = el("input", {
+      type: "text",
+      id: "new-issue-title",
+      className: "todo-input",
+      value: pf.title || "",
+      placeholder: tr("issueTitlePlaceholder"),
+      required: true,
+      maxlength: "240",
+      "aria-invalid": "false",
+      "data-error": "new-issue-title-err",
+      autofocus: true,
+    });
+    const bodyTa = el("textarea", {
+      id: "new-issue-body",
+      className: "field-textarea",
+      placeholder: tr("issueBodyPlaceholder"),
+    }, pf.body || "");
+    const labelsInp = el("input", {
+      type: "text",
+      id: "new-issue-labels",
+      className: "todo-input",
+      value: (pf.labels || []).join(", "),
+      placeholder: tr("issueLabelsPlaceholder"),
+    });
+    const form = el(
+      "form",
+      {
+        className: "stack",
+        onSubmit: async (e) => {
+          e.preventDefault();
+          if (!titleInp.reportValidity()) return;
+          const labels = (labelsInp.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+          const res = await createGithubIssueAction({
+            title: titleInp.value.trim(),
+            body: bodyTa.value || "",
+            labels,
+            todoId: pf.todoId || "",
+          });
+          if (res && res.ok) {
+            const dlg = document.getElementById("detail-dialog");
+            if (dlg && dlg.open) dlg.close();
+            if (res.created && res.created.number) openTaskByNumber(res.created.number);
+          }
+        },
+      },
+      el(
+        "div",
+        { className: "field-stack" },
+        el("label", { className: "field-label", for: "new-issue-title" }, tr("issueTitleLabel")),
+        titleInp,
+        el("div", { id: "new-issue-title-err", className: "error-msg" }, tr("issueTitleError"))
+      ),
+      el(
+        "div",
+        { className: "field-stack" },
+        el("label", { className: "field-label", for: "new-issue-body" }, tr("issueBodyLabel")),
+        bodyTa
+      ),
+      el(
+        "div",
+        { className: "field-stack" },
+        el("label", { className: "field-label", for: "new-issue-labels" }, tr("issueLabelsLabel")),
+        labelsInp
+      ),
+      el("div", { className: "row-between" }, el("span", null), el("button", { type: "submit", className: "btn btn-primary" }, tr("createIssueBtn")))
+    );
+    openInspector(tr("createIssueTitle"), null, [form], []);
+  }
+
   async function toggleLocalCheckbox(relPath, lineNo, expectedText, nextChecked, onSuccess) {
     if (runtime.mode !== "live" || state.sampleMode) {
       showToast(tr("todoStaticHint"), "warn");
@@ -1643,18 +2205,40 @@
   }
 
   function openTaskDetail(task) {
+    const canEditLocal = runtime.mode === "live" && !state.sampleMode;
+    const canWriteGh = canWriteGithubNow();
+    const p = snapshot.project || {};
+    const boardMeta = p.board || {};
+    const statusOpts = (boardMeta.statusOptions && boardMeta.statusOptions.length) ? boardMeta.statusOptions : (p.statusOrder || ["In Progress", "Todo", "Done"]);
+    const sprintOpts = (snapshot.filters && snapshot.filters.sprints) || [];
+
+    const statusPills = [
+      pillForStatus(task.boardStatus, task.completed),
+      task.verifyPending ? el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")) : null,
+      task.isBlocked ? el("span", { className: "pill pill-danger" }, tr("wfBlockedTag")) : null,
+      task.isFrontier ? el("span", { className: "pill pill-ok" }, tr("wfFrontierTag")) : null,
+      task.needsHuman ? el("span", { className: "pill pill-warn" }, tr("triageBtnHuman")) : null,
+    ];
+
+    const schedText = task.projectStartDate || task.projectTargetDate
+      ? `${task.projectStartDate || "…"} → ${task.projectTargetDate || "…"}`
+      : (task.iterationWindow && task.iterationWindow.startDate ? `${task.iterationWindow.title || ""} (${task.iterationWindow.startDate})` : null);
+
     const props = el(
       "div",
       { className: "prop-grid" },
       el("span", { className: "prop-key" }, tr("propStatus")),
-      el(
-        "div",
-        { className: "task-card-meta" },
-        pillForStatus(task.boardStatus, task.completed),
-        task.verifyPending ? el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")) : null
-      ),
+      el("div", { className: "task-card-meta" }, ...statusPills),
       el("span", { className: "prop-key" }, tr("propCycle")),
       el("div", null, task.sprint ? el("span", { className: "pill pill-accent" }, task.sprint) : el("span", { className: "card-sub" }, tr("unassigned"))),
+      task.milestone ? el("span", { className: "prop-key" }, tr("propMilestone")) : null,
+      task.milestone ? el("div", null, el("span", { className: "pill pill-violet" }, `${task.milestone.title}${task.milestone.dueOn ? ` · ${String(task.milestone.dueOn).slice(0, 10)}` : ""}`)) : null,
+      task.priority ? el("span", { className: "prop-key" }, tr("propPriority")) : null,
+      task.priority ? el("div", null, el("span", { className: "pill" }, task.priority)) : null,
+      schedText ? el("span", { className: "prop-key" }, tr("propSchedule")) : null,
+      schedText ? el("div", { className: "mono num" }, schedText) : null,
+      task.projectEstimate !== null && task.projectEstimate !== undefined ? el("span", { className: "prop-key" }, tr("propEstimate")) : null,
+      task.projectEstimate !== null && task.projectEstimate !== undefined ? el("div", { className: "mono num" }, String(task.projectEstimate)) : null,
       el("span", { className: "prop-key" }, tr("propAssignee")),
       el("div", { className: "task-card-meta" }, (task.assignees || []).length ? task.assignees.map((a) => el("span", { className: "pill" }, `@${a}`)) : el("span", { className: "card-sub" }, tr("unassigned"))),
       el("span", { className: "prop-key" }, tr("propProgress")),
@@ -1667,6 +2251,121 @@
       props,
       barRow(tr("completion"), `${task.progressPct}%`, task.progressPct, task.completed ? "bar-fill-ok" : "bar-fill", true),
     ];
+
+    // Guarded GitHub Board & Label controls when `dashboard.allowGitHubWrites: true`.
+    if (canWriteGh) {
+      const statusSel = el(
+        "select",
+        {
+          className: "select",
+          "aria-label": tr("propStatus"),
+          onChange: (e) => {
+            if (!e.target.value) return;
+            updateGithubBoard(task.number, { status: e.target.value }, () => openTaskByNumber(task.number));
+          },
+        },
+        statusOpts.map((opt) => el("option", { value: opt, selected: opt === task.boardStatus }, opt))
+      );
+      const controls = [];
+      if (p.boardEnabled) {
+        controls.push(statusSel);
+        if (boardMeta.sprintField && sprintOpts.length) {
+          const spSel = el(
+            "select",
+            {
+              className: "select",
+              "aria-label": tr("propCycle"),
+              onChange: (e) => {
+                updateGithubBoard(task.number, { sprint: e.target.value }, () => openTaskByNumber(task.number));
+              },
+            },
+            el("option", { value: "", selected: !task.sprint }, tr("noCycle")),
+            ...sprintOpts.map((sp) => el("option", { value: sp, selected: sp === task.sprint }, sp))
+          );
+          controls.push(spSel);
+        }
+      }
+      const hasVerify = Boolean(task.hasVerifyLabel);
+      controls.push(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-sm",
+            onClick: () => updateGithubLabels(task.number, hasVerify ? [] : ["verify-later"], hasVerify ? ["verify-later"] : [], () => openTaskByNumber(task.number)),
+          },
+          tr("triageBtnVerify")
+        )
+      );
+      sections.push(
+        el(
+          "div",
+          null,
+          el("h2", { className: "detail-section-title" }, tr("boardControlTitle")),
+          el("div", { className: "drawer-actions-bar" }, ...controls)
+        )
+      );
+    }
+
+    // Parent / Sub-issues / Blocking Edges.
+    const hasRelations = Boolean(task.parent || (task.subIssuesList && task.subIssuesList.length) || (task.blockedBy && task.blockedBy.length) || (task.blocking && task.blocking.length));
+    if (hasRelations) {
+      const relNodes = [];
+      if (task.parent) {
+        relNodes.push(
+          el(
+            "div",
+            { className: "check-item row-between" },
+            el("span", { className: "pill pill-violet" }, tr("propParent")),
+            el("button", { type: "button", className: "inline-link-btn", style: { flex: "1" }, onClick: () => openTaskByNumber(task.parent.number) }, `#${task.parent.number} ${task.parent.title}`),
+            el("span", { className: task.parent.state === "CLOSED" ? "pill pill-ok" : "pill" }, task.parent.state)
+          )
+        );
+      }
+      if (task.blockedBy && task.blockedBy.length) {
+        relNodes.push(el("div", { className: "detail-section-title", style: { marginBlockStart: "0.3rem" } }, tr("blockedBySec", { n: task.blockedBy.length })));
+        for (const b of task.blockedBy) {
+          const isOpen = String(b.state || "OPEN").toUpperCase() !== "CLOSED";
+          relNodes.push(
+            el(
+              "div",
+              { className: "check-item row-between" },
+              el("span", { className: isOpen ? "pill pill-danger" : "pill pill-ok" }, isOpen ? "BLOCKING" : "RESOLVED"),
+              el("button", { type: "button", className: "inline-link-btn", style: { flex: "1" }, onClick: () => openTaskByNumber(b.number) }, `#${b.number} ${b.title}`),
+              el("span", { className: "mono card-sub" }, b.state)
+            )
+          );
+        }
+      }
+      if (task.subIssuesList && task.subIssuesList.length) {
+        relNodes.push(el("div", { className: "detail-section-title", style: { marginBlockStart: "0.3rem" } }, tr("subIssuesSec", { c: task.subIssues.completed, t: task.subIssues.total })));
+        for (const sub of task.subIssuesList) {
+          const done = String(sub.state || "").toUpperCase() === "CLOSED";
+          relNodes.push(
+            el(
+              "div",
+              { className: "check-item row-between" },
+              el("span", { className: done ? "pill pill-ok" : "pill" }, done ? "CLOSED" : "OPEN"),
+              el("button", { type: "button", className: "inline-link-btn", style: { flex: "1" }, onClick: () => openTaskByNumber(sub.number) }, `#${sub.number} ${sub.title}`)
+            )
+          );
+        }
+      }
+      if (task.blocking && task.blocking.length) {
+        relNodes.push(el("div", { className: "detail-section-title", style: { marginBlockStart: "0.3rem" } }, tr("blockingSec", { n: task.blocking.length })));
+        for (const bl of task.blocking) {
+          relNodes.push(
+            el(
+              "div",
+              { className: "check-item row-between" },
+              el("button", { type: "button", className: "inline-link-btn", style: { flex: "1" }, onClick: () => openTaskByNumber(bl.number) }, `#${bl.number} ${bl.title}`),
+              el("span", { className: "mono card-sub" }, bl.state)
+            )
+          );
+        }
+      }
+      sections.push(el("div", { className: "stack" }, ...relNodes));
+    }
 
     if (task.linkedPrs && task.linkedPrs.length) {
       sections.push(
@@ -1682,7 +2381,13 @@
                 "div",
                 { className: "check-item row-between" },
                 el("div", null, safeLink(`PR #${pr.number} ${pr.title}`, pr.url), el("div", { className: "card-sub mono" }, pr.headRefName)),
-                el("div", { className: "task-card-meta" }, el("span", { className: pr.state === "MERGED" ? "pill pill-ok" : "pill pill-info" }, pr.isDraft ? "DRAFT" : pr.state), pillForPrChecks(pr.checks))
+                el(
+                  "div",
+                  { className: "task-card-meta" },
+                  el("span", { className: pr.state === "MERGED" ? "pill pill-ok" : "pill pill-info" }, pr.isDraft ? "DRAFT" : pr.state),
+                  String(pr.mergeable || "").toUpperCase() === "CONFLICTING" ? el("span", { className: "pill pill-danger" }, tr("prConflictBadge")) : null,
+                  pillForPrChecks(pr.checks)
+                )
               )
             )
           )
@@ -1691,6 +2396,7 @@
     }
 
     if (task.acceptanceCriteria && task.acceptanceCriteria.total > 0) {
+      const inheritedSpecPath = task.acInheritedFromSpec && task.reqDoc ? task.reqDoc.path : null;
       sections.push(
         el(
           "div",
@@ -1699,10 +2405,93 @@
           el(
             "ul",
             { className: "checklist" },
-            task.acceptanceCriteria.items.map((it) =>
-              el("li", { className: "check-item" }, el("span", { className: `check-box ${it.checked ? "done" : ""}`, "aria-hidden": "true" }, it.checked ? "✓" : ""), el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text))
+            task.acceptanceCriteria.items.map((it) => {
+              if (inheritedSpecPath && canEditLocal && it.line) {
+                return el(
+                  "li",
+                  null,
+                  el(
+                    "label",
+                    { className: "check-item ac-check-row-interactive" },
+                    el("input", {
+                      type: "checkbox",
+                      className: "ac-native-cb",
+                      checked: Boolean(it.checked),
+                      onChange: (e) => toggleLocalCheckbox(inheritedSpecPath, it.line, it.text, Boolean(e.target.checked), () => openTaskByNumber(task.number)),
+                    }),
+                    el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text)
+                  )
+                );
+              }
+              if (!inheritedSpecPath && canWriteGh && it.line) {
+                return el(
+                  "li",
+                  null,
+                  el(
+                    "label",
+                    { className: "check-item ac-check-row-interactive" },
+                    el("input", {
+                      type: "checkbox",
+                      className: "ac-native-cb",
+                      checked: Boolean(it.checked),
+                      onChange: (e) => toggleGithubCheckbox(task, it.line, it.text, Boolean(e.target.checked), () => openTaskByNumber(task.number)),
+                    }),
+                    el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text)
+                  )
+                );
+              }
+              return el("li", { className: "check-item" }, el("span", { className: `check-box ${it.checked ? "done" : ""}`, "aria-hidden": "true" }, it.checked ? "✓" : ""), el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text));
+            })
+          )
+        )
+      );
+    }
+
+    if (task.acceptanceCriteria && task.acceptanceCriteria.headings && task.acceptanceCriteria.headings.length) {
+      sections.push(
+        el(
+          "div",
+          null,
+          el("h2", { className: "detail-section-title" }, tr("specAcHeadingsSec", { n: task.acceptanceCriteria.headingsCount || task.acceptanceCriteria.headings.length })),
+          el(
+            "ul",
+            { className: "checklist" },
+            task.acceptanceCriteria.headings.map((hd) =>
+              el("li", { className: "check-item" }, el("span", { className: "pill pill-violet mono" }, hd.id), el("span", null, hd.title))
             )
           )
+        )
+      );
+    }
+
+    if (task.acEvidenceRefs && task.acEvidenceRefs.length) {
+      sections.push(
+        el(
+          "div",
+          null,
+          el("h2", { className: "detail-section-title" }, tr("acEvidenceSec", { n: task.acEvidenceRefs.length })),
+          el("div", { className: "task-card-meta" }, task.acEvidenceRefs.map((ref) => el("span", { className: "pill pill-ok mono" }, ref)))
+        )
+      );
+    }
+
+    // Issue Spec / Body Preview Accordion (`<details>` without heading inside `<summary>`).
+    if (task.bodySummary && task.bodySummary.hasBody) {
+      const bodyNodes = [];
+      if (task.bodySummary.sections && task.bodySummary.sections.length) {
+        for (const sec of task.bodySummary.sections) {
+          bodyNodes.push(el("div", { className: "detail-section-title", style: { marginBlockStart: "0.45rem" } }, sec.heading));
+          bodyNodes.push(renderFormattedNote(sec.text));
+        }
+      } else if (task.bodySummary.preview) {
+        bodyNodes.push(el("pre", { className: "doc-preview-pre" }, task.bodySummary.preview));
+      }
+      sections.push(
+        el(
+          "details",
+          { className: "q-disclosure" },
+          el("summary", null, tr("bodyPreviewSec")),
+          el("div", { className: "stack", style: { marginBlockStart: "0.4rem" } }, ...bodyNodes)
         )
       );
     }
@@ -1724,10 +2513,59 @@
       );
     }
 
+    // Inline Task Note / Milestone Composer when `allowGitHubWrites` is enabled.
+    if (canWriteGh) {
+      const noteTa = el("textarea", {
+        id: `task-note-ta-${task.number}`,
+        className: "field-textarea",
+        placeholder: tr("notePlaceholder"),
+        required: true,
+        "aria-invalid": "false",
+        "data-error": `task-note-err-${task.number}`,
+      });
+      const msCb = el("input", { type: "checkbox", className: "ac-native-cb" });
+      const noteForm = el(
+        "form",
+        {
+          className: "stack",
+          style: { marginBlockStart: "0.5rem" },
+          onSubmit: async (e) => {
+            e.preventDefault();
+            if (!noteTa.reportValidity()) return;
+            const txt = (noteTa.value || "").trim();
+            if (!txt) return;
+            await postGithubTaskNote(task.number, txt, Boolean(msCb.checked), () => openTaskByNumber(task.number));
+          },
+        },
+        el(
+          "div",
+          { className: "field-stack" },
+          noteTa,
+          el("div", { id: `task-note-err-${task.number}`, className: "error-msg" }, tr("noteErrorEmpty"))
+        ),
+        el(
+          "div",
+          { className: "row-between" },
+          el("label", { className: "legend-item", style: { cursor: "pointer" } }, msCb, el("span", null, tr("noteMilestoneLabel"))),
+          el("button", { type: "submit", className: "btn btn-sm btn-primary" }, tr("postNoteBtn"))
+        )
+      );
+      sections.push(el("details", { className: "q-disclosure" }, el("summary", null, tr("postNoteTitle")), noteForm));
+    }
+
     if (task.worktree || task.workFolder || task.reqDoc) {
       const localItems = [];
       if (task.worktree) localItems.push(el("div", { className: "check-item" }, pillForWorktreeStatus(task.worktree.status), el("span", { className: "mono" }, task.worktree.branch)));
-      if (task.reqDoc) localItems.push(el("div", { className: "check-item" }, el("span", { className: "pill pill-violet" }, task.reqDoc.id), el("span", { className: "mono" }, task.reqDoc.path)));
+      if (task.reqDoc) {
+        localItems.push(
+          el(
+            "div",
+            { className: "check-item row-between" },
+            el("div", { className: "task-card-meta" }, el("span", { className: "pill pill-violet" }, task.reqDoc.id), el("span", { className: "mono" }, task.reqDoc.path)),
+            el("button", { type: "button", className: "btn btn-sm", onClick: () => openSpecByIdOrPath(task.reqDoc.path) }, tr("inspectSpecBtn", { id: task.reqDoc.id }))
+          )
+        );
+      }
       if (task.workFolder) localItems.push(el("div", { className: "check-item" }, el("span", { className: "pill" }, task.workFolder.archived ? tr("archived") : tr("workDir")), el("span", { className: "mono" }, `${task.workFolder.path} (${task.workFolder.fileCount} files)`)));
       sections.push(el("div", null, el("h2", { className: "detail-section-title" }, tr("localCtx")), el("div", { className: "stack" }, localItems)));
     }
@@ -1749,7 +2587,10 @@
     );
 
     const footer = [];
-    if (runtime.mode === "live" && !state.sampleMode) {
+    if (canEditLocal && !p.offline) {
+      footer.push(el("button", { type: "button", className: "btn btn-sm", onClick: () => refreshSingleIssueAction(task.number, () => openTaskByNumber(task.number)) }, tr("refreshIssueBtn", { n: task.number })));
+    }
+    if (canEditLocal) {
       footer.push(el("button", { type: "button", className: "btn", onClick: () => jumpToAddTodo(`#${task.number}`) }, tr("addLocalTodoBtn")));
     }
     if (safeHref(task.url)) {
@@ -1778,13 +2619,49 @@
       req.computedState ? el("span", { className: "prop-key" }, tr("propDelivery")) : null,
       req.computedState ? el("div", null, req.computedState) : null,
       el("span", { className: "prop-key" }, tr("propLength")),
-      el("div", { className: "mono num" }, tr("linesUnit", { n: req.lines, m: req.maxLines })),
+      el("div", { className: "task-card-meta mono num" }, tr("linesUnit", { n: req.lines, m: req.maxLines }), req.overMaxLines ? el("span", { className: "pill pill-danger" }, tr("overLimitWarn", { n: req.lines, m: req.maxLines })) : null),
       el("span", { className: "prop-key" }, tr("propFile")),
       el("div", { className: "mono", style: { overflowWrap: "anywhere" } }, req.path)
     );
     const body = [props];
     if (req.design) {
-      body.push(el("div", null, el("h2", { className: "detail-section-title" }, tr("linkedDesign")), el("div", { className: "check-item" }, el("span", { className: req.design.exists ? "pill pill-ok" : "pill pill-danger" }, req.design.exists ? tr("linked") : tr("missing")), el("span", { className: "mono" }, req.design.path))));
+      body.push(
+        el(
+          "div",
+          null,
+          el("h2", { className: "detail-section-title" }, tr("linkedDesign")),
+          el(
+            "div",
+            { className: "check-item row-between" },
+            el("div", { className: "task-card-meta" }, el("span", { className: req.design.exists ? "pill pill-ok" : "pill pill-danger" }, req.design.exists ? tr("linked") : tr("missing")), req.designOverMaxLines ? el("span", { className: "pill pill-warn" }, "Over limit") : null, el("span", { className: "mono" }, req.design.path)),
+            canEditLocal && req.design.exists && !req.design.external
+              ? el("button", { type: "button", className: "btn btn-sm", onClick: () => openDocDetail(req.design.path, req.design.path) }, tr("loadDocBtn"))
+              : null
+          )
+        )
+      );
+    }
+    const allLinkedIssues = (req.linkedIssues && req.linkedIssues.length) ? req.linkedIssues : (req.linkedIssue ? [req.linkedIssue] : []);
+    if (allLinkedIssues.length) {
+      body.push(
+        el(
+          "div",
+          null,
+          el("h2", { className: "detail-section-title" }, tr("colIssue")),
+          el(
+            "div",
+            { className: "stack" },
+            allLinkedIssues.map((li) =>
+              el(
+                "div",
+                { className: "check-item row-between" },
+                el("button", { type: "button", className: "inline-link-btn", style: { flex: "1" }, onClick: () => openTaskByNumber(li.number) }, `#${li.number} ${li.title || ""}`),
+                el("div", { className: "task-card-meta" }, pillForStatus(li.boardStatus, li.state === "CLOSED"), safeHref(li.url) ? el("a", { href: safeHref(li.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-sm" }, "GitHub") : null)
+              )
+            )
+          )
+        )
+      );
     }
     if (req.pendingFollowups && req.pendingFollowups.length) {
       body.push(
@@ -1799,7 +2676,7 @@
               el(
                 "div",
                 { className: "check-item row-between" },
-                el("div", null, safeLink(`#${fu.number} ${fu.title}`, fu.url)),
+                el("button", { type: "button", className: "inline-link-btn", style: { flex: "1" }, onClick: () => { if (!openTaskByNumber(fu.number) && safeHref(fu.url)) window.open(safeHref(fu.url), "_blank", "noopener"); } }, `#${fu.number} ${fu.title}`),
                 el(
                   "div",
                   { className: "task-card-meta" },
@@ -1867,12 +2744,51 @@
         )
       );
     }
+    if (req.acEvidenceRefs && req.acEvidenceRefs.length) {
+      body.push(
+        el(
+          "div",
+          null,
+          el("h2", { className: "detail-section-title" }, tr("acEvidenceSec", { n: req.acEvidenceRefs.length })),
+          el("div", { className: "task-card-meta" }, req.acEvidenceRefs.map((ref) => el("span", { className: "pill pill-ok mono" }, ref)))
+        )
+      );
+    }
+    // On-demand local spec Markdown preview accordion (`<details>`).
+    if (canEditLocal && req.path) {
+      const preHost = el("div", { className: "card-sub", style: { marginBlockStart: "0.45rem" } }, tr("loadingDoc"));
+      let loaded = false;
+      const det = el(
+        "details",
+        {
+          className: "q-disclosure",
+          onToggle: async (e) => {
+            if (!e.target.open || loaded) return;
+            loaded = true;
+            try {
+              const data = await apiGet(`/api/doc?path=${encodeURIComponent(req.path)}`);
+              clearNode(preHost);
+              preHost.className = "";
+              preHost.appendChild(el("pre", { className: "doc-preview-pre" }, (data.doc && data.doc.content) || ""));
+            } catch (err) {
+              preHost.textContent = err.message;
+            }
+          },
+        },
+        el("summary", null, tr("docPreviewSec")),
+        preHost
+      );
+      body.push(det);
+    }
     const foot = [];
     if (canEditLocal) {
       foot.push(el("button", { type: "button", className: "btn", onClick: () => jumpToAddTodo(req.id) }, tr("addLocalTodoBtn")));
     }
-    if (req.linkedIssue && safeHref(req.linkedIssue.url)) {
-      foot.push(el("a", { href: safeHref(req.linkedIssue.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-primary" }, tr("openIssue", { n: req.linkedIssue.number })));
+    if (req.linkedIssue) {
+      foot.push(el("button", { type: "button", className: "btn", onClick: () => openTaskByNumber(req.linkedIssue.number) }, tr("inspectIssueBtn", { n: req.linkedIssue.number })));
+      if (safeHref(req.linkedIssue.url)) {
+        foot.push(el("a", { href: safeHref(req.linkedIssue.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-primary" }, tr("openIssue", { n: req.linkedIssue.number })));
+      }
     }
     openInspector(req.title, null, body, foot);
   }
@@ -2261,8 +3177,11 @@
         el("span", { className: barTextCls }, `${it.progressPct}%`)
       );
 
+      const dateSrcLbl = it.dateSource && it.dateSource !== "estimated"
+        ? tr("dateSourceScheduled", { s: it.dateSource })
+        : tr("dateSourceEstimated");
       attachTooltip(bar, `${it.id} ${it.title}`, [
-        `${it.startDate} → ${it.endDate}`,
+        `${it.startDate} → ${it.endDate} · ${dateSrcLbl}`,
         `${it.status} · ${it.progressPct}%`,
         it.assignees && it.assignees.length ? `${tr("propAssignee")}: ${it.assignees.map((a) => "@" + a).join(", ")}` : it.group,
       ]);
@@ -2494,9 +3413,13 @@
     const q = state.search.trim().toLowerCase();
     const tasks = snapshot.tasks || [];
     const filtered = tasks.filter((t) => {
+      if (state.hideWayfinder && t.isWayfinder) return false;
       if (state.completionFilter === "completed" && !t.completed) return false;
       if (state.completionFilter === "incomplete" && t.completed) return false;
       if (state.completionFilter === "verify_pending" && !t.verifyPending) return false;
+      if (state.completionFilter === "frontier" && !t.isFrontier) return false;
+      if (state.completionFilter === "blocked" && !t.isBlocked) return false;
+      if (state.completionFilter === "needs_human" && !t.needsHuman) return false;
       if (state.statusFilter !== "all" && t.boardStatus !== state.statusFilter) return false;
       if (state.sprintFilter !== "all") {
         if (state.sprintFilter === "__none__") { if (t.sprint) return false; }
@@ -2504,8 +3427,12 @@
       }
       if (state.assigneeFilter !== "all" && !(t.assignees || []).includes(state.assigneeFilter)) return false;
       if (state.labelFilter !== "all" && !(t.labels || []).some((lb) => lb.name === state.labelFilter)) return false;
+      if (state.milestoneFilter !== "all") {
+        const msTitle = (t.milestone && t.milestone.title) || "";
+        if (msTitle !== state.milestoneFilter) return false;
+      }
       if (q) {
-        const hay = [`#${t.number}`, t.title, t.boardStatus, t.sprint || "", (t.assignees || []).join(" "), (t.labels || []).map((l) => l.name).join(" "), t.reqDoc ? `${t.reqDoc.id} ${t.reqDoc.path}` : ""].join(" ").toLowerCase();
+        const hay = [`#${t.number}`, t.title, t.boardStatus, t.sprint || "", (t.milestone && t.milestone.title) || "", (t.assignees || []).join(" "), (t.labels || []).map((l) => l.name).join(" "), t.reqDoc ? `${t.reqDoc.id} ${t.reqDoc.path}` : ""].join(" ").toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -2982,13 +3909,21 @@
   /* ---- Task Card Builder ---- */
   function buildTaskCard(task) {
     const badges = [];
+    if (task.isBlocked) badges.push(el("span", { className: "pill pill-danger" }, `${tr("wfBlockedTag")}${task.openBlockers && task.openBlockers.length ? ` (${task.openBlockers.length})` : ""}`));
+    if (task.isFrontier) badges.push(el("span", { className: "pill pill-ok" }, tr("wfFrontierTag")));
     if (task.verifyPending) badges.push(el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")));
+    if (task.needsHuman) badges.push(el("span", { className: "pill pill-warn" }, tr("triageBtnHuman")));
+    if (task.parent) badges.push(el("span", { className: "pill mono" }, `↑#${task.parent.number}`));
+    if (task.priority) badges.push(el("span", { className: "pill" }, task.priority));
     if (task.sprint) badges.push(el("span", { className: "pill pill-accent" }, task.sprint));
+    if (task.milestone && task.milestone.title) badges.push(el("span", { className: "pill pill-violet" }, task.milestone.title));
     if (task.subIssues && task.subIssues.total > 0) badges.push(el("span", { className: "pill num" }, `Sub ${task.subIssues.completed}/${task.subIssues.total}`));
     if (task.acceptanceCriteria && task.acceptanceCriteria.total > 0) badges.push(el("span", { className: "pill num" }, `AC ${task.acceptanceCriteria.completed}/${task.acceptanceCriteria.total}`));
+    else if (task.acceptanceCriteria && task.acceptanceCriteria.headingsCount > 0) badges.push(el("span", { className: "pill pill-violet num" }, `AC ${task.acceptanceCriteria.headingsCount}`));
     if (task.linkedPrs && task.linkedPrs.length) {
       const p = task.linkedPrs[0];
       badges.push(el("span", { className: p.state === "MERGED" ? "pill pill-ok" : "pill pill-info" }, `PR #${p.number}`));
+      if (String(p.mergeable || "").toUpperCase() === "CONFLICTING") badges.push(el("span", { className: "pill pill-danger" }, tr("prConflictBadge")));
       const ciPill = pillForPrChecks(p.checks);
       if (ciPill) badges.push(ciPill);
     }
@@ -3023,13 +3958,15 @@
 
     const filters = snapshot.filters || {};
     const p = snapshot.project || {};
+    const tSum = (snapshot.summary && snapshot.summary.tasks) || {};
     const mkSelect = (label, value, options, onChange) =>
-      el("select", { className: "select", "aria-label": label, onChange: (e) => { onChange(e.target.value); renderBoard(); } }, options.map((opt) => el("option", { value: opt.value, selected: opt.value === value }, opt.label)));
+      el("select", { className: "select", "aria-label": label, onChange: (e) => { onChange(e.target.value); syncHashFromState(); renderBoard(); } }, options.map((opt) => el("option", { value: opt.value, selected: opt.value === value }, opt.label)));
 
     const statusOpts = [{ value: "all", label: tr("allStatuses") }].concat((filters.statuses || []).map((st) => ({ value: st, label: st })));
     const sprintOpts = [{ value: "all", label: tr("allCycles") }, { value: "__none__", label: tr("noCycle") }].concat((filters.sprints || []).map((sp) => ({ value: sp, label: sp === p.currentSprint ? `${sp}${tr("currentSuffix")}` : sp })));
     const assigneeOpts = [{ value: "all", label: tr("allAssignees") }].concat((filters.assignees || []).map((a) => ({ value: a, label: `@${a}` })));
     const labelOpts = [{ value: "all", label: tr("allLabels") }].concat((filters.labels || []).map((lb) => ({ value: lb, label: lb })));
+    const milestoneOpts = [{ value: "all", label: tr("allMilestones") }].concat((filters.milestones || []).map((ms) => ({ value: ms, label: ms })));
 
     const filtered = getFilteredTasks();
     const doneCnt = filtered.filter((x) => x.completed).length;
@@ -3046,25 +3983,44 @@
             { className: "seg-group", role: "group", "aria-label": tr("colStatus") },
             [
               ["all", tr("boardAll", { n: (snapshot.tasks || []).length })],
-              ["incomplete", tr("boardOpen", { n: (snapshot.summary && snapshot.summary.tasks && snapshot.summary.tasks.incomplete) || 0 })],
-              ["verify_pending", tr("boardVerify", { n: (snapshot.summary && snapshot.summary.tasks && snapshot.summary.tasks.verifyPending) || 0 })],
-              ["completed", tr("boardDone", { n: (snapshot.summary && snapshot.summary.tasks && snapshot.summary.tasks.completed) || 0 })],
-            ].map(([val, text]) => el("button", { type: "button", className: "seg-btn", "aria-pressed": state.completionFilter === val ? "true" : "false", onClick: () => { state.completionFilter = val; renderBoard(); } }, text))
+              ["incomplete", tr("boardOpen", { n: tSum.incomplete || 0 })],
+              ["frontier", tr("boardFrontier", { n: tSum.frontier || 0 })],
+              ["blocked", tr("boardBlocked", { n: tSum.blocked || 0 })],
+              ["verify_pending", tr("boardVerify", { n: tSum.verifyPending || 0 })],
+              ["needs_human", tr("boardNeedsHuman", { n: tSum.needsHuman || 0 })],
+              ["completed", tr("boardDone", { n: tSum.completed || 0 })],
+            ].map(([val, text]) => el("button", { type: "button", className: "seg-btn", "aria-pressed": state.completionFilter === val ? "true" : "false", onClick: () => { state.completionFilter = val; syncHashFromState(); renderBoard(); } }, text))
           ),
           mkSelect(tr("allStatuses"), state.statusFilter, statusOpts, (v) => { state.statusFilter = v; }),
           mkSelect(tr("allCycles"), state.sprintFilter, sprintOpts, (v) => { state.sprintFilter = v; }),
+          (filters.milestones && filters.milestones.length) ? mkSelect(tr("allMilestones"), state.milestoneFilter, milestoneOpts, (v) => { state.milestoneFilter = v; }) : null,
           mkSelect(tr("allAssignees"), state.assigneeFilter, assigneeOpts, (v) => { state.assigneeFilter = v; }),
-          mkSelect(tr("allLabels"), state.labelFilter, labelOpts, (v) => { state.labelFilter = v; })
+          mkSelect(tr("allLabels"), state.labelFilter, labelOpts, (v) => { state.labelFilter = v; }),
+          (tSum.wayfinderCount || 0) > 0
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-sm",
+                  "aria-pressed": state.hideWayfinder ? "true" : "false",
+                  style: state.hideWayfinder ? { borderColor: "var(--accent)", background: "var(--accent-soft)", color: "var(--accent)" } : null,
+                  onClick: () => { state.hideWayfinder = !state.hideWayfinder; renderBoard(); },
+                },
+                tr("hideWayfinder")
+              )
+            : null
         ),
         el(
           "div",
           { className: "filter-group" },
+          canWriteGithubNow() ? el("button", { type: "button", className: "btn btn-sm btn-primary", onClick: () => openCreateIssueDrawer({}) }, tr("createIssueBtn")) : null,
           mkSelect(tr("sortNum"), state.sortBy, [{ value: "number", label: tr("sortNum") }, { value: "progress", label: tr("sortProg") }, { value: "updated", label: tr("sortUpd") }], (v) => { state.sortBy = v; }),
           el(
             "div",
             { className: "seg-group", role: "group", "aria-label": tr("viewKanban") },
-            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === "kanban" ? "true" : "false", onClick: () => { state.boardView = "kanban"; renderBoard(); } }, tr("viewKanban")),
-            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === "table" ? "true" : "false", onClick: () => { state.boardView = "table"; renderBoard(); } }, tr("viewList"))
+            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === "kanban" ? "true" : "false", onClick: () => { state.boardView = "kanban"; syncHashFromState(); renderBoard(); } }, tr("viewKanban")),
+            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === "table" ? "true" : "false", onClick: () => { state.boardView = "table"; syncHashFromState(); renderBoard(); } }, tr("viewList")),
+            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === "hierarchy" ? "true" : "false", onClick: () => { state.boardView = "hierarchy"; syncHashFromState(); renderBoard(); } }, tr("viewHierarchy"))
           )
         )
       )
@@ -3106,6 +4062,39 @@
         );
       }
       host.appendChild(el("div", { className: "kanban-grid" }, ...cols));
+    } else if (state.boardView === "hierarchy") {
+      const byNum = new Map(filtered.map((t) => [t.number, t]));
+      const childrenByParent = new Map();
+      const roots = [];
+      for (const t of filtered) {
+        if (t.parent && byNum.has(t.parent.number)) {
+          if (!childrenByParent.has(t.parent.number)) childrenByParent.set(t.parent.number, []);
+          childrenByParent.get(t.parent.number).push(t);
+        } else {
+          roots.push(t);
+        }
+      }
+      const mkRow = (task, isChild) =>
+        el(
+          "button",
+          { type: "button", className: `issue-row ${isChild ? "issue-child-row" : ""}`.trim(), onClick: () => openTaskDetail(task) },
+          statusIcon(task.bucket),
+          el("span", { className: "issue-id" }, `#${task.number}`),
+          el("span", { className: "issue-title" }, task.title),
+          task.isBlocked ? el("span", { className: "pill pill-danger" }, tr("wfBlockedTag")) : null,
+          task.isFrontier ? el("span", { className: "pill pill-ok" }, tr("wfFrontierTag")) : null,
+          task.subIssues && task.subIssues.total > 0 ? el("span", { className: "pill num" }, `Sub ${task.subIssues.completed}/${task.subIssues.total}`) : null,
+          pillForStatus(task.boardStatus, task.completed),
+          el("span", { className: "mono num", style: { fontSize: "0.75rem", color: "var(--text-muted)", minInlineSize: "34px", textAlign: "end" } }, `${task.progressPct}%`)
+        );
+
+      const treeNodes = [];
+      for (const r of roots) {
+        treeNodes.push(mkRow(r, false));
+        const kids = childrenByParent.get(r.number) || [];
+        for (const k of kids) treeNodes.push(mkRow(k, true));
+      }
+      host.appendChild(el("div", { className: "card" }, el("div", { className: "issue-list" }, ...treeNodes)));
     } else {
       const tableStyle = {
         "--label-2": JSON.stringify(tr("colStatus")),
@@ -3131,12 +4120,19 @@
                 el(
                   "tr",
                   { className: "clickable", onClick: () => openTaskDetail(task) },
-                  el("th", { scope: "row" }, el("span", { className: "mono", style: { marginInlineEnd: "0.45rem", color: "var(--text-muted)" } }, `#${task.number}`), task.title),
+                  el(
+                    "th",
+                    { scope: "row" },
+                    el("span", { className: "mono", style: { marginInlineEnd: "0.45rem", color: "var(--text-muted)" } }, `#${task.number}`),
+                    task.isBlocked ? el("span", { className: "pill pill-danger", style: { marginInlineEnd: "0.35rem" } }, tr("wfBlockedTag")) : null,
+                    task.isFrontier ? el("span", { className: "pill pill-ok", style: { marginInlineEnd: "0.35rem" } }, tr("wfFrontierTag")) : null,
+                    task.title
+                  ),
                   el("td", null, pillForStatus(task.boardStatus, task.completed)),
                   el("td", { style: { minInlineSize: "130px" } }, barRow(progressSourceLabel(task.progressSource), `${task.progressPct}%`, task.progressPct, task.completed ? "bar-fill-ok" : "bar-fill")),
-                  el("td", null, task.sprint ? el("span", { className: "pill pill-accent" }, task.sprint) : "—"),
+                  el("td", null, task.sprint ? el("span", { className: "pill pill-accent" }, task.sprint) : (task.milestone && task.milestone.title ? el("span", { className: "pill pill-violet" }, task.milestone.title) : "—")),
                   el("td", { className: "num" }, `AC ${task.acceptanceCriteria.completed}/${task.acceptanceCriteria.total} · Sub ${task.subIssues.completed}/${task.subIssues.total}`),
-                  el("td", null, el("div", { className: "task-card-meta" }, (task.linkedPrs || []).slice(0, 2).map((pr) => el("span", { className: pr.state === "MERGED" ? "pill pill-ok" : "pill pill-info" }, `PR #${pr.number}`)), task.worktree ? el("span", { className: "pill pill-violet" }, "WT") : null)),
+                  el("td", null, el("div", { className: "task-card-meta" }, (task.linkedPrs || []).slice(0, 2).map((pr) => el("span", { className: pr.state === "MERGED" ? "pill pill-ok" : (String(pr.mergeable || "").toUpperCase() === "CONFLICTING" ? "pill pill-danger" : "pill pill-info") }, `PR #${pr.number}`)), task.worktree ? el("span", { className: "pill pill-violet" }, "WT") : null)),
                   el("td", null, (task.assignees || []).map((a) => `@${a}`).join(", ") || "—")
                 )
               )
@@ -3267,9 +4263,12 @@
     const tasks = snapshot.tasks || [];
     const reqs = (snapshot.specs && snapshot.specs.requirements) || [];
     const roadmap = snapshot.roadmap || {};
+    const canWriteGh = canWriteGithubNow();
 
     for (const t of tasks) {
       if (t.completed && !state.acQueueShowChecked) continue;
+      // Avoid duplicating local Spec checkboxes inherited onto the task (`reqs` loop below owns them).
+      if (t.acInheritedFromSpec) continue;
       const ac = t.acceptanceCriteria || { total: 0, completed: 0, items: [] };
       if (!ac.items || !ac.items.length) continue;
       const visibleItems = ac.items.filter((it) => {
@@ -3280,7 +4279,9 @@
       if (!visibleItems.length) continue;
       groups.push({
         source: "github",
-        editable: false,
+        editable: canWriteGh,
+        editableKind: canWriteGh ? "github" : null,
+        rawTask: t,
         verifyPending: Boolean(t.verifyPending),
         id: `#${t.number}`,
         title: t.title,
@@ -3308,6 +4309,7 @@
           groups.push({
             source: "local",
             editable: true,
+            editableKind: "local",
             verifyPending: Boolean(r.verifyPending || r.status === "verify_pending"),
             id: r.id,
             title: r.title,
@@ -3326,6 +4328,7 @@
           groups.push({
             source: "headings",
             editable: false,
+            editableKind: null,
             verifyPending: Boolean(r.verifyPending || r.status === "verify_pending"),
             id: r.id,
             title: r.title,
@@ -3352,6 +4355,7 @@
         groups.push({
           source: "local",
           editable: Boolean(roadmap.editable),
+          editableKind: roadmap.editable ? "local" : null,
           verifyPending: false,
           id: "ROADMAP",
           title: ph.name,
@@ -3458,7 +4462,10 @@
     );
 
     // 2. Sub-view switcher.
-    const docsCnt = (specs.adrs || []).length + (wf.maps || []).length;
+    const triage = snapshot.triage || { attentionCount: 0, readyForAgentCount: 0, readyForHumanCount: 0, outOfScope: [] };
+    const drift = snapshot.drift || { total: 0, high: 0, medium: 0, low: 0, items: [] };
+    const triageDriftCnt = (triage.attentionCount || 0) + (drift.total || 0);
+    const docsCnt = (specs.adrs || []).length + (specs.designs || []).length + (wf.maps || []).length + (wf.tickets || []).length;
     host.appendChild(
       el(
         "div",
@@ -3469,10 +4476,11 @@
           [
             ["items", tr("reqSubItems")],
             ["ac_queue", tr("reqSubAcQueue", { n: pendingAcsTotal })],
+            ["triage_drift", tr("reqSubTriageDrift", { n: triageDriftCnt })],
             ["todos", tr("reqSubTodos", { n: todosAndRoadmapOpen })],
             ["docs", tr("reqSubDocs", { n: docsCnt })],
           ].map(([val, lbl]) =>
-            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.specTab === val ? "true" : "false", onClick: () => { state.specTab = val; renderSpecs(); } }, lbl)
+            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.specTab === val ? "true" : "false", onClick: () => { state.specTab = val; syncHashFromState(); renderSpecs(); } }, lbl)
           )
         ),
         spSum.archived ? el("span", { className: "card-sub mono" }, tr("kpiSpecsArchivedNote", { s: spSum.activeTotal || 0, a: spSum.archived || 0 })) : null
@@ -3672,6 +4680,9 @@
                               ? el("span", { className: "mono" }, `#${it.issueNumber}`)
                               : null,
                             it.rawSpec && it.rawSpec.design ? el("span", { className: it.rawSpec.design.exists ? "pill pill-ok" : "pill pill-danger" }, it.rawSpec.design.exists ? "Design" : tr("missing")) : null,
+                            it.rawSpec && it.rawSpec.overMaxLines ? el("span", { className: "pill pill-danger num" }, tr("overLimitWarn", { n: it.rawSpec.lines, m: it.rawSpec.maxLines })) : null,
+                            it.rawSpec && it.rawSpec.linkedIssues && it.rawSpec.linkedIssues.length > 1 ? el("span", { className: "pill pill-info num" }, `${it.rawSpec.linkedIssues.length} issues`) : null,
+                            (it.rawSpec && it.rawSpec.acEvidenceRefs && it.rawSpec.acEvidenceRefs.length) || (it.rawTask && it.rawTask.acEvidenceRefs && it.rawTask.acEvidenceRefs.length) ? el("span", { className: "pill pill-ok num" }, "Evidence") : null,
                             canEditLocal
                               ? el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: (e) => { e.stopPropagation(); jumpToAddTodo(it.id); } }, "+ Todo")
                               : null
@@ -3761,7 +4772,7 @@
                 el(
                   "div",
                   { className: "task-card-meta" },
-                  el("span", { className: g.editable ? "pill pill-ok" : "pill" }, g.editable ? tr("acEditableTag") : tr("acGithubTag")),
+                  el("span", { className: g.editable ? "pill pill-ok" : "pill" }, g.editableKind === "github" ? tr("githubCheckboxEditableTag") : (g.editable ? tr("acEditableTag") : tr("acGithubTag"))),
                   el("span", { className: "pill pill-warn num" }, tr("acLeft", { n: g.pendingCount })),
                   g.cliCmd ? el("button", { type: "button", className: "btn btn-sm", onClick: () => copyCommand(g.cliCmd, "CLI") }, "CLI") : null,
                   g.url ? el("a", { href: safeHref(g.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-sm" }, "GitHub") : null,
@@ -3772,7 +4783,7 @@
                 "div",
                 { className: "ac-group-list" },
                 g.items.map((it) => {
-                  if (g.editable && canEditLocal && g.filePath && it.line) {
+                  if (g.editableKind === "local" && canEditLocal && g.filePath && it.line) {
                     return el(
                       "label",
                       { className: "ac-check-row ac-check-row-interactive" },
@@ -3781,6 +4792,19 @@
                         className: "ac-native-cb",
                         checked: Boolean(it.checked),
                         onChange: (e) => toggleLocalCheckbox(g.filePath, it.line, it.text, Boolean(e.target.checked)),
+                      }),
+                      el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text)
+                    );
+                  }
+                  if (g.editableKind === "github" && g.rawTask && it.line) {
+                    return el(
+                      "label",
+                      { className: "ac-check-row ac-check-row-interactive" },
+                      el("input", {
+                        type: "checkbox",
+                        className: "ac-native-cb",
+                        checked: Boolean(it.checked),
+                        onChange: (e) => toggleGithubCheckbox(g.rawTask, it.line, it.text, Boolean(e.target.checked)),
                       }),
                       el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text)
                     );
@@ -3797,6 +4821,135 @@
           )
         )
       );
+      return;
+    }
+
+    // 3B-2. Sub-view: Triage Intake Queue & Consistency Drift Health.
+    if (state.specTab === "triage_drift") {
+      const canWriteGh = canWriteGithubNow();
+      const driftItems = (drift.items || []).filter((d) => !q || `${d.title} ${d.detail} ${d.ref || ""} ${d.category}`.toLowerCase().includes(q));
+      const sevLabel = (sev) => (sev === "high" ? tr("driftHigh") : sev === "medium" ? tr("driftMedium") : tr("driftLow"));
+      const sevPillCls = (sev) => (sev === "high" ? "pill pill-danger" : sev === "medium" ? "pill pill-warn" : "pill pill-info");
+
+      const driftCard = el(
+        "div",
+        { className: "card stack" },
+        el(
+          "div",
+          { className: "card-header" },
+          el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("driftTitle", { n: driftItems.length })), el("div", { className: "card-sub" }, tr("driftSub"))),
+          el(
+            "div",
+            { className: "task-card-meta" },
+            drift.high ? el("span", { className: "pill pill-danger num" }, `${tr("driftHigh")} ${drift.high}`) : null,
+            drift.medium ? el("span", { className: "pill pill-warn num" }, `${tr("driftMedium")} ${drift.medium}`) : null,
+            drift.low ? el("span", { className: "pill pill-info num" }, `${tr("driftLow")} ${drift.low}`) : null
+          )
+        ),
+        driftItems.length
+          ? el(
+              "div",
+              { className: "stack" },
+              driftItems.map((d) =>
+                el(
+                  "div",
+                  { className: `drift-item drift-item-${d.severity}` },
+                  el(
+                    "div",
+                    { className: "stack", style: { gap: "0.2rem", flex: "1" } },
+                    el("div", { className: "task-card-meta" }, el("span", { className: sevPillCls(d.severity) }, sevLabel(d.severity)), d.ref ? el("span", { className: "pill mono" }, d.ref) : null, el("strong", null, d.title)),
+                    el("div", { className: "card-sub" }, d.detail)
+                  ),
+                  el(
+                    "div",
+                    { className: "task-card-meta" },
+                    d.issueNumber ? el("button", { type: "button", className: "btn btn-sm", onClick: () => openTaskByNumber(d.issueNumber) }, tr("inspectIssueBtn", { n: d.issueNumber })) : null,
+                    d.specPath ? el("button", { type: "button", className: "btn btn-sm", onClick: () => openSpecByIdOrPath(d.specPath) }, "Spec") : null,
+                    d.cliHint ? el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => copyCommand(d.cliHint, "CLI") }, "CLI") : null
+                  )
+                )
+              )
+            )
+          : el("div", { className: "empty-state" }, tr("driftEmpty"))
+      );
+
+      const renderTriageBucket = (label, list, pillCls) => {
+        const items = (list || []).filter((it) => !q || `#${it.number} ${it.title} ${(it.labels || []).join(" ")}`.toLowerCase().includes(q));
+        if (!items.length) return null;
+        return el(
+          "div",
+          { className: "stack" },
+          el("div", { className: "triage-bucket-head" }, el("span", { className: pillCls || "pill" }, label)),
+          items.map((it) =>
+            el(
+              "div",
+              { className: "wf-ticket-row" },
+              el(
+                "div",
+                { className: "task-card-meta", style: { flex: "1", minInlineSize: "0" } },
+                el("span", { className: "mono", style: { color: "var(--text-muted)" } }, `#${it.number}`),
+                el("button", { type: "button", className: "inline-link-btn", onClick: () => openTaskByNumber(it.number) }, it.title),
+                ...(it.labels || []).slice(0, 3).map((lb) => el("span", { className: "pill" }, lb))
+              ),
+              el(
+                "div",
+                { className: "task-card-meta" },
+                canWriteGh
+                  ? el("button", { type: "button", className: "btn btn-sm", onClick: () => updateGithubLabels(it.number, ["ready-for-agent"], ["needs-triage", "needs-info"]) }, tr("triageBtnAgent"))
+                  : null,
+                canWriteGh
+                  ? el("button", { type: "button", className: "btn btn-sm", onClick: () => updateGithubLabels(it.number, ["ready-for-human"], ["needs-triage", "needs-info"]) }, tr("triageBtnHuman"))
+                  : null,
+                safeHref(it.url) ? el("a", { href: safeHref(it.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-sm btn-ghost" }, "GitHub") : null
+              )
+            )
+          )
+        );
+      };
+
+      const triageSections = [
+        renderTriageBucket(tr("triageConflicts", { n: (triage.conflicts || []).length }), triage.conflicts, "pill pill-danger"),
+        renderTriageBucket(tr("triageInfoReplied", { n: (triage.needsInfoReplied || []).length }), triage.needsInfoReplied, "pill pill-warn"),
+        renderTriageBucket(tr("triageUnlabeled", { n: (triage.unlabeled || []).length }), triage.unlabeled, "pill pill-warn"),
+        renderTriageBucket(tr("triageNeedsTriage", { n: (triage.needsTriage || []).length }), triage.needsTriage, "pill pill-info"),
+        renderTriageBucket(tr("triageReadyAgent", { n: (triage.readyForAgent || []).length }), triage.readyForAgent, "pill pill-ok"),
+        renderTriageBucket(tr("triageReadyHuman", { n: (triage.readyForHuman || []).length }), triage.readyForHuman, "pill pill-violet"),
+        renderTriageBucket(tr("triageInfoWaiting", { n: (triage.needsInfoWaiting || []).length }), triage.needsInfoWaiting, "pill"),
+      ].filter(Boolean);
+
+      const oosList = triage.outOfScope || [];
+      const triageCard = el(
+        "div",
+        { className: "card stack" },
+        el(
+          "div",
+          { className: "card-header" },
+          el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("triageTitle", { n: triage.attentionCount || 0 })), el("div", { className: "card-sub" }, tr("triageSub")))
+        ),
+        triageSections.length ? el("div", { className: "stack" }, ...triageSections) : el("div", { className: "empty-state" }, tr("triageEmpty")),
+        oosList.length
+          ? el(
+              "details",
+              { className: "q-disclosure" },
+              el("summary", null, tr("triageOutOfScope", { n: oosList.length })),
+              el(
+                "div",
+                { className: "stack", style: { marginBlockStart: "0.45rem" } },
+                oosList.map((o) =>
+                  el(
+                    "div",
+                    { className: "check-item row-between" },
+                    el("button", { type: "button", className: "inline-link-btn", onClick: () => openDocDetail(o.path, o.title) }, o.title),
+                    el("span", { className: "card-sub mono" }, o.path)
+                  )
+                )
+              )
+            )
+          : null
+      );
+
+      host.appendChild(driftCard);
+      host.appendChild(triageCard);
       return;
     }
 
@@ -3882,8 +5035,52 @@
             ? el(
                 "div",
                 { className: "stack" },
-                filteredTodos.map((it) =>
-                  el(
+                filteredTodos.map((it) => {
+                  if (canEditLocal && state.editingTodoId === it.id) {
+                    const eTxt = el("input", { type: "text", className: "todo-input", value: it.text, maxlength: "400", required: true });
+                    const eRef = el("input", { type: "text", className: "todo-ref-input", value: it.ref || "", placeholder: tr("todoRefPlaceholder"), maxlength: "60" });
+                    const eCat = el(
+                      "select",
+                      { className: "select", "aria-label": tr("todoCatTodo") },
+                      el("option", { value: "verify", selected: it.category === "verify" }, tr("todoCatVerify")),
+                      el("option", { value: "followup", selected: it.category === "followup" }, tr("todoCatFollowup")),
+                      el("option", { value: "todo", selected: it.category === "todo" }, tr("todoCatTodo"))
+                    );
+                    const ePrio = el(
+                      "select",
+                      { className: "select", "aria-label": tr("propPriority") },
+                      el("option", { value: "", selected: !it.priority }, tr("propPriority")),
+                      ...["P0", "P1", "P2", "P3"].map((pr) => el("option", { value: pr, selected: it.priority === pr }, pr))
+                    );
+                    return el(
+                      "form",
+                      {
+                        className: "todo-row",
+                        onSubmit: async (e) => {
+                          e.preventDefault();
+                          const nextText = (eTxt.value || "").trim();
+                          if (!nextText) return;
+                          state.editingTodoId = null;
+                          await mutateLocalTodoAction(
+                            { action: "edit", id: it.id, text: nextText, ref: (eRef.value || "").trim(), category: eCat.value, priority: ePrio.value },
+                            "toastTodoUpdated"
+                          );
+                        },
+                      },
+                      el(
+                        "div",
+                        { className: "todo-edit-row" },
+                        eTxt,
+                        eRef,
+                        eCat,
+                        ePrio,
+                        el("button", { type: "submit", className: "btn btn-sm btn-primary" }, tr("saveBtn")),
+                        el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => { state.editingTodoId = null; renderSpecs(); } }, tr("cancel"))
+                      )
+                    );
+                  }
+                  const canPromoteGh = canWriteGithubNow();
+                  return el(
                     "div",
                     { className: "todo-row" },
                     canEditLocal
@@ -3904,16 +5101,47 @@
                       el("span", { className: `check-text ${it.done ? "done" : ""}` }, it.text)
                     ),
                     canEditLocal
-                      ? el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => mutateLocalTodoAction({ action: "delete", id: it.id }, "toastTodoDeleted") }, tr("deleteBtn"))
+                      ? el(
+                          "div",
+                          { className: "task-card-meta" },
+                          !it.done
+                            ? el(
+                                "button",
+                                {
+                                  type: "button",
+                                  className: "btn btn-sm btn-ghost",
+                                  onClick: () => {
+                                    if (canPromoteGh) {
+                                      const lbs = it.category === "verify" ? ["verify-later"] : [];
+                                      if (it.priority) lbs.push(it.priority);
+                                      openCreateIssueDrawer({
+                                        title: it.text,
+                                        body: `${it.ref ? `Refs ${it.ref}\n\n` : ""}## Acceptance Criteria\n- [ ] ${it.text}\n`,
+                                        labels: lbs,
+                                        todoId: it.id,
+                                      });
+                                    } else {
+                                      const slugFlag = snapshot.project && snapshot.project.slug ? ` --repo ${snapshot.project.slug}` : "";
+                                      copyCommand(`gh issue create${slugFlag} --title ${JSON.stringify(it.text)}`, "gh issue create");
+                                    }
+                                  },
+                                },
+                                tr("promoteToIssueBtn")
+                              )
+                            : null,
+                          el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => { state.editingTodoId = it.id; renderSpecs(); } }, tr("editBtn")),
+                          el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => mutateLocalTodoAction({ action: "delete", id: it.id }, "toastTodoDeleted") }, tr("deleteBtn"))
+                        )
                       : null
-                  )
-                )
+                  );
+                })
               )
             : el("div", { className: "empty-state" }, tr("todoEmpty"))
         )
       );
 
       if (roadmap.phases && roadmap.phases.length) {
+        const taskByNum = new Map((snapshot.tasks || []).map((t) => [t.number, t]));
         host.appendChild(
           el(
             "div",
@@ -3938,12 +5166,23 @@
               roadmap.phases.map((ph) =>
                 el(
                   "details",
-                  { open: (ph.pct || 0) < 100 },
-                  el("summary", { style: { cursor: "pointer", fontSize: "0.82rem", fontWeight: "600", paddingBlock: "0.25rem" } }, `${ph.name} (${ph.completed}/${ph.total})`),
+                  { className: "q-disclosure", open: (ph.pct || 0) < 100 },
+                  el("summary", null, `${ph.name} (${ph.completed}/${ph.total})`),
                   el(
                     "ul",
                     { className: "checklist", style: { marginBlockStart: "0.4rem" } },
                     ph.items.filter((it) => !q || it.title.toLowerCase().includes(q)).map((it) => {
+                      const linkedTask = it.issue ? taskByNum.get(it.issue) : null;
+                      const isDrifted = linkedTask && Boolean(linkedTask.completed) !== Boolean(it.done);
+                      const metaPills = [
+                        it.issue
+                          ? el("button", { type: "button", className: "todo-ref-chip", onClick: (e) => { e.preventDefault(); e.stopPropagation(); openTaskByNumber(it.issue); } }, `#${it.issue}`)
+                          : null,
+                        it.owner ? el("span", { className: "pill" }, `@${it.owner}`) : null,
+                        it.due ? el("span", { className: "pill mono" }, it.due) : null,
+                        it.tag ? el("span", { className: "pill pill-warn" }, it.tag) : null,
+                        isDrifted ? el("span", { className: "pill pill-danger" }, "DRIFT") : null,
+                      ];
                       if (canEditLocal && roadmap.editable && roadmap.file && it.line) {
                         return el(
                           "li",
@@ -3958,12 +5197,48 @@
                               onChange: (e) => toggleLocalCheckbox(roadmap.file, it.line, it.title, Boolean(e.target.checked)),
                             }),
                             el("span", { className: `check-text ${it.done ? "done" : ""}`, style: { flex: "1" } }, it.title),
-                            it.tag ? el("span", { className: "pill pill-warn" }, it.tag) : null
+                            ...metaPills
                           )
                         );
                       }
-                      return el("li", { className: "check-item" }, el("span", { className: `check-box ${it.done ? "done" : ""}`, "aria-hidden": "true" }, it.done ? "✓" : ""), el("span", { className: `check-text ${it.done ? "done" : ""}`, style: { flex: "1" } }, it.title), it.tag ? el("span", { className: "pill pill-warn" }, it.tag) : null);
+                      return el("li", { className: "check-item" }, el("span", { className: `check-box ${it.done ? "done" : ""}`, "aria-hidden": "true" }, it.done ? "✓" : ""), el("span", { className: `check-text ${it.done ? "done" : ""}`, style: { flex: "1" } }, it.title), ...metaPills);
                     })
+                  )
+                )
+              )
+            )
+          )
+        );
+      }
+
+      const scratchFeats = snapshot.scratchTickets || [];
+      if (scratchFeats.length) {
+        const totalScratch = scratchFeats.reduce((a, f) => a + (f.total || 0), 0);
+        host.appendChild(
+          el(
+            "div",
+            { className: "card stack" },
+            el("div", { className: "card-header" }, el("h2", { className: "card-title" }, tr("scratchTicketsTitle", { n: totalScratch }))),
+            ...scratchFeats.map((sf) =>
+              el(
+                "details",
+                { className: "q-disclosure", open: true },
+                el("summary", null, `${sf.feature} (${sf.completed}/${sf.total})`),
+                el(
+                  "div",
+                  { className: "stack", style: { marginBlockStart: "0.45rem" } },
+                  (sf.tickets || []).map((tk) =>
+                    el(
+                      "div",
+                      { className: "wf-ticket-row" },
+                      el("button", { type: "button", className: "inline-link-btn", onClick: () => openDocDetail(tk.path, tk.title) }, tk.title),
+                      el(
+                        "div",
+                        { className: "task-card-meta" },
+                        el("span", { className: tk.done ? "pill pill-ok" : "pill" }, tk.status),
+                        tk.blockedBy && !/none/i.test(tk.blockedBy) ? el("span", { className: "pill pill-warn" }, `Blocked: ${tk.blockedBy}`) : null
+                      )
+                    )
                   )
                 )
               )
@@ -3974,8 +5249,8 @@
       return;
     }
 
-    // 3D. Sub-view: Wayfinder & ADRs.
-    const wfTotal = wf.maps.reduce((a, m) => a + m.decisionsCount + m.fogCount + m.outOfScopeCount, 0);
+    // 3D. Sub-view: Wayfinder Frontier, Design Docs & ADRs.
+    const wfTotal = (wf.maps || []).reduce((a, m) => a + m.decisionsCount + m.fogCount + m.outOfScopeCount, 0);
     const wfSlices = wfTotal > 0
       ? [
           { name: tr("wfDecided"), count: wf.maps.reduce((a, m) => a + m.decisionsCount, 0), pct: Math.round((wf.maps.reduce((a, m) => a + m.decisionsCount, 0) / wfTotal) * 100), tone: "ok" },
@@ -3984,12 +5259,110 @@
         ].filter((x) => x.count > 0)
       : [];
 
+    const wfTickets = wf.tickets || [];
     const wfCard = el(
       "div",
       { className: "card stack" },
       el("div", { className: "card-header" }, el("h2", { className: "card-title" }, tr("wfTitle"))),
       wfSlices.length ? buildDonutChart(wfSlices, wfTotal, tr("wfNodes"), tr("wfTitle")) : null,
-      wf.maps.length ? el("div", { className: "stack" }, wf.maps.map((m) => el("div", { className: "note-box" }, el("div", { className: "row-between" }, safeLink(`#${m.number} ${m.title}`, m.url), el("span", { className: "pill pill-violet" }, `${m.decisionsCount} ${tr("wfDecided")} · ${m.fogCount} ${tr("wfFog")}`)), m.destination ? el("div", { className: "card-sub", style: { marginBlockStart: "0.3rem" } }, m.destination) : null))) : el("div", { className: "card-sub" }, tr("wfEmpty"))
+      (wf.maps || []).length
+        ? el(
+            "div",
+            { className: "stack" },
+            wf.maps.map((m) =>
+              el(
+                "div",
+                { className: "note-box stack", style: { gap: "0.45rem" } },
+                el(
+                  "div",
+                  { className: "row-between" },
+                  el("button", { type: "button", className: "inline-link-btn", style: { fontWeight: "600" }, onClick: () => openTaskByNumber(m.number) }, `#${m.number} ${m.title}`),
+                  el("span", { className: "pill pill-violet" }, `${m.decisionsCount} ${tr("wfDecided")} · ${m.fogCount} ${tr("wfFog")}`)
+                ),
+                m.destination ? el("div", { className: "card-sub" }, m.destination) : null,
+                m.subIssues && m.subIssues.total > 0 ? barRow(tr("subIssuesSec", { c: m.subIssues.completed, t: m.subIssues.total }), formatPct(m.subIssues.pct), m.subIssues.pct || 0, "bar-fill-violet") : null,
+                m.decisions && m.decisions.length
+                  ? el(
+                      "details",
+                      { className: "q-disclosure" },
+                      el("summary", null, tr("wfDecisionsList", { n: m.decisions.length })),
+                      el("ul", { className: "checklist", style: { marginBlockStart: "0.35rem" } }, m.decisions.map((dec) => el("li", { className: "check-item" }, dec)))
+                    )
+                  : null,
+                m.fog && m.fog.length
+                  ? el(
+                      "details",
+                      { className: "q-disclosure" },
+                      el("summary", null, tr("wfFogList", { n: m.fog.length })),
+                      el("ul", { className: "checklist", style: { marginBlockStart: "0.35rem" } }, m.fog.map((fg) => el("li", { className: "check-item" }, fg)))
+                    )
+                  : null
+              )
+            )
+          )
+        : el("div", { className: "card-sub" }, tr("wfEmpty")),
+      wfTickets.length
+        ? el(
+            "div",
+            { className: "stack" },
+            el("div", { className: "detail-section-title" }, tr("wfTicketsTitle", { n: wfTickets.length })),
+            wfTickets.map((tk) =>
+              el(
+                "div",
+                { className: "wf-ticket-row" },
+                el(
+                  "div",
+                  { className: "task-card-meta", style: { flex: "1", minInlineSize: "0" } },
+                  el("span", { className: tk.mode === "AFK" ? "pill pill-info" : "pill pill-violet" }, `${tk.type} · ${tk.mode || (tk.type === "research" ? "AFK" : "HITL")}`),
+                  el("button", { type: "button", className: "inline-link-btn", onClick: () => openTaskByNumber(tk.number) }, `#${tk.number} ${tk.title}`)
+                ),
+                el(
+                  "div",
+                  { className: "task-card-meta" },
+                  tk.isBlocked ? el("span", { className: "pill pill-danger" }, tr("wfBlockedTag")) : null,
+                  tk.isFrontier ? el("span", { className: "pill pill-ok" }, tr("wfFrontierTag")) : null,
+                  tk.claimed ? el("span", { className: "pill" }, `${tr("wfClaimedTag")} @${(tk.assignees || [])[0] || ""}`) : null
+                )
+              )
+            )
+          )
+        : null
+    );
+
+    const allDesigns = specs.designs || [];
+    const filteredDesigns = q
+      ? allDesigns.filter((d) => `${d.title} ${d.path}`.toLowerCase().includes(q))
+      : allDesigns;
+    const designsCard = el(
+      "div",
+      { className: "card stack" },
+      el("div", { className: "card-header" }, el("h2", { className: "card-title" }, tr("designsTitle", { n: filteredDesigns.length }))),
+      filteredDesigns.length
+        ? el(
+            "div",
+            { className: "stack adr-list" },
+            filteredDesigns.map((des) =>
+              el(
+                "div",
+                { className: "check-item row-between" },
+                el(
+                  "div",
+                  { style: { flex: "1", minInlineSize: "0" } },
+                  canEditLocal
+                    ? el("button", { type: "button", className: "inline-link-btn", onClick: () => openDocDetail(des.path, des.title) }, des.title)
+                    : el("div", null, des.title),
+                  el("div", { className: "card-sub mono" }, `${des.path} · ${tr("linesUnit", { n: des.lines, m: des.maxLines })}`)
+                ),
+                el(
+                  "div",
+                  { className: "task-card-meta" },
+                  des.overMaxLines ? el("span", { className: "pill pill-danger" }, tr("overLimitWarn", { n: des.lines, m: des.maxLines })) : null,
+                  el("span", { className: des.linkedFromReq ? "pill pill-ok" : "pill pill-warn" }, des.linkedFromReq ? tr("linked") : tr("designsOrphan"))
+                )
+              )
+            )
+          )
+        : el("div", { className: "card-sub" }, tr("designsEmpty"))
     );
 
     const allAdrs = specs.adrs || [];
@@ -4008,7 +5381,14 @@
               el(
                 "div",
                 { className: "check-item row-between" },
-                el("div", { style: { flex: "1", minInlineSize: "0" } }, el("div", null, adr.title), el("div", { className: "card-sub mono" }, adr.path)),
+                el(
+                  "div",
+                  { style: { flex: "1", minInlineSize: "0" } },
+                  canEditLocal
+                    ? el("button", { type: "button", className: "inline-link-btn", onClick: () => openDocDetail(adr.path, adr.title) }, adr.title)
+                    : el("div", null, adr.title),
+                  el("div", { className: "card-sub mono" }, adr.path)
+                ),
                 el("span", { className: "pill pill-ok" }, adr.status)
               )
             )
@@ -4016,7 +5396,8 @@
         : el("div", { className: "card-sub" }, tr("adrEmpty"))
     );
 
-    host.appendChild(el("section", { className: "two-col-container" }, el("div", { className: "two-col two-col-even" }, wfCard, adrCard)));
+    host.appendChild(el("section", { className: "two-col-container" }, el("div", { className: "two-col two-col-even" }, wfCard, designsCard)));
+    host.appendChild(adrCard);
   }
 
   function sortedUnique(arr) {
@@ -4063,7 +5444,7 @@
                 },
                 el("caption", { id: "wt-table-cap" }, tr("wtCap")),
                 el("thead", null, el("tr", null, el("th", { scope: "col" }, tr("colBranchPath")), el("th", { scope: "col" }, tr("colStatus")), el("th", { scope: "col" }, tr("colIssue")), el("th", { scope: "col" }, tr("colMerged")), el("th", { scope: "col" }, tr("colDirtyAhead")), el("th", { scope: "col" }, tr("colNotes")))),
-                el("tbody", null, worktrees.map((w) => el("tr", null, el("th", { scope: "row" }, el("div", { className: "mono" }, w.label), el("div", { className: "card-sub mono" }, w.path)), el("td", null, pillForWorktreeStatus(w.status)), el("td", null, w.issueNumber ? el("span", { className: "pill pill-accent" }, `#${w.issueNumber}`) : "—"), el("td", null, w.merged ? el("span", { className: "pill pill-ok" }, "Yes") : "No"), el("td", { className: "mono num" }, `dirty=${w.dirty} · ahead=${w.ahead === null || w.ahead === undefined ? "?" : w.ahead}`), el("td", null, (w.reasons || []).join("; ") || tr("safeToRemove")))))
+                el("tbody", null, worktrees.map((w) => el("tr", null, el("th", { scope: "row" }, el("div", { className: "mono" }, w.label), el("div", { className: "card-sub mono" }, w.path)), el("td", null, pillForWorktreeStatus(w.status)), el("td", null, w.issueNumber ? el("button", { type: "button", className: "todo-ref-chip", onClick: () => openTaskByNumber(w.issueNumber) }, `#${w.issueNumber}`) : "—"), el("td", null, w.merged ? el("span", { className: "pill pill-ok" }, "Yes") : "No"), el("td", { className: "mono num" }, `dirty=${w.dirty} · ahead=${w.ahead === null || w.ahead === undefined ? "?" : w.ahead}`), el("td", null, (w.reasons || []).join("; ") || tr("safeToRemove")))))
               )
             )
           : el("div", { className: "empty-state" }, tr("wtEmpty"))
@@ -4085,7 +5466,7 @@
                 return el(
                   "div",
                   { className: "card", style: { background: "var(--surface-subtle)", boxShadow: "none" } },
-                  el("div", { className: "row-between" }, el("div", null, el("strong", { className: "mono" }, r.id), r.issue ? el("span", { className: "pill pill-accent", style: { marginInlineStart: "0.45rem" } }, `#${r.issue}`) : null), el("div", { className: "task-card-meta" }, pillForAutopilotStatus(r.status), r.trailOk === true ? el("span", { className: "pill pill-ok" }, `Trail OK (${r.trailTotalRows})`) : r.trailOk === false ? el("span", { className: "pill pill-danger" }, "Trail Check Failed") : null)),
+                  el("div", { className: "row-between" }, el("div", null, el("strong", { className: "mono" }, r.id), r.issue ? el("button", { type: "button", className: "todo-ref-chip", style: { marginInlineStart: "0.45rem" }, onClick: () => openTaskByNumber(r.issue) }, `#${r.issue}`) : null), el("div", { className: "task-card-meta" }, pillForAutopilotStatus(r.status), r.trailOk === true ? el("span", { className: "pill pill-ok" }, `Trail OK (${r.trailTotalRows})`) : r.trailOk === false ? el("span", { className: "pill pill-danger" }, "Trail Check Failed") : null)),
                   el("div", { style: { marginBlock: "0.4rem", fontWeight: "600", fontSize: "0.86rem" } }, r.goal),
                   el("div", { className: "card-sub", style: { marginBlockEnd: "0.55rem" } }, `Exit Predicate: ${r.predicate}`),
                   el("div", { className: "two-col two-col-even" }, barRow(tr("apIterations"), `${c.iterations || 0}/${lim.maxIterations || 0}`, r.iterPct, "bar-fill"), barRow(tr("apBudget"), `${r.elapsedMinutes || 0}m / ${lim.budgetMinutes || 0}m`, r.budgetPct, r.budgetPct >= 85 ? "bar-fill-warn" : "bar-fill-info")),
@@ -4563,7 +5944,10 @@
 
   initThemeToggle();
   initDialogFallbacks();
+  initFormValidationSync();
   initTabs();
   initControls();
   renderAll();
+  restoreStateFromHash();
+  window.addEventListener("hashchange", restoreStateFromHash);
 })();

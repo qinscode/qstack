@@ -115,6 +115,14 @@
     "issueLimit": 200,
     "closedIssueLimit": 50,
     "roadmapFile": null,
+    "allowGitHubWrites": false,
+    "staleInProgressDays": 7,
+    "projectFields": {
+      "priority": "Priority",
+      "startDate": "Start date",
+      "targetDate": "Target date",
+      "estimate": "Estimate"
+    },
     "sections": [
       "overview",
       "timeline",

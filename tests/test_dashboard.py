@@ -40,35 +40,209 @@ def run_cli(args, cwd, home, extra_env=None):
 
 
 FAKE_GH_SCRIPT = r"""#!/usr/bin/env python3
-import json, os, sys
-data = json.load(open(os.environ["DASH_FAKE_GH"], encoding="utf-8"))
+import json, os, re, sys
+path = os.environ["DASH_FAKE_GH"]
+data = json.load(open(path, encoding="utf-8"))
 args = sys.argv[1:]
+
+def save():
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+
 def flag(name, default=""):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
+
+def flags_all(name):
+    out = []
+    for idx, tok in enumerate(args):
+        if tok == name and idx + 1 < len(args):
+            out.append(args[idx + 1])
+    return out
+
+def all_issues():
+    return list(data.get("graphqlOpen") or []) + list(data.get("graphqlClosed") or [])
+
+def find_issue(num):
+    for grp in ("graphqlOpen", "graphqlClosed"):
+        for it in data.get(grp) or []:
+            if int(it.get("number", 0)) == int(num):
+                return it, grp
+    return None, None
+
 if args[:2] == ["project", "view"]:
     print(json.dumps(data["project"]))
 elif args[:2] == ["project", "field-list"]:
     print(json.dumps({"fields": data["fields"], "totalCount": len(data["fields"])}))
+elif args[:2] == ["project", "item-add"]:
+    url = flag("--url")
+    m = re.search(r"/issues/(\d+)", url)
+    num = int(m.group(1)) if m else 0
+    print(json.dumps({"id": f"PVTI_{num}"}))
+elif args[:2] == ["project", "item-edit"]:
+    item_id = flag("--id")
+    field_id = flag("--field-id")
+    opt_id = flag("--single-select-option-id")
+    iter_id = flag("--iteration-id")
+    m = re.search(r"PVTI_(\d+)", item_id)
+    if m:
+        it, _ = find_issue(int(m.group(1)))
+        if it is not None:
+            pnodes = ((it.get("projectItems") or {}).get("nodes")) or []
+            if not pnodes:
+                pnodes = [{"project": {"id": data["project"]["id"]}, "statusVal": None, "sprintVal": None}]
+                it["projectItems"] = {"nodes": pnodes}
+            pitem = pnodes[0]
+            fld = next((f for f in data.get("fields") or [] if f.get("id") == field_id), None)
+            if fld:
+                if "--clear" in args:
+                    if fld.get("name") == "Sprint":
+                        pitem["sprintVal"] = None
+                elif opt_id:
+                    opt = next((o for o in fld.get("options") or [] if o.get("id") == opt_id), None)
+                    if opt:
+                        if fld.get("name") == "Status":
+                            pitem["statusVal"] = {"name": opt["name"]}
+                        elif fld.get("name") == "Sprint":
+                            pitem["sprintVal"] = {"name": opt["name"]}
+                elif iter_id:
+                    cfg_obj = fld.get("configuration") or {}
+                    iters = [*(cfg_obj.get("iterations") or []), *(cfg_obj.get("completedIterations") or [])]
+                    it_opt = next((x for x in iters if x.get("id") == iter_id), None)
+                    if it_opt:
+                        pitem["sprintVal"] = {"title": it_opt["title"], "startDate": it_opt.get("startDate"), "duration": it_opt.get("duration")}
+            save()
 elif args[:2] == ["api", "graphql"]:
     gvars = {}
     for idx, tok in enumerate(args):
         if tok in ("-f", "-F") and idx + 1 < len(args) and "=" in args[idx + 1]:
             k, v = args[idx + 1].split("=", 1)
             gvars[k] = v
-    q = gvars.get("q", "")
-    nodes = data["graphqlOpen"] if "is:open" in q else data["graphqlClosed"]
-    print(json.dumps({
-        "data": {
-            "search": {
-                "issueCount": len(nodes),
-                "pageInfo": {"hasNextPage": False, "endCursor": None},
-                "nodes": nodes,
+    query_str = gvars.get("query", "")
+    if "issue(number:" in query_str and gvars.get("number"):
+        it, _ = find_issue(int(gvars["number"]))
+        print(json.dumps({"data": {"repository": {"issue": it}}}))
+    else:
+        st = gvars.get("state", "")
+        q = gvars.get("q", "")
+        is_open = (st == "OPEN") or ("is:open" in q)
+        nodes = data["graphqlOpen"] if is_open else data["graphqlClosed"]
+        total_cnt = data.get("openTotalCount" if is_open else "closedTotalCount", len(nodes))
+        print(json.dumps({
+            "data": {
+                "repository": {
+                    "issues": {
+                        "totalCount": total_cnt,
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": nodes,
+                    }
+                }
             }
-        }
-    }))
+        }))
 elif args[:2] == ["issue", "list"]:
     st = flag("--state", "open")
     print(json.dumps(data["cliIssuesOpen"] if st == "open" else data["cliIssuesClosed"]))
+elif args[:2] == ["issue", "view"]:
+    num = next((a for a in args[2:] if a.isdigit()), "0")
+    it, _ = find_issue(int(num))
+    if it is None:
+        print(f"issue #{num} not found", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({
+        "number": it["number"],
+        "title": it.get("title", ""),
+        "state": it.get("state", "OPEN"),
+        "url": it.get("url", ""),
+        "body": it.get("body", ""),
+        "updatedAt": it.get("updatedAt", ""),
+        "labels": ((it.get("labels") or {}).get("nodes")) or [],
+        "assignees": ((it.get("assignees") or {}).get("nodes")) or [],
+        "comments": ((it.get("comments") or {}).get("nodes")) or [],
+    }))
+elif args[:2] == ["issue", "edit"]:
+    num = next((a for a in args[2:] if a.isdigit()), "0")
+    it, _ = find_issue(int(num))
+    if it is None:
+        print(f"issue #{num} not found", file=sys.stderr)
+        sys.exit(1)
+    bf = flag("--body-file")
+    if bf:
+        with open(bf, encoding="utf-8") as fh:
+            it["body"] = fh.read()
+        it["updatedAt"] = "2026-11-27T12:00:00Z"
+    add_lbs = flags_all("--add-label")
+    rem_lbs = {x.lower() for x in flags_all("--remove-label")}
+    if add_lbs or rem_lbs:
+        cur = [lb for lb in (((it.get("labels") or {}).get("nodes")) or []) if lb.get("name", "").lower() not in rem_lbs]
+        existing = {lb["name"].lower() for lb in cur}
+        for lb in add_lbs:
+            if lb.lower() not in existing:
+                cur.append({"name": lb, "color": "5319e7"})
+        it["labels"] = {"nodes": cur}
+        it["updatedAt"] = "2026-11-27T12:01:00Z"
+    save()
+elif args[:2] == ["issue", "create"]:
+    title = flag("--title", "Untitled")
+    bf = flag("--body-file")
+    body = open(bf, encoding="utf-8").read() if bf else ""
+    lbs = [{"name": x, "color": "0e8a16"} for x in flags_all("--label")]
+    max_num = max([int(x.get("number", 0)) for x in all_issues()] or [100])
+    new_num = max_num + 1
+    url = f"https://github.com/acme/demo/issues/{new_num}"
+    data.setdefault("graphqlOpen", []).insert(0, {
+        "number": new_num,
+        "title": title,
+        "state": "OPEN",
+        "url": url,
+        "body": body,
+        "author": {"login": "alice"},
+        "createdAt": "2026-11-27T12:00:00Z",
+        "updatedAt": "2026-11-27T12:00:00Z",
+        "closedAt": None,
+        "assignees": {"nodes": []},
+        "labels": {"nodes": lbs},
+        "subIssuesSummary": {"total": 0, "completed": 0},
+        "comments": {"nodes": []},
+        "projectItems": {"nodes": []},
+    })
+    save()
+    print(url)
+elif args[:2] == ["issue", "comment"]:
+    num = next((a for a in args[2:] if a.isdigit()), "0")
+    body = flag("--body")
+    it, _ = find_issue(int(num))
+    if it is not None:
+        c_nodes = ((it.get("comments") or {}).get("nodes")) or []
+        cid = 1000 + len(c_nodes) + 1
+        c_nodes.append({"id": cid, "body": body, "createdAt": "2026-11-27T12:05:00Z", "updatedAt": "2026-11-27T12:05:00Z", "author": {"login": "alice"}})
+        it["comments"] = {"nodes": c_nodes}
+        save()
+    print(f"https://github.com/acme/demo/issues/{num}#issuecomment-new")
+elif args[0] == "api":
+    endpoint = next((a for a in args[1:] if a.startswith("repos/")), "")
+    m_c = re.search(r"/issues/(\d+)/comments$", endpoint)
+    m_p = re.search(r"/issues/comments/(\d+)$", endpoint)
+    if m_c:
+        it, _ = find_issue(int(m_c.group(1)))
+        c_nodes = ((it.get("comments") or {}).get("nodes")) or [] if it else []
+        out = [{"id": c.get("id") or (500 + idx), "body": c.get("body", ""), "updated_at": c.get("updatedAt", ""), "user": {"login": ((c.get("author") or {}).get("login")) or "alice"}} for idx, c in enumerate(c_nodes)]
+        print(json.dumps(out))
+    elif m_p and "PATCH" in args:
+        cid = int(m_p.group(1))
+        body = ""
+        for idx, tok in enumerate(args):
+            if tok == "-f" and idx + 1 < len(args) and args[idx + 1].startswith("body="):
+                body = args[idx + 1][5:]
+        for it in all_issues():
+            c_nodes = ((it.get("comments") or {}).get("nodes")) or []
+            for idx_c, c in enumerate(c_nodes):
+                if int(c.get("id") or (500 + idx_c)) == cid:
+                    c["body"] = body
+                    c["updatedAt"] = "2026-11-27T12:10:00Z"
+        save()
+        print(f"https://github.com/acme/demo/issues/42#issuecomment-{cid}")
+    else:
+        print(f"unexpected gh api args: {args}", file=sys.stderr)
+        sys.exit(1)
 elif args[:2] == ["pr", "list"]:
     st = flag("--state", "open")
     print(json.dumps(data["prsOpen"] if st == "open" else data["prsMerged"]))
@@ -665,6 +839,16 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("buildAcQueueGroups", DASHBOARD_JS)
         self.assertIn("toggleLocalCheckbox", DASHBOARD_JS)
         self.assertIn("mutateLocalTodoAction", DASHBOARD_JS)
+        self.assertIn("triage_drift", DASHBOARD_JS)
+        self.assertIn("openDocDetail", DASHBOARD_JS)
+        self.assertIn("toggleGithubCheckbox", DASHBOARD_JS)
+        self.assertIn("updateGithubBoard", DASHBOARD_JS)
+        self.assertIn("postGithubTaskNote", DASHBOARD_JS)
+        self.assertIn("createGithubIssueAction", DASHBOARD_JS)
+        self.assertIn("initFormValidationSync", DASHBOARD_JS)
+        self.assertIn("restoreStateFromHash", DASHBOARD_JS)
+        self.assertIn("q-disclosure", DASHBOARD_CSS)
+        self.assertIn(":user-invalid", DASHBOARD_CSS)
         self.assertNotIn("innerHTML", DASHBOARD_JS)
         self.assertNotIn("outerHTML", DASHBOARD_JS)
 
@@ -813,6 +997,427 @@ class DashboardTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx2:
             urllib.request.urlopen(req_stale)
         self.assertEqual(ctx2.exception.code, 409)
+
+    def test_to_spec_ac_parsing_first_comments_multi_pr_index_headers_and_truncation(self):
+        # Custom-ordered index.md columns (Delivery Status at col 4, Release at col 3).
+        self._write_text("docs/requirements/index.md", (
+            "# Requirements Index\n\n"
+            "| ID | Priority | Title | Release | Delivery Status |\n"
+            "|---|---|---|---|---|\n"
+            "| [REQ-42](./reports/export.md) | P1 | CSV Export | v2.1.0 | Partly shipped |\n"
+        ))
+        # Add an unlinked spec exceeding maxRequirementLines (50) with missing design link.
+        self._write_text("docs/requirements/reports/oversized.md", (
+            "# REQ-88 Oversized Spec\n\n"
+            "**Status:** Active\n"
+            "**Design:** [Missing](../../designs/does-not-exist.md)\n\n"
+            + "\n".join(f"Line {i}" for i in range(60)) + "\n"
+        ))
+
+        fake_payload = {
+            "project": {"number": 7, "title": "Acme Board", "id": "PVT_7", "closed": False},
+            "fields": [
+                {"id": "F_ST", "name": "Status", "options": [{"id": "O1", "name": "In Progress"}, {"id": "O2", "name": "Todo"}, {"id": "O3", "name": "Done"}]},
+            ],
+            "openTotalCount": 250,  # Exceeds fetched -> must emit truncation warning!
+            "closedTotalCount": 120,
+            "graphqlOpen": [
+                {
+                    "number": 42,
+                    "title": "CSV Export (multi-PR)",
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/issues/42",
+                    "body": "Tracks REQ-42 without issue checkboxes (inherits from local spec).",
+                    "author": {"login": "alice"},
+                    "createdAt": "2026-11-10T00:00:00Z",
+                    "updatedAt": "2026-11-26T10:00:00Z",
+                    "closedAt": None,
+                    "assignees": {"nodes": [{"login": "alice"}]},
+                    "labels": {"nodes": [{"name": "enhancement", "color": "a2eeef"}]},
+                    "subIssuesSummary": {"total": 0, "completed": 0},
+                    # Status comment exists ONLY in firstComments (simulating >15 newer discussion comments).
+                    "firstComments": {"nodes": [
+                        {"id": "C1", "body": "<!-- task:status -->\n**Done:** Old comment patched in place", "createdAt": "2026-11-10T01:00:00Z", "updatedAt": "2026-11-26T09:00:00Z", "author": {"login": "alice"}},
+                    ]},
+                    "comments": {"nodes": [
+                        {"id": "C20", "body": "Latest chatter comment", "createdAt": "2026-11-26T09:30:00Z", "updatedAt": "2026-11-26T09:30:00Z", "author": {"login": "bob"}},
+                    ]},
+                    "projectItems": {"nodes": [{"project": {"id": "PVT_7"}, "statusVal": {"name": "In Progress"}}]},
+                },
+                {
+                    "number": 60,
+                    "title": "To-Spec Numbered Criteria Feature",
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/issues/60",
+                    "body": (
+                        "## Problem Statement\nUsers need filtering.\n\n"
+                        "## Acceptance Criteria\n"
+                        "1. **AC-01**: Filter by status\n"
+                        "2. **AC-02**: Persist filter in hash\n\n"
+                        "## Out of Scope\nServer-side pagination.\n"
+                    ),
+                    "author": {"login": "bob"},
+                    "createdAt": "2026-11-25T00:00:00Z",
+                    "updatedAt": "2026-11-26T08:00:00Z",
+                    "closedAt": None,
+                    "assignees": {"nodes": []},
+                    "labels": {"nodes": []},
+                    "subIssuesSummary": {"total": 0, "completed": 0},
+                    "comments": {"nodes": []},
+                    "projectItems": {"nodes": []},  # Not on the board -> drift!
+                },
+            ],
+            "graphqlClosed": [],
+            "cliIssuesOpen": [],
+            "cliIssuesClosed": [],
+            "prsOpen": [
+                {
+                    "number": 102,
+                    "title": "feat: csv export part 2",
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/pull/102",
+                    "headRefName": "42-export-part2",
+                    "isDraft": False,
+                    "mergeable": "CONFLICTING",
+                    "createdAt": "2026-11-25T00:00:00Z",
+                    "updatedAt": "2026-11-26T10:00:00Z",
+                    "mergedAt": None,
+                    "author": {"login": "alice"},
+                    "closingIssuesReferences": [{"number": 42}],
+                    "statusCheckRollup": [],
+                    "body": "## AC -> evidence\nCovers AC-01 and REQ-42 AC-02",
+                }
+            ],
+            "prsMerged": [
+                {
+                    "number": 101,
+                    "title": "feat: csv export part 1",
+                    "state": "MERGED",
+                    "url": "https://github.com/acme/demo/pull/101",
+                    "headRefName": "42-export-part1",
+                    "isDraft": False,
+                    "mergeable": "MERGEABLE",
+                    "createdAt": "2026-11-20T00:00:00Z",
+                    "updatedAt": "2026-11-22T10:00:00Z",
+                    "mergedAt": "2026-11-22T10:00:00Z",
+                    "author": {"login": "alice"},
+                    "closingIssuesReferences": [{"number": 42}],
+                    "statusCheckRollup": [],
+                    "body": "Refs #42",
+                }
+            ],
+        }
+
+        env = self._make_fake_gh(fake_payload)
+        out = run_cli(["dashboard", "data"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        snap = json.loads(out.stdout)
+
+        # Truncation warnings emitted for both open and closed limits.
+        self.assertTrue(any("open issues truncated" in w for w in snap["warnings"]))
+        self.assertTrue(any("closed issues truncated" in w for w in snap["warnings"]))
+
+        # #42: inherits local spec ACs cleanly, retains firstComments status note, NOT falsely verifyPending because PR #102 is open.
+        t42 = next(t for t in snap["tasks"] if t["number"] == 42)
+        self.assertTrue(t42["acInheritedFromSpec"])
+        self.assertFalse(t42["verifyPending"])
+        self.assertIsNotNone(t42["latestStatusNote"])
+        self.assertIn("Old comment patched in place", t42["latestStatusNote"]["body"])
+        self.assertIn("AC-01", t42["acEvidenceRefs"])
+
+        # #60: to-spec numbered ACs parsed as headings -> classified as medium tier (not small!), bodySummary extracted.
+        t60 = next(t for t in snap["tasks"] if t["number"] == 60)
+        self.assertEqual(t60["acceptanceCriteria"]["headingsCount"], 2)
+        self.assertEqual(t60["tier"], "medium")
+        self.assertTrue(t60["bodySummary"]["hasBody"])
+        self.assertTrue(any(sec["key"] == "problem" for sec in t60["bodySummary"]["sections"]))
+
+        # Header-driven index.md parsing worked on reordered columns.
+        r42 = next(r for r in snap["specs"]["requirements"] if r["id"] == "REQ-42")
+        self.assertEqual(r42["computedState"], "Partly shipped")
+        self.assertEqual(r42["release"], "v2.1.0")
+
+        # Drift engine detects PR conflict, off-board issue #60, oversized spec & missing design.
+        drift_cats = {d["category"] for d in snap["drift"]["items"]}
+        self.assertIn("pr_merge_conflict", drift_cats)
+        self.assertIn("off_board_open_issue", drift_cats)
+        self.assertIn("spec_hygiene", drift_cats)
+
+    def test_hierarchy_blocking_frontier_triage_projects_v2_and_scratch_tickets(self):
+        # Add .out-of-scope rejection record and .scratch local tickets.
+        self._write_text(".out-of-scope/graphql-proxy.md", "# GraphQL Caching Proxy\n\nRejected in #33.\n")
+        self._write_text(".scratch/billing/issues/01-schema.md", "# 01: Billing schema\n\n**Status:** ready-for-agent\n**Blocked by:** None\n\n- [ ] Add migration\n")
+
+        fake_payload = {
+            "project": {"number": 7, "title": "Acme Board", "id": "PVT_7", "closed": False},
+            "fields": [
+                {"id": "F_ST", "name": "Status", "options": [{"id": "O1", "name": "In Progress"}, {"id": "O2", "name": "Todo"}, {"id": "O3", "name": "Done"}]},
+                {"id": "F_SP", "name": "Sprint", "configuration": {"iterations": [{"id": "IT1", "title": "Iter 12", "startDate": "2026-11-23", "duration": 14}]}},
+                {"id": "F_PR", "name": "Priority", "options": [{"id": "P1", "name": "P0"}]},
+                {"id": "F_SD", "name": "Start date"},
+                {"id": "F_TD", "name": "Target date"},
+                {"id": "F_ES", "name": "Estimate"},
+            ],
+            "graphqlOpen": [
+                {
+                    "number": 200,
+                    "title": "Epic: Multi-tenant auth",
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/issues/200",
+                    "body": "Parent epic",
+                    "author": {"login": "alice"},
+                    "createdAt": "2026-11-20T00:00:00Z",
+                    "updatedAt": "2026-11-26T00:00:00Z",
+                    "closedAt": None,
+                    "assignees": {"nodes": [{"login": "alice"}]},
+                    "labels": {"nodes": [{"name": "enhancement", "color": "a2eeef"}]},
+                    "subIssuesSummary": {"total": 2, "completed": 0},
+                    "subIssues": {"nodes": [
+                        {"number": 201, "title": "Child 1 (Frontier)", "state": "OPEN"},
+                        {"number": 202, "title": "Child 2 (Blocked)", "state": "OPEN"},
+                    ]},
+                    "comments": {"nodes": []},
+                    "projectItems": {"nodes": [{
+                        "project": {"id": "PVT_7"},
+                        "statusVal": {"name": "In Progress"},
+                        "sprintVal": {"title": "Iter 12", "startDate": "2026-11-23", "duration": 14},
+                        "priorityVal": {"name": "P0"},
+                        "startDateVal": {"date": "2026-11-24"},
+                        "targetDateVal": {"date": "2026-12-03"},
+                        "estimateVal": {"number": 5},
+                    }]},
+                },
+                {
+                    "number": 201,
+                    "title": "Child 1 (Frontier)",
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/issues/201",
+                    "body": "Ready for agent",
+                    "author": {"login": "alice"},
+                    "milestone": {"number": 1, "title": "v1.0", "dueOn": "2026-12-05T00:00:00Z", "state": "OPEN"},
+                    "createdAt": "2026-11-21T00:00:00Z",
+                    "updatedAt": "2026-11-26T00:00:00Z",
+                    "closedAt": None,
+                    "parent": {"number": 200, "title": "Epic: Multi-tenant auth", "state": "OPEN"},
+                    "assignees": {"nodes": []},
+                    "labels": {"nodes": [{"name": "ready-for-agent", "color": "0e8a16"}]},
+                    "subIssuesSummary": {"total": 0, "completed": 0},
+                    "comments": {"nodes": []},
+                    "projectItems": {"nodes": [{
+                        "project": {"id": "PVT_7"},
+                        "statusVal": {"name": "Todo"},
+                        "sprintVal": {"title": "Iter 12", "startDate": "2026-11-23", "duration": 14},
+                    }]},
+                },
+                {
+                    "number": 202,
+                    "title": "Child 2 (Blocked)",
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/issues/202",
+                    "body": "## Blocked by\n- #201\n",
+                    "author": {"login": "reporter1"},
+                    "createdAt": "2026-11-22T00:00:00Z",
+                    "updatedAt": "2026-11-26T00:00:00Z",
+                    "closedAt": None,
+                    "parent": {"number": 200, "title": "Epic: Multi-tenant auth", "state": "OPEN"},
+                    "assignees": {"nodes": []},
+                    "labels": {"nodes": [{"name": "needs-info", "color": "fbca04"}]},
+                    "subIssuesSummary": {"total": 0, "completed": 0},
+                    "comments": {"nodes": [
+                        {"id": "T1", "body": "## Triage Notes\nNeed repro steps.", "createdAt": "2026-11-23T00:00:00Z", "updatedAt": "2026-11-23T00:00:00Z", "author": {"login": "maintainer"}},
+                        {"id": "T2", "body": "Here are the exact steps!", "createdAt": "2026-11-24T00:00:00Z", "updatedAt": "2026-11-24T00:00:00Z", "author": {"login": "reporter1"}},
+                    ]},
+                    "projectItems": {"nodes": [{
+                        "project": {"id": "PVT_7"},
+                        "statusVal": {"name": "Todo"},
+                        "sprintVal": {"title": "Iter 12", "startDate": "2026-11-23", "duration": 14},
+                    }]},
+                },
+            ],
+            "graphqlClosed": [],
+            "cliIssuesOpen": [],
+            "cliIssuesClosed": [],
+            "prsOpen": [],
+            "prsMerged": [],
+        }
+
+        env = self._make_fake_gh(fake_payload)
+        out = run_cli(["dashboard", "data"], self.repo, self.home, extra_env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        snap = json.loads(out.stdout)
+
+        t200 = next(t for t in snap["tasks"] if t["number"] == 200)
+        t201 = next(t for t in snap["tasks"] if t["number"] == 201)
+        t202 = next(t for t in snap["tasks"] if t["number"] == 202)
+
+        # Projects v2 rich fields & real Gantt date sources.
+        self.assertEqual(t200["priority"], "P0")
+        self.assertEqual(t200["projectStartDate"], "2026-11-24")
+        self.assertEqual(t200["projectTargetDate"], "2026-12-03")
+        self.assertEqual(t200["projectEstimate"], 5)
+        self.assertEqual(t201["milestone"]["title"], "v1.0")
+        g200 = next(g for g in snap["charts"]["gantt"]["items"] if g["issueNumber"] == 200)
+        g201 = next(g for g in snap["charts"]["gantt"]["items"] if g["issueNumber"] == 201)
+        self.assertEqual(g200["dateSource"], "project-field")
+        self.assertEqual(g201["dateSource"], "iteration")
+
+        # Parent/Sub-issue & Blocking Frontier + Burndown deduplication (2 children, not 3!).
+        self.assertTrue(t201["isFrontier"])
+        self.assertFalse(t201["isBlocked"])
+        self.assertTrue(t202["isBlocked"])
+        self.assertFalse(t202["isFrontier"])
+        self.assertEqual(t202["openBlockers"][0]["number"], 201)
+        self.assertEqual(snap["charts"]["burndown"]["totalScope"], 2)
+
+        # Triage intake queue + reporter replied detection + .out-of-scope + .scratch tickets.
+        self.assertEqual(len(snap["triage"]["needsInfoReplied"]), 1)
+        self.assertEqual(snap["triage"]["needsInfoReplied"][0]["number"], 202)
+        self.assertEqual(len(snap["triage"]["readyForAgent"]), 1)
+        self.assertEqual(snap["triage"]["readyForAgent"][0]["number"], 201)
+        self.assertEqual(len(snap["triage"]["outOfScope"]), 1)
+        self.assertEqual(len(snap["scratchTickets"]), 1)
+        self.assertEqual(snap["scratchTickets"][0]["feature"], "billing")
+
+    def test_live_server_doc_preview_todo_edit_and_guarded_github_writes(self):
+        self._write_text(".out-of-scope/skip.md", "# Skipped Idea\n\nOut of scope.\n")
+        fake_payload = {
+            "project": {"number": 7, "title": "Acme Board", "id": "PVT_7", "closed": False},
+            "fields": [
+                {"id": "F_ST", "name": "Status", "options": [{"id": "O1", "name": "In Progress"}, {"id": "O2", "name": "Todo"}, {"id": "O3", "name": "Done"}]},
+                {"id": "F_SP", "name": "Sprint", "options": [{"id": "SP1", "name": "Sprint 2026-W47-W48"}]},
+            ],
+            "graphqlOpen": [
+                {
+                    "number": 42,
+                    "title": "CSV Export",
+                    "state": "OPEN",
+                    "url": "https://github.com/acme/demo/issues/42",
+                    "body": "## Acceptance Criteria\n- [x] API ready\n- [ ] UI button\n",
+                    "author": {"login": "alice"},
+                    "createdAt": "2026-11-20T00:00:00Z",
+                    "updatedAt": "2026-11-26T10:00:00Z",
+                    "closedAt": None,
+                    "assignees": {"nodes": [{"login": "alice"}]},
+                    "labels": {"nodes": [{"name": "needs-triage", "color": "fbca04"}]},
+                    "subIssuesSummary": {"total": 0, "completed": 0},
+                    "comments": {"nodes": []},
+                    "projectItems": {"nodes": [{"project": {"id": "PVT_7"}, "statusVal": {"name": "Todo"}, "sprintVal": None}]},
+                }
+            ],
+            "graphqlClosed": [],
+            "cliIssuesOpen": [],
+            "cliIssuesClosed": [],
+            "prsOpen": [],
+            "prsMerged": [],
+        }
+        env = self._make_fake_gh(fake_payload)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = env["PATH"]
+        os.environ["DASH_FAKE_GH"] = env["DASH_FAKE_GH"]
+        os.environ["QSTACK_EVENT_LOG"] = self.event_log
+        self.addCleanup(lambda: (
+            os.environ.__setitem__("PATH", old_path),
+            os.environ.pop("DASH_FAKE_GH", None),
+            os.environ.pop("QSTACK_EVENT_LOG", None),
+        ))
+
+        def start_srv():
+            cfg = Config(cwd=self.repo)
+            srv, url = start_dashboard_server(cfg, port=0, offline=False)
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), th.join(timeout=2)))
+            with urllib.request.urlopen(url) as r:
+                m = re.search(r'<script type="application/json" id="qstack-runtime-config">(.*?)</script>', r.read().decode("utf-8"))
+                tok = json.loads(m.group(1))["token"]
+            return url, tok
+
+        def post(url, tok, route, body):
+            req = urllib.request.Request(
+                url + route.lstrip("/"),
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Qstack-Token": tok},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        # 1. With default allowGitHubWrites=false: /api/doc & /api/todos edit work, but /api/github/* is 403!
+        url1, tok1 = start_srv()
+        with urllib.request.urlopen(url1 + "api/doc?path=docs/designs/export.md") as resp:
+            doc_data = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(doc_data["ok"])
+            self.assertIn("Architecture details", doc_data["doc"]["content"])
+        with urllib.request.urlopen(url1 + "api/doc?path=.out-of-scope/skip.md") as resp:
+            self.assertTrue(json.loads(resp.read().decode("utf-8"))["ok"])
+        with self.assertRaises(urllib.error.HTTPError) as ctx_doc:
+            urllib.request.urlopen(url1 + "api/doc?path=README.md")
+        self.assertEqual(ctx_doc.exception.code, 403)
+
+        added = post(url1, tok1, "/api/todos", {"action": "add", "text": "Original todo", "priority": "P2"})
+        tid = added["item"]["id"]
+        edited = post(url1, tok1, "/api/todos", {"action": "edit", "id": tid, "text": "Edited todo text", "priority": "P0", "ref": "#42"})
+        self.assertEqual(edited["item"]["text"], "Edited todo text")
+        self.assertEqual(edited["item"]["priority"], "P0")
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx_deny:
+            post(url1, tok1, "/api/github/task/note", {"number": 42, "message": "Should be blocked"})
+        self.assertEqual(ctx_deny.exception.code, 403)
+
+        # 2. Enable dashboard.allowGitHubWrites: true in team config and verify all guarded GitHub writes!
+        with open(os.path.join(self.repo, ".claude/qstack.json"), encoding="utf-8") as fh:
+            cfg_json = json.load(fh)
+        cfg_json["dashboard"]["allowGitHubWrites"] = True
+        self._write_json(".claude/qstack.json", cfg_json)
+        url2, tok2 = start_srv()
+
+        # 2a. Stale updatedAt CAS returns 409 Conflict!
+        with self.assertRaises(urllib.error.HTTPError) as ctx_cas:
+            post(url2, tok2, "/api/github/checkbox/toggle", {
+                "number": 42, "line": 3, "expectedText": "UI button", "checked": True,
+                "expectedUpdatedAt": "2020-01-01T00:00:00Z",
+            })
+        self.assertEqual(ctx_cas.exception.code, 409)
+
+        # 2b. Valid GitHub Issue AC checkbox toggle succeeds & updates snapshot!
+        cb_ok = post(url2, tok2, "/api/github/checkbox/toggle", {
+            "number": 42, "line": 3, "expectedText": "UI button", "checked": True,
+            "expectedUpdatedAt": "2026-11-26T10:00:00Z",
+        })
+        self.assertTrue(cb_ok["ok"])
+        t42 = next(t for t in cb_ok["snapshot"]["tasks"] if t["number"] == 42)
+        self.assertEqual(t42["acceptanceCriteria"]["completed"], 2)
+
+        # 2c. Board Status + Sprint update succeeds!
+        bd_ok = post(url2, tok2, "/api/github/board/update", {"number": 42, "status": "In Progress", "sprint": "Sprint 2026-W47-W48"})
+        self.assertTrue(bd_ok["ok"])
+        t42 = next(t for t in bd_ok["snapshot"]["tasks"] if t["number"] == 42)
+        self.assertEqual(t42["boardStatus"], "In Progress")
+        self.assertEqual(t42["sprint"], "Sprint 2026-W47-W48")
+
+        # 2d. Task Note & Milestone posting succeeds!
+        note_ok = post(url2, tok2, "/api/github/task/note", {"number": 42, "message": "**Done:** Wired dashboard writes"})
+        self.assertTrue(note_ok["ok"])
+        t42 = next(t for t in note_ok["snapshot"]["tasks"] if t["number"] == 42)
+        self.assertIn("Wired dashboard writes", t42["latestStatusNote"]["body"])
+
+        # 2e. Triage Label transition succeeds & flag-like label is rejected with 400!
+        lbl_ok = post(url2, tok2, "/api/github/issue/labels", {"number": 42, "add": ["ready-for-agent"], "remove": ["needs-triage"]})
+        self.assertTrue(lbl_ok["ok"])
+        t42 = next(t for t in lbl_ok["snapshot"]["tasks"] if t["number"] == 42)
+        self.assertIn("ready-for-agent", [lb["name"] for lb in t42["labels"]])
+        with self.assertRaises(urllib.error.HTTPError) as ctx_bad_lbl:
+            post(url2, tok2, "/api/github/issue/labels", {"number": 42, "add": ["--evil-flag"]})
+        self.assertEqual(ctx_bad_lbl.exception.code, 400)
+
+        # 2f. Promoting local todo -> GitHub Issue creates issue #43 and marks local todo done with ref #43!
+        cr_ok = post(url2, tok2, "/api/github/issue/create", {"title": "Promoted from local todo", "body": "- [ ] Verify", "labels": ["enhancement"], "todoId": tid})
+        self.assertTrue(cr_ok["ok"])
+        self.assertEqual(cr_ok["created"]["number"], 43)
+        self.assertTrue(any(t["number"] == 43 for t in cr_ok["snapshot"]["tasks"]))
+        todo_after = next(x for x in cr_ok["snapshot"]["todos"]["items"] if x["id"] == tid)
+        self.assertTrue(todo_after["done"])
+        self.assertEqual(todo_after["ref"], "#43")
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard" data            # option
 
 ## Project-specific configuration (`.claude/qstack.json`)
 
-Each repository controls how its dashboard looks and where snapshots are exported via the `dashboard` team section:
+Each repository controls how its dashboard looks, what fields it reads, whether guarded GitHub writes are opted in, and where snapshots are exported via the `dashboard` team section:
 
 ```json
 {
@@ -56,6 +56,14 @@ Each repository controls how its dashboard looks and where snapshots are exporte
     "issueLimit": 200,
     "closedIssueLimit": 50,
     "roadmapFile": "docs/ROADMAP.md",
+    "allowGitHubWrites": false,
+    "staleInProgressDays": 7,
+    "projectFields": {
+      "priority": "Priority",
+      "startDate": "Start date",
+      "targetDate": "Target date",
+      "estimate": "Estimate"
+    },
     "sections": ["overview", "timeline", "board", "specs", "workspace", "metrics"]
   }
 }
@@ -63,11 +71,13 @@ Each repository controls how its dashboard looks and where snapshots are exporte
 
 - Set `outputPath` to a tracked path (e.g. `"docs/progress.html"`) if the team wants the exported HTML committed or published via GitHub Pages; leave the default `".work/dashboard.html"` to keep snapshots gitignored under `cfg.task.workDir`.
 - Set `roadmapFile` to a Markdown checkbox roadmap or JSON milestone file when the project tracks milestones outside GitHub Issues.
-- All external and optional sources (`gh`, GitHub Projects v2, `spec.large.requirementDir`, `dashboard.roadmapFile`, autopilot runs) degrade cleanly when absent or offline.
+- Set `allowGitHubWrites: true` (team-only config; cannot be overridden in personal files or untrusted worktrees) only when you want the live local dashboard to support guarded GitHub actions: toggling GitHub Issue AC checkboxes (with remote `updatedAt` CAS & line-drift check), changing Projects v2 Status/Sprint, posting `task note` / `--milestone` comments, updating triage labels, and promoting local todos into GitHub Issues.
+- Optional Projects v2 fields (`projectFields`) and GitHub Milestones are auto-detected and feed real schedule dates into the Gantt timeline; when absent or offline, all sources degrade cleanly.
+- Includes Triage Intake Queue (`docs.triageLabels` + `.out-of-scope/`), Consistency Drift checks (Spec ↔ Issue ↔ Board ↔ PR ↔ Roadmap), Parent/Sub-issue & Blocking Frontier graph, full Wayfinder Decisions/Fog/Tickets, Design Docs, and on-demand local Markdown previews (`/api/doc`).
 
 ## Safety guarantees
 
 - Live server binds strictly to `127.0.0.1` and enforces per-request CSP nonces, `X-Frame-Options: DENY`, Fetch Metadata / `Origin` / `Host` checks, and a per-session CSRF token on `POST` actions.
-- Zero remote writes: the dashboard never mutates GitHub Issues, PRs, or Projects v2 boards.
-- Guarded local writes: `/api/todos` writes only to gitignored `<workDir>/dashboard-todos.json`, and `/api/checkbox/toggle` is strictly confined to configured `spec.large.requirementDir` or `dashboard.roadmapFile` `.md` files (rejecting symlinks, path escapes, code fences, and drifted lines with `403`/`409`).
+- Zero remote writes by default: GitHub write endpoints (`/api/github/*`) return `403` unless `dashboard.allowGitHubWrites` is explicitly `true` in trusted team config. Every GitHub AC checkbox toggle verifies remote `updatedAt` and exact checkbox line text before editing (`409` on drift).
+- Guarded local writes: `/api/todos` writes only to gitignored `<workDir>/dashboard-todos.json` (supports `add`, `edit`, `toggle`, `delete`), `/api/checkbox/toggle` is strictly confined to configured `spec.large.requirementDir` or `dashboard.roadmapFile` `.md` files (rejecting symlinks, path escapes, code fences, and drifted lines with `403`/`409`), and `/api/doc` is strictly confined to repo-internal spec/design/ADR/roadmap/`.out-of-scope`/`.scratch` Markdown files.
 - Worktree sweep from the UI executes the same guarded `apply_worktree_sweep` logic as `qstack worktree sweep --apply` (only `REMOVABLE` non-desktop worktrees; never `--force`, never `.claude/worktrees/*`).

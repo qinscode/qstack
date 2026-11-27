@@ -289,10 +289,20 @@ def cmd_doctor(cfg, args):
             port_val = dash_cfg.get("defaultPort", 4173)
             if isinstance(port_val, bool) or not isinstance(port_val, int) or not (port_val == 0 or 1024 <= port_val <= 65535):
                 add("FAIL", f"dashboard.defaultPort = {port_val!r}: must be 0 or an integer between 1024 and 65535")
-            for key in ("statsDays", "issueLimit", "closedIssueLimit"):
+            for key in ("statsDays", "issueLimit", "closedIssueLimit", "staleInProgressDays"):
                 val = dash_cfg.get(key)
                 if isinstance(val, bool) or not isinstance(val, int) or val < 1:
                     add("FAIL", f"dashboard.{key} = {val!r}: must be an integer >= 1")
+            allow_writes = dash_cfg.get("allowGitHubWrites", False)
+            if not isinstance(allow_writes, bool):
+                add("FAIL", f"dashboard.allowGitHubWrites = {allow_writes!r}: must be a boolean")
+            proj_fields = dash_cfg.get("projectFields")
+            if proj_fields is not None:
+                if not isinstance(proj_fields, dict) or any(
+                    v is not None and (not isinstance(v, str) or not v.strip())
+                    for v in proj_fields.values()
+                ):
+                    add("FAIL", f"dashboard.projectFields = {proj_fields!r}: must be an object mapping field roles to non-empty strings or null")
             out_path = dash_cfg.get("outputPath")
             if out_path is not None:
                 if not isinstance(out_path, str) or not out_path.strip():

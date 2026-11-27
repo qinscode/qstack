@@ -88,20 +88,74 @@ def fetch_board_fields(cfg, board_num, owner):
     return fields
 
 
-def set_board_status(cfg, repo_slug, owner, issue_num, project_override=None):
+def update_board_item_fields(cfg, repo_slug, owner, issue_num, status=None, sprint=None, project_override=None):
+    """Add an issue to the configured Projects v2 board (idempotent) and update Status and/or Sprint.
+
+    Validates board, field IDs, and option/iteration IDs read-only BEFORE performing any mutation.
+    Returns a dict describing the updated board, status, and sprint.
+    """
+    if status is None and sprint is None:
+        raise ValueError("at least one of status or sprint must be provided")
     board = resolve_board(cfg, owner, project_override)
     fields = fetch_board_fields(cfg, board["number"], owner)
-    field_name = cfg.data["board"]["statusField"]
-    want = cfg.data["board"]["inProgress"]
-    status_field = next((f for f in fields if f.get("name") == field_name), None)
-    option = next(
-        (o for o in ((status_field or {}).get("options") or []) if str(o.get("name", "")).lower() == want.lower()),
-        None,
-    )
-    if not status_field or not status_field.get("id") or not option or not option.get("id"):
-        raise RuntimeError(
-            f"Board #{board['number']} {field_name} field has no '{want}' option. Ask the board owner to add it."
+
+    updates = []
+    resolved_status = None
+    resolved_sprint = None
+
+    if status is not None:
+        want_status = str(status).strip()
+        if not want_status:
+            raise ValueError("status cannot be empty")
+        field_name = cfg.data["board"]["statusField"]
+        status_field = next((f for f in fields if f.get("name") == field_name), None)
+        option = next(
+            (o for o in ((status_field or {}).get("options") or []) if str(o.get("name", "")).lower() == want_status.lower()),
+            None,
         )
+        if not status_field or not status_field.get("id") or not option or not option.get("id"):
+            raise RuntimeError(
+                f"Board #{board['number']} {field_name} field has no '{want_status}' option. Ask the board owner to add it."
+            )
+        updates.append(("single-select", status_field["id"], option["id"]))
+        resolved_status = option["name"]
+
+    if sprint is not None:
+        sprint_cfg = cfg.data["board"].get("sprint")
+        if not isinstance(sprint_cfg, dict) or not sprint_cfg.get("field"):
+            raise RuntimeError("board.sprint.field is not configured for this project")
+        sprint_field_name = sprint_cfg["field"]
+        sprint_field = next((f for f in fields if f.get("name") == sprint_field_name), None)
+        if not sprint_field or not sprint_field.get("id"):
+            raise RuntimeError(f"Board #{board['number']} has no '{sprint_field_name}' field")
+        want_sprint = str(sprint).strip()
+        if not want_sprint:
+            updates.append(("clear", sprint_field["id"], None))
+            resolved_sprint = None
+        else:
+            # Support both SingleSelect sprint fields and native Projects v2 Iteration fields.
+            s_opt = next(
+                (o for o in (sprint_field.get("options") or []) if str(o.get("name", "")).lower() == want_sprint.lower()),
+                None,
+            )
+            if s_opt and s_opt.get("id"):
+                updates.append(("single-select", sprint_field["id"], s_opt["id"]))
+                resolved_sprint = s_opt["name"]
+            else:
+                cfg_obj = sprint_field.get("configuration") or {}
+                iterations = [*(cfg_obj.get("iterations") or []), *(cfg_obj.get("completedIterations") or [])]
+                it_opt = next(
+                    (it for it in iterations if str(it.get("title", "")).lower() == want_sprint.lower()),
+                    None,
+                )
+                if it_opt and it_opt.get("id"):
+                    updates.append(("iteration", sprint_field["id"], it_opt["id"]))
+                    resolved_sprint = it_opt["title"]
+                else:
+                    raise RuntimeError(
+                        f"Board #{board['number']} {sprint_field_name} field has no '{want_sprint}' option or iteration."
+                    )
+
     item_raw = must_run([
         "gh", "project", "item-add", str(board["number"]),
         "--owner", owner,
@@ -111,14 +165,51 @@ def set_board_status(cfg, repo_slug, owner, issue_num, project_override=None):
     item_id = (json.loads(item_raw) or {}).get("id")
     if not item_id:
         raise RuntimeError(f"gh project item-add returned no item id for #{issue_num}")
-    must_run([
-        "gh", "project", "item-edit",
-        "--id", item_id,
-        "--project-id", board["id"],
-        "--field-id", status_field["id"],
-        "--single-select-option-id", option["id"],
-    ], cwd=cfg.cwd)
-    return board, option["name"]
+
+    for kind, field_id, opt_id in updates:
+        if kind == "single-select":
+            must_run([
+                "gh", "project", "item-edit",
+                "--id", item_id,
+                "--project-id", board["id"],
+                "--field-id", field_id,
+                "--single-select-option-id", opt_id,
+            ], cwd=cfg.cwd)
+        elif kind == "iteration":
+            must_run([
+                "gh", "project", "item-edit",
+                "--id", item_id,
+                "--project-id", board["id"],
+                "--field-id", field_id,
+                "--iteration-id", opt_id,
+            ], cwd=cfg.cwd)
+        elif kind == "clear":
+            must_run([
+                "gh", "project", "item-edit",
+                "--id", item_id,
+                "--project-id", board["id"],
+                "--field-id", field_id,
+                "--clear",
+            ], cwd=cfg.cwd)
+
+    return {
+        "board": board,
+        "itemId": item_id,
+        "status": resolved_status,
+        "sprint": resolved_sprint,
+    }
+
+
+def set_board_status(cfg, repo_slug, owner, issue_num, project_override=None):
+    res = update_board_item_fields(
+        cfg,
+        repo_slug,
+        owner,
+        issue_num,
+        status=cfg.data["board"]["inProgress"],
+        project_override=project_override,
+    )
+    return res["board"], res["status"]
 
 
 def extract_board_status_from_nodes(nodes, board_id, missing_label="Not on the board", unset_label="No status"):

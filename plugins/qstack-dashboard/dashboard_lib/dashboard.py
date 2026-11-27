@@ -12,23 +12,140 @@ import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 import secrets
 import sys
+import tempfile
 import threading
 import urllib.parse
 import webbrowser
 
-from lib.common import write_atomic
+from lib.board import resolve_repo_slug, update_board_item_fields
+from lib.common import parse_positive_int, run_cmd, write_atomic
+from lib.config import load_trusted_team_config
 from dashboard_lib.dashboard_data import (
     collect_project_snapshot,
+    extract_issue_body_sections,
+    fetch_single_issue_raw,
     mutate_local_todo,
+    patch_cached_gh_issue,
+    read_local_doc_preview,
     toggle_local_markdown_checkbox,
+    toggle_markdown_checkbox_in_text,
 )
 from dashboard_lib.dashboard_ui import build_csp_header, render_dashboard_html
 from lib.events import emit_event
+from lib.task import post_task_note
 from lib.worktree import apply_worktree_sweep, scan_worktrees
 
 MAX_POST_BYTES = 65536
+SAFE_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.:/\-]{0,63}$")
+
+
+def _github_writes_allowed(cfg):
+    """Return True only when `dashboard.allowGitHubWrites` is explicitly true in trusted team config."""
+    if not bool((cfg.data.get("dashboard") or {}).get("allowGitHubWrites", False)):
+        return False
+    if cfg.checkout and cfg.main_checkout and os.path.realpath(cfg.checkout) != os.path.realpath(cfg.main_checkout):
+        try:
+            trusted, _ = load_trusted_team_config(cfg, fetch=False)
+            return bool((trusted.get("dashboard") or {}).get("allowGitHubWrites", False))
+        except RuntimeError:
+            return False
+    return True
+
+
+def _validate_labels(raw_labels):
+    if not isinstance(raw_labels, list):
+        raise ValueError("labels must be a list of strings")
+    cleaned = []
+    for lb in raw_labels:
+        s = str(lb or "").strip()
+        if not s:
+            continue
+        if not SAFE_LABEL_RE.match(s):
+            raise ValueError(f"invalid label name: {s!r}")
+        if s not in cleaned:
+            cleaned.append(s)
+    return cleaned
+
+
+def _toggle_github_issue_checkbox(cfg, repo_slug, issue_num, line_no, expected_text, checked, expected_updated_at=None):
+    """Safely toggle a checkbox in a GitHub Issue body with remote updatedAt CAS & line-drift check."""
+    view_res = run_cmd([
+        "gh", "issue", "view", "--repo", repo_slug, str(issue_num), "--json", "body,updatedAt",
+    ], cwd=cfg.cwd)
+    if view_res.returncode != 0:
+        raise RuntimeError((view_res.stderr or view_res.stdout or f"exit {view_res.returncode}").strip())
+    view = json.loads(view_res.stdout or "{}")
+    live_updated = str(view.get("updatedAt") or "")
+    if expected_updated_at and live_updated and str(expected_updated_at) != live_updated:
+        raise LookupError("issue was updated remotely since last sync; refresh before toggling")
+    live_body = str(view.get("body") or "")
+    new_body, matched_line, matched_text = toggle_markdown_checkbox_in_text(
+        live_body, line_no=line_no, expected_text=expected_text, checked=checked,
+    )
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+            tf.write(new_body)
+            tmp_path = tf.name
+        edit_res = run_cmd([
+            "gh", "issue", "edit", "--repo", repo_slug, str(issue_num), "--body-file", tmp_path,
+        ], cwd=cfg.cwd)
+        if edit_res.returncode != 0:
+            raise RuntimeError((edit_res.stderr or edit_res.stdout or f"exit {edit_res.returncode}").strip())
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    return {
+        "issue": issue_num,
+        "line": matched_line,
+        "checked": bool(checked),
+        "text": matched_text,
+    }
+
+
+def _create_github_issue(cfg, repo_slug, title, body="", labels=None):
+    """Create a GitHub issue in `repo_slug` via `gh issue create --body-file`."""
+    clean_title = str(title or "").strip()
+    if not clean_title:
+        raise ValueError("issue title cannot be empty")
+    if len(clean_title) > 240:
+        clean_title = clean_title[:240]
+    clean_labels = _validate_labels(labels or [])
+    clean_body = str(body or "")
+    if len(clean_body) > 32768:
+        clean_body = clean_body[:32768]
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+            tf.write(clean_body)
+            tmp_path = tf.name
+        argv = [
+            "gh", "issue", "create", "--repo", repo_slug,
+            "--title", clean_title,
+            "--body-file", tmp_path,
+        ]
+        for lb in clean_labels:
+            argv.extend(["--label", lb])
+        res = run_cmd(argv, cwd=cfg.cwd)
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip())
+        out_url = (res.stdout or "").strip().splitlines()[-1].strip() if (res.stdout or "").strip() else ""
+        m = re.search(r"/issues/(\d+)\b", out_url)
+        new_num = int(m.group(1)) if m else None
+        return {"number": new_num, "url": out_url, "title": clean_title}
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def resolve_dashboard_output_path(cfg, explicit_out=None, confine_to_repo=False):
@@ -148,6 +265,20 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         with self.state_lock:
             self.snapshot = fresh
         return fresh
+
+    def refresh_single_issue(self, issue_num):
+        """Incrementally refresh one GitHub issue and re-assemble the snapshot without full re-fetch."""
+        if self.offline:
+            raise ValueError("cannot refresh GitHub issue in offline mode")
+        repo_slug = resolve_repo_slug(self.cfg)
+        with self.state_lock:
+            cached = self.cached_gh_data or {"available": True, "board": None, "issues": [], "prs": [], "wayfinder": {"maps": [], "tickets": []}, "limits": {}}
+            board_info = cached.get("board")
+        fresh_raw = fetch_single_issue_raw(self.cfg, repo_slug, issue_num, board_info=board_info)
+        with self.state_lock:
+            base_gh = self.cached_gh_data or cached
+            self.cached_gh_data = patch_cached_gh_issue(base_gh, fresh_raw)
+        return self.refresh_local_snapshot(), fresh_raw
 
 
 class DashboardRequestHandler(BaseHTTPRequestHandler):
@@ -275,6 +406,52 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
+        if route == "/api/doc":
+            if not self._validate_fetch_metadata(allow_navigate=False):
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            rel_path = (qs.get("path") or [""])[0]
+            try:
+                doc = read_local_doc_preview(self.server.cfg, rel_path)
+                self._send_json(200, {"ok": True, "doc": doc})
+            except PermissionError as err:
+                self._send_json(403, {"error": str(err)})
+            except FileNotFoundError as err:
+                self._send_json(404, {"error": str(err)})
+            except (ValueError, OSError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if route == "/api/issue":
+            if not self._validate_fetch_metadata(allow_navigate=False):
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_num = (qs.get("number") or [""])[0]
+            try:
+                num = parse_positive_int(raw_num, "number")
+                with self.server.state_lock:
+                    cached_issues = ((self.server.cached_gh_data or {}).get("issues")) or []
+                found = next((x for x in cached_issues if x.get("number") == num), None)
+                if found is None:
+                    self._send_json(404, {"error": f"issue #{num} not in current snapshot"})
+                    return
+                body_text = str(found.get("body") or "")
+                self._send_json(200, {
+                    "ok": True,
+                    "issue": {
+                        "number": found["number"],
+                        "title": found.get("title") or "",
+                        "state": found.get("state") or "OPEN",
+                        "updatedAt": found.get("updatedAt") or "",
+                        "body": body_text[:32768],
+                        "truncated": len(body_text) > 32768,
+                        "summary": extract_issue_body_sections(body_text),
+                    },
+                })
+            except ValueError as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
         self._send_json(404, {"error": "not found"})
 
     def do_POST(self):
@@ -376,6 +553,168 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": str(err)})
             except LookupError as err:
                 self._send_json(409, {"error": str(err)})
+            except (ValueError, RuntimeError, OSError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if route == "/api/refresh/issue":
+            try:
+                num = parse_positive_int(body.get("number"), "number")
+                snap, _raw = self.server.refresh_single_issue(num)
+                self._send_json(200, {"ok": True, "number": num, "snapshot": snap})
+            except (ValueError, RuntimeError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if route.startswith("/api/github/"):
+            if not _github_writes_allowed(self.server.cfg):
+                self._send_json(403, {
+                    "error": "GitHub writes are disabled (set dashboard.allowGitHubWrites: true in .claude/qstack.json to enable)"
+                })
+                return
+            if self.server.offline:
+                self._send_json(400, {"error": "GitHub actions are unavailable in offline mode"})
+                return
+
+        if route == "/api/github/checkbox/toggle":
+            try:
+                num = parse_positive_int(body.get("number"), "number")
+                repo_slug = resolve_repo_slug(self.server.cfg)
+                result = _toggle_github_issue_checkbox(
+                    self.server.cfg,
+                    repo_slug=repo_slug,
+                    issue_num=num,
+                    line_no=body.get("line"),
+                    expected_text=body.get("expectedText"),
+                    checked=bool(body.get("checked")),
+                    expected_updated_at=body.get("expectedUpdatedAt"),
+                )
+                snap, _raw = self.server.refresh_single_issue(num)
+                emit_event(self.server.cfg, "dashboard.github_checkbox", {
+                    "issue": num,
+                    "line": result["line"],
+                    "checked": result["checked"],
+                })
+                self._send_json(200, {"ok": True, "result": result, "snapshot": snap})
+            except LookupError as err:
+                self._send_json(409, {"error": str(err)})
+            except (ValueError, RuntimeError, OSError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if route == "/api/github/board/update":
+            try:
+                num = parse_positive_int(body.get("number"), "number")
+                if not (self.server.cfg.data.get("board") or {}).get("enabled"):
+                    raise ValueError("board.enabled is false for this project")
+                repo_slug = resolve_repo_slug(self.server.cfg)
+                owner = repo_slug.split("/", 1)[0]
+                status_val = body.get("status") if "status" in body else None
+                sprint_val = body.get("sprint") if "sprint" in body else None
+                result = update_board_item_fields(
+                    self.server.cfg,
+                    repo_slug=repo_slug,
+                    owner=owner,
+                    issue_num=num,
+                    status=status_val,
+                    sprint=sprint_val,
+                    project_override=self.server.project_override,
+                )
+                snap, _raw = self.server.refresh_single_issue(num)
+                emit_event(self.server.cfg, "dashboard.board_update", {
+                    "issue": num,
+                    "status": result.get("status"),
+                    "sprint": result.get("sprint"),
+                })
+                self._send_json(200, {"ok": True, "result": result, "snapshot": snap})
+            except (ValueError, RuntimeError, OSError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if route == "/api/github/task/note":
+            try:
+                num = parse_positive_int(body.get("number"), "number")
+                msg = str(body.get("message") or "").strip()
+                if not msg:
+                    raise ValueError("message cannot be empty")
+                if len(msg) > 8000:
+                    raise ValueError("message exceeds 8000 character limit")
+                milestone = bool(body.get("milestone", False))
+                repo_slug = resolve_repo_slug(self.server.cfg)
+                result = post_task_note(
+                    self.server.cfg,
+                    {"number": num, "repo": repo_slug},
+                    msg,
+                    milestone=milestone,
+                )
+                snap, _raw = self.server.refresh_single_issue(num)
+                emit_event(self.server.cfg, "dashboard.task_note", {
+                    "issue": num,
+                    "kind": result.get("kind"),
+                    "updated": bool(result.get("updated")),
+                })
+                self._send_json(200, {"ok": True, "result": result, "snapshot": snap})
+            except (ValueError, RuntimeError, OSError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if route == "/api/github/issue/labels":
+            try:
+                num = parse_positive_int(body.get("number"), "number")
+                add_labels = _validate_labels(body.get("add") or [])
+                remove_labels = _validate_labels(body.get("remove") or [])
+                if not add_labels and not remove_labels:
+                    raise ValueError("at least one label to add or remove is required")
+                repo_slug = resolve_repo_slug(self.server.cfg)
+                argv = ["gh", "issue", "edit", "--repo", repo_slug, str(num)]
+                for lb in add_labels:
+                    argv.extend(["--add-label", lb])
+                for lb in remove_labels:
+                    argv.extend(["--remove-label", lb])
+                res = run_cmd(argv, cwd=self.server.cfg.cwd)
+                if res.returncode != 0:
+                    raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip())
+                snap, _raw = self.server.refresh_single_issue(num)
+                emit_event(self.server.cfg, "dashboard.issue_labels", {
+                    "issue": num,
+                    "add": add_labels,
+                    "remove": remove_labels,
+                })
+                self._send_json(200, {"ok": True, "snapshot": snap})
+            except (ValueError, RuntimeError, OSError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if route == "/api/github/issue/create":
+            try:
+                repo_slug = resolve_repo_slug(self.server.cfg)
+                created = _create_github_issue(
+                    self.server.cfg,
+                    repo_slug=repo_slug,
+                    title=body.get("title"),
+                    body=body.get("body") or "",
+                    labels=body.get("labels") or [],
+                )
+                todo_id = str(body.get("todoId") or "").strip()
+                if todo_id and created.get("number"):
+                    with self.server.state_lock:
+                        try:
+                            mutate_local_todo(self.server.cfg, "edit", {
+                                "id": todo_id,
+                                "done": True,
+                                "ref": f"#{created['number']}",
+                            })
+                        except KeyError:
+                            pass
+                if created.get("number"):
+                    snap, _raw = self.server.refresh_single_issue(created["number"])
+                else:
+                    snap = self.server.refresh_snapshot()
+                emit_event(self.server.cfg, "dashboard.issue_create", {
+                    "issue": created.get("number"),
+                    "fromTodo": bool(todo_id),
+                })
+                self._send_json(200, {"ok": True, "created": created, "snapshot": snap})
             except (ValueError, RuntimeError, OSError) as err:
                 self._send_json(400, {"error": str(err)})
             return
