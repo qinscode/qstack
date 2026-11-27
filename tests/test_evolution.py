@@ -3,6 +3,7 @@
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -397,15 +398,21 @@ exit 0
         self.assertTrue(os.path.exists(os.path.join(agents_dir, "skills", "to-spec", "SKILL.md")))
         self.assertNotIn("qstack", json.loads(read_text(hooks_path)))
 
-        # Real sync.
+        # Real sync (default omits optional dashboard unless installed or --with-dashboard).
+        # Also pre-seed a stale qstack-managed dashboard wrapper to confirm it gets cleaned up cleanly.
+        os.makedirs(os.path.join(agents_dir, "skills", "dashboard"), exist_ok=True)
+        with open(os.path.join(agents_dir, "skills", "dashboard", "SKILL.md"), "w", encoding="utf-8") as fh:
+            fh.write("<!-- qstack-wrapper: dashboard -->\nstale\n")
+
         synced = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
         self.assertEqual(synced.returncode, 0, synced.stderr)
-        # 19 wrappers exist (flow updated, dashboard added; 5 locked deleted/skipped; triage custom left untouched + warning).
+        # 18 core wrappers exist (flow updated, stale dashboard removed; 5 locked deleted/skipped; triage custom untouched).
         self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "to-spec", "SKILL.md")))
+        self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "dashboard", "SKILL.md")))
+        self.assertIn("Removed optional: dashboard", synced.stdout)
         for locked in ("autopilot", "to-tickets", "implement-spec", "wayfinder", "handoff"):
             self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", locked, "SKILL.md")))
         self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
-        self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "dashboard", "SKILL.md")))
         self.assertIn("<!-- qstack-wrapper: flow -->", read_text(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
         self.assertIn("custom override", read_text(os.path.join(agents_dir, "skills", "triage", "SKILL.md")))
         self.assertIn("custom", read_text(os.path.join(agents_dir, "skills", "my-custom", "SKILL.md")))
@@ -420,8 +427,31 @@ exit 0
         # Re-running sync-antigravity is idempotent.
         again = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertIn("created=0 updated=0 unchanged=19", again.stdout)
+        self.assertIn("created=0 updated=0 unchanged=18", again.stdout)
         self.assertIn("Hooks:            unchanged", again.stdout)
+
+        # Opt-in `--with-dashboard` adds the single-hop companion dashboard wrapper pointing to `bin/qstack-dashboard`.
+        with_dash = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir, "--with-dashboard"], self.repo, self.home)
+        self.assertEqual(with_dash.returncode, 0, with_dash.stderr)
+        dash_wrapper = os.path.join(agents_dir, "skills", "dashboard", "SKILL.md")
+        self.assertTrue(os.path.isfile(dash_wrapper))
+        dash_text = read_text(dash_wrapper)
+        self.assertIn("<!-- qstack-wrapper: dashboard -->", dash_text)
+        self.assertIn(os.path.join(ROOT, "plugins", "qstack-dashboard", "bin", "qstack-dashboard"), dash_text)
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", dash_text)
+
+        # Opt-out `--without-dashboard` removes the managed wrapper again cleanly.
+        without_dash = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir, "--without-dashboard"], self.repo, self.home)
+        self.assertEqual(without_dash.returncode, 0, without_dash.stderr)
+        self.assertFalse(os.path.exists(dash_wrapper))
+
+        # Installing qstack-dashboard into plugin cache causes default `sync-antigravity` to auto-include it.
+        dash_cache = os.path.join(self.home, ".claude", "plugins", "cache", "qstack", "qstack-dashboard", "0.9.2")
+        shutil.copytree(os.path.join(ROOT, "plugins", "qstack-dashboard"), dash_cache, ignore=shutil.ignore_patterns("__pycache__"))
+        auto_dash = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
+        self.assertEqual(auto_dash.returncode, 0, auto_dash.stderr)
+        self.assertTrue(os.path.isfile(dash_wrapper))
+        self.assertIn(os.path.join(dash_cache, "bin", "qstack-dashboard"), read_text(dash_wrapper))
 
     def test_session_context_inlines_effective_facts_and_economy_rules(self):
         # Default config: compact effective facts + fast-path + deterministic CLI + Pace rules preserved.
@@ -601,6 +631,28 @@ exit 0
         status_closed = run(["task", "status"], self.repo, self.home, extra_env=gh_env)
         self.assertEqual(status_closed.returncode, 1)
         self.assertIn("#43 is closed", status_closed.stderr)
+
+    def test_sync_antigravity_version_stamp_and_doctor_staleness_warning(self):
+        with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
+            cur_ver = json.load(fh)["version"]
+        bin_dir = os.path.join(self.home, ".local", "bin")
+        synced = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        flow_wrapper = os.path.join(self.repo, ".agents", "skills", "flow", "SKILL.md")
+        with open(flow_wrapper, encoding="utf-8") as fh:
+            flow_txt = fh.read()
+        self.assertIn(f"<!-- qstack-version: {cur_ver} -->", flow_txt)
+
+        doc_clean = run(["doctor"], self.repo, self.home)
+        self.assertEqual(doc_clean.returncode, 0, doc_clean.stdout + doc_clean.stderr)
+        self.assertNotIn("stale qstack wrapper", doc_clean.stdout)
+
+        # Simulate stale wrapper left from an older plugin version -> doctor emits WARN.
+        with open(flow_wrapper, "w", encoding="utf-8") as fh:
+            fh.write(flow_txt.replace(f"<!-- qstack-version: {cur_ver} -->", "<!-- qstack-version: 0.8.0 -->"))
+        doc_stale = run(["doctor"], self.repo, self.home)
+        self.assertEqual(doc_stale.returncode, 0, doc_stale.stdout + doc_stale.stderr)
+        self.assertIn("WARN  .agents/skills/ has 1 stale qstack wrapper(s): flow (0.8.0 !=", doc_stale.stdout)
 
 
 if __name__ == "__main__":

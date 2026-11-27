@@ -40,7 +40,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers setup
 | `antigravity` | `agy` | `agy` | `null` → `agy`'s configured default (omit `--model`; list via `agy models`) | Terminal sandbox (`--sandbox`, allows workspace writes → **mandatory pre/post `qstack tree-snapshot` check**) | Runs with cwd `<DIR>` + `--add-dir "$OUTDIR"` |
 | `claude` | — | `claude` | `null` → `claude`'s configured default (omit `--model`) | `--permission-mode plan` + `--disallowedTools` (**mandatory pre/post `qstack tree-snapshot` check**) | Runs from `(cd "$DIR" && ...)` + `--add-dir "$OUTDIR"` |
 
-To add a future backend (e.g. `gemini`): add its key to `defaults.json` (`reviewers.<name>`), register it in `REVIEWER_BACKENDS` in `bin/qstack`, and add one invocation block below.
+To add a future backend (e.g. `gemini`): add its key to `defaults.json` (`reviewers.<name>`), register it in `REVIEWER_BACKENDS` in `lib/reviewers.py`, and add one invocation block below.
 
 ## 3. Output isolation and prompt file
 

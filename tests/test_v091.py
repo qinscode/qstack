@@ -281,6 +281,19 @@ class AutoCrossVendorReviewersTest(unittest.TestCase):
         self.assertEqual(doc_bad.returncode, 1)
         self.assertIn("FAIL  reviewers.priority:", doc_bad.stdout)
 
+        # `reviewers setup` can recover from an invalid project priority AND `--scope user` honors QSTACK_USER_FILE.
+        self._write(".claude/qstack.local.json", {"version": 1})
+        custom_user_file = os.path.join(self.tmp.name, "custom-user-qstack.json")
+        res_u = run_qstack(
+            ["reviewers", "setup", "--scope", "user", "--mode", "auto", "--priority", "claude,codex", "--yes", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": custom_user_file},
+        )
+        self.assertEqual(res_u.returncode, 0, res_u.stdout + res_u.stderr)
+        self.assertEqual(json.loads(res_u.stdout)["targetFile"], custom_user_file)
+        self.assertTrue(os.path.isfile(custom_user_file))
+
 
 if __name__ == "__main__":
     unittest.main()

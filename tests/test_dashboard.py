@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,13 +14,16 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 QSTACK = os.path.join(ROOT, "bin", "qstack")
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+DASHBOARD_PLUGIN_ROOT = os.path.join(ROOT, "plugins", "qstack-dashboard")
+DASHBOARD_CLI = os.path.join(DASHBOARD_PLUGIN_ROOT, "bin", "qstack-dashboard")
+for _p in (ROOT, DASHBOARD_PLUGIN_ROOT):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from lib.config import Config  # noqa: E402
-from lib.dashboard import start_dashboard_server  # noqa: E402
-from lib.dashboard_data import parse_markdown_checkboxes  # noqa: E402
-from lib.dashboard_ui import DASHBOARD_JS  # noqa: E402
+from dashboard_lib.dashboard import start_dashboard_server  # noqa: E402
+from dashboard_lib.dashboard_data import parse_markdown_checkboxes  # noqa: E402
+from dashboard_lib.dashboard_ui import DASHBOARD_JS  # noqa: E402
 
 
 def run_cli(args, cwd, home, extra_env=None):
@@ -539,6 +543,79 @@ class DashboardTest(unittest.TestCase):
         out = run_cli(["dashboard", "data", "--offline"], self.repo, self.home)
         self.assertEqual(out.returncode, 1)
         self.assertIn("dashboard.enabled is false", out.stderr)
+
+    def test_optional_dashboard_not_installed_shows_install_instructions(self):
+        env = {"QSTACK_DASHBOARD_DIR": ""}
+        res = run_cli(["dashboard", "data", "--offline"], self.repo, self.home, extra_env=env)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("qstack-dashboard", res.stderr)
+        self.assertIn("claude plugin install qstack-dashboard@qstack", res.stderr)
+        self.assertIn("codex plugin add qstack-dashboard@qstack", res.stderr)
+        self.assertIn("qstack sync-antigravity --with-dashboard", res.stderr)
+
+        help_res = run_cli(["dashboard", "--help"], self.repo, self.home, extra_env=env)
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("qstack-dashboard@qstack", help_res.stdout)
+
+    def test_cached_qstack_requires_installed_dashboard_plugin_and_standalone_cli_works(self):
+        # Simulate an installed Claude Code plugin cache for core `qstack` ONLY (no `.git`, no `qstack-dashboard` cache).
+        core_cache = os.path.join(self.home, ".claude", "plugins", "cache", "qstack", "qstack", "0.9.2")
+        shutil.copytree(ROOT, core_cache, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        cached_qstack = os.path.join(core_cache, "bin", "qstack")
+        env = dict(os.environ, HOME=self.home, QSTACK_EVENT_LOG=self.event_log)
+        env.pop("QSTACK_DASHBOARD_DIR", None)
+        env.pop("QSTACK_CORE_ROOT", None)
+
+        # Without `qstack-dashboard` cached, even though core cache has `plugins/`, it must NOT auto-enable.
+        not_installed = subprocess.run(
+            [sys.executable, "-I", cached_qstack, "dashboard", "data", "--offline"],
+            cwd=self.repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(not_installed.returncode, 1)
+        self.assertIn("claude plugin install qstack-dashboard@qstack", not_installed.stderr)
+
+        # Now install optional `qstack-dashboard` into Claude plugin cache.
+        dash_cache = os.path.join(self.home, ".claude", "plugins", "cache", "qstack", "qstack-dashboard", "0.9.2")
+        shutil.copytree(DASHBOARD_PLUGIN_ROOT, dash_cache, ignore=shutil.ignore_patterns("__pycache__"))
+
+        proxied = subprocess.run(
+            [sys.executable, "-I", cached_qstack, "dashboard", "data", "--offline"],
+            cwd=self.repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proxied.returncode, 0, proxied.stderr)
+        self.assertEqual(json.loads(proxied.stdout)["project"]["title"], "Demo Project Progress")
+
+        # Standalone `bin/qstack-dashboard` from companion plugin cache resolves core `qstack` automatically.
+        standalone = subprocess.run(
+            [sys.executable, "-I", os.path.join(dash_cache, "bin", "qstack-dashboard"), "data", "--offline"],
+            cwd=self.repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(standalone.returncode, 0, standalone.stderr)
+        self.assertEqual(json.loads(standalone.stdout)["project"]["title"], "Demo Project Progress")
+
+    def test_doctor_skips_dashboard_when_unconfigured_and_uninstalled(self):
+        bare_repo = os.path.join(self.tmp.name, "bare-repo")
+        os.makedirs(bare_repo)
+        self._git("init", "-q", "-b", "main", cwd=bare_repo)
+        self._git("remote", "add", "origin", "git@github.com:acme/bare.git", cwd=bare_repo)
+        init_res = run_cli(["init"], bare_repo, self.home)
+        self.assertEqual(init_res.returncode, 0, init_res.stderr)
+        with open(os.path.join(bare_repo, ".claude", "qstack.json"), encoding="utf-8") as fh:
+            starter = json.load(fh)
+        self.assertNotIn("dashboard", starter)
+
+        doc = run_cli(["doctor"], bare_repo, self.home, extra_env={"QSTACK_DASHBOARD_DIR": ""})
+        self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+        self.assertNotIn("dashboard.outputPath", doc.stdout)
 
 
 if __name__ == "__main__":

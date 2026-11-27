@@ -10,6 +10,7 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 
 from lib.common import git, parse_positive_int, read_json, run_cmd, utc_now_iso, write_atomic
@@ -44,6 +45,25 @@ def _active_file(base_dir):
     return os.path.join(base_dir, "active.txt")
 
 
+def _active_map_file(base_dir):
+    return os.path.join(base_dir, "active-by-worktree.json")
+
+
+def _worktree_key(path):
+    return os.path.realpath(path) if path else ""
+
+
+def _read_active_map(base_dir):
+    path = _active_map_file(base_dir)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        data = read_json(path)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def _run_path(base_dir, run_id):
     if not run_id or "/" in run_id or "\\" in run_id or ".." in run_id:
         raise ValueError(f"invalid --run id {run_id!r}")
@@ -70,16 +90,28 @@ def _save_run(base_dir, run_data, set_active=None):
     path = _run_path(base_dir, run_data["id"])
     write_atomic(path, json.dumps(run_data, indent=2, ensure_ascii=False) + "\n")
     active_path = _active_file(base_dir)
+    wt_key = _worktree_key(run_data.get("worktree"))
+    active_map = _read_active_map(base_dir)
+    map_changed = False
     if set_active is True:
         write_atomic(active_path, run_data["id"] + "\n")
-    elif set_active is False and os.path.isfile(active_path):
-        try:
-            with open(active_path, encoding="utf-8") as fh:
-                cur = fh.read().strip()
-            if cur == run_data["id"]:
-                os.unlink(active_path)
-        except OSError:
-            pass
+        if wt_key and active_map.get(wt_key) != run_data["id"]:
+            active_map[wt_key] = run_data["id"]
+            map_changed = True
+    elif set_active is False:
+        if os.path.isfile(active_path):
+            try:
+                with open(active_path, encoding="utf-8") as fh:
+                    cur = fh.read().strip()
+                if cur == run_data["id"]:
+                    os.unlink(active_path)
+            except OSError:
+                pass
+        if wt_key and active_map.get(wt_key) == run_data["id"]:
+            del active_map[wt_key]
+            map_changed = True
+    if map_changed:
+        write_atomic(_active_map_file(base_dir), json.dumps(active_map, indent=2, ensure_ascii=False) + "\n")
     return path
 
 
@@ -101,7 +133,7 @@ def _list_runs(base_dir):
     return out
 
 
-def load_run(cfg, run_id=None, required=True):
+def load_run(cfg, run_id=None, required=True, same_worktree_only=False):
     """Load an explicit or active autopilot run manifest. Returns `(data, path)` or `(None, None)`."""
     base_dir = resolve_autopilot_dir(cfg)
     if not base_dir:
@@ -114,6 +146,28 @@ def load_run(cfg, run_id=None, required=True):
         if not os.path.isfile(path):
             raise RuntimeError(f"autopilot run '{run_id}' not found")
         return read_json(path), path
+
+    cur_wt = _worktree_key(cfg.checkout or cfg.cwd)
+    active_map = _read_active_map(base_dir)
+    if cur_wt and cur_wt in active_map:
+        mapped_id = str(active_map[cur_wt] or "").strip()
+        if mapped_id:
+            path = _run_path(base_dir, mapped_id)
+            if os.path.isfile(path):
+                return read_json(path), path
+
+    if same_worktree_only:
+        runs = _list_runs(base_dir)
+        matching = [
+            item for item in runs
+            if _worktree_key(item[0].get("worktree")) == cur_wt
+            and item[0].get("status") in ("running", "paused", "parked")
+        ]
+        if matching:
+            return matching[-1]
+        if required:
+            raise RuntimeError("no active autopilot run found for this worktree")
+        return None, None
 
     active_path = _active_file(base_dir)
     if os.path.isfile(active_path):
@@ -137,12 +191,55 @@ def load_run(cfg, run_id=None, required=True):
     return None, None
 
 
-def _elapsed_minutes(started_iso, now_dt=None):
-    start_dt = parse_iso_utc(started_iso)
+def _elapsed_minutes(run_data_or_iso, now_dt=None):
+    """Compute active elapsed minutes, excluding recorded paused/parked durations."""
+    now = now_dt or datetime.datetime.now(datetime.timezone.utc)
+    if isinstance(run_data_or_iso, dict):
+        start_dt = parse_iso_utc(run_data_or_iso.get("startedAt"))
+        if start_dt is None:
+            return 0.0
+        paused_s = float(run_data_or_iso.get("pausedSeconds") or 0.0)
+        status = run_data_or_iso.get("status")
+        if status in ("paused", "parked") and run_data_or_iso.get("pausedAt"):
+            end_dt = parse_iso_utc(run_data_or_iso.get("pausedAt")) or now
+        elif status in ("completed", "aborted") and run_data_or_iso.get("endedAt"):
+            end_dt = parse_iso_utc(run_data_or_iso.get("endedAt")) or now
+        else:
+            end_dt = now
+        return max(0.0, ((end_dt - start_dt).total_seconds() - paused_s) / 60.0)
+
+    start_dt = parse_iso_utc(run_data_or_iso)
     if start_dt is None:
         return 0.0
-    now = now_dt or datetime.datetime.now(datetime.timezone.utc)
     return max(0.0, (now - start_dt).total_seconds() / 60.0)
+
+
+def _run_predicate_cmd(cmd_str, cwd):
+    """Deterministically execute a registered `--predicate-cmd` before accepting predicate completion."""
+    try:
+        proc = subprocess.run(
+            cmd_str,
+            shell=True,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+        )
+        rc = proc.returncode
+        snippet = ((proc.stderr or proc.stdout or "").strip().splitlines() or [""])[0][:200]
+    except OSError as err:
+        rc = 127
+        snippet = str(err)[:200]
+    return rc == 0, rc, snippet
+
+
+def _trusted_merge_policy_summary(cfg):
+    """Compute merge policy summary from trusted team baseline, failing closed on unreadable baseline."""
+    try:
+        trusted_data, _src = load_trusted_team_config(cfg, fetch=False)
+        return _merge_policy_summary(cfg, merge_cfg=trusted_data.get("merge") or {})
+    except RuntimeError as err:
+        return "merge-ready-only", [f"could not load trusted merge policy: {err}"]
 
 
 def _merge_policy_summary(cfg, merge_cfg=None):
@@ -235,12 +332,14 @@ def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
                 required=req_evidence,
                 base_ref=base_ref,
                 allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)),
+                verified_kinds=merge_cfg.get("requireVerifiedKinds") or [],
             )
             if not ev_res["ok"]:
                 unmet = [
                     *ev_res["missing"],
                     *(f"{k}=fail" for k in ev_res["failed"]),
                     *(f"{k}=dirty" for k in ev_res.get("dirty") or []),
+                    *(f"{k}=unverified" for k in ev_res.get("unverified") or []),
                 ]
                 reasons.append(f"missing/failed required evidence for {head[:12]}: {', '.join(unmet)}")
 
@@ -469,10 +568,10 @@ def cmd_autopilot(cfg, args):
             if not goal or not predicate:
                 raise ValueError("--goal and --predicate must be non-empty")
 
-            existing, _ = load_run(cfg, required=False)
+            existing, _ = load_run(cfg, required=False, same_worktree_only=True)
             if existing and existing.get("status") == "running" and not ns.force:
                 raise RuntimeError(
-                    f"autopilot run '{existing['id']}' is already running (branch: {existing.get('branch')}); "
+                    f"autopilot run '{existing['id']}' is already running in this worktree (branch: {existing.get('branch')}); "
                     "use `qstack autopilot status`, `pause`, `finish`, or pass --force"
                 )
 
@@ -511,7 +610,7 @@ def cmd_autopilot(cfg, args):
                 ts=now,
             )
 
-            merge_policy, policy_reasons = _merge_policy_summary(cfg)
+            merge_policy, policy_reasons = _trusted_merge_policy_summary(cfg)
             run_data = {
                 "id": run_id,
                 "mode": ns.mode,
@@ -528,6 +627,8 @@ def cmd_autopilot(cfg, args):
                 "startedAt": now,
                 "updatedAt": now,
                 "endedAt": None,
+                "pausedAt": None,
+                "pausedSeconds": 0.0,
                 "limits": {
                     "maxIterations": max_iter,
                     "maxStagnant": max_stag,
@@ -579,18 +680,33 @@ def cmd_autopilot(cfg, args):
             head, _snap_lines, snap_digest = compute_tree_snapshot(target_dir, exclude_paths=_own_artifacts(run_data))
             tree_changed = (head != run_data.get("lastHead")) or (snap_digest != run_data.get("lastSnapshotHash"))
             now = utc_now_iso()
-            elapsed = _elapsed_minutes(run_data["startedAt"])
+            elapsed = _elapsed_minutes(run_data)
 
             counters = run_data["counters"]
             limits = run_data["limits"]
             counters["iterations"] += 1
             iter_n = counters["iterations"]
-            predicate_met = bool(ns.predicate_met or ns.outcome == "verified")
+            claimed_met = bool(ns.predicate_met or ns.outcome == "verified")
+            predicate_cmd_check = None
+            predicate_met = claimed_met
+            if claimed_met and run_data.get("predicateCmd"):
+                cmd_ok, cmd_rc, cmd_snip = _run_predicate_cmd(run_data["predicateCmd"], target_dir)
+                predicate_cmd_check = {
+                    "command": run_data["predicateCmd"],
+                    "passed": cmd_ok,
+                    "exitCode": cmd_rc,
+                    "output": cmd_snip,
+                }
+                if not cmd_ok:
+                    predicate_met = False
 
             if predicate_met:
                 counters["kept"] += 1
                 counters["stagnantStreak"] = 0
                 stagnant_this = False
+            elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
+                counters["stagnantStreak"] += 1
+                stagnant_this = True
             elif ns.outcome == "advanced":
                 counters["kept"] += 1
                 if tree_changed:
@@ -614,26 +730,44 @@ def cmd_autopilot(cfg, args):
                 action = "park"
                 breaker_reason = f"blocked: {ns.summary.strip()}"
                 run_data["status"] = "parked"
+                run_data["pausedAt"] = now
                 run_data["stopReason"] = breaker_reason
             elif elapsed >= limits["budgetMinutes"]:
                 action = "stop_budget"
                 breaker_reason = f"wall-clock budget reached ({elapsed:.1f}m >= {limits['budgetMinutes']}m)"
                 run_data["status"] = "parked"
+                run_data["pausedAt"] = now
                 run_data["stopReason"] = breaker_reason
             elif counters["iterations"] >= limits["maxIterations"]:
                 action = "stop_iterations"
                 breaker_reason = f"max iterations reached ({counters['iterations']}/{limits['maxIterations']})"
                 run_data["status"] = "parked"
+                run_data["pausedAt"] = now
                 run_data["stopReason"] = breaker_reason
             elif counters["stagnantStreak"] >= limits["maxStagnant"]:
                 action = "stop_stagnant"
                 breaker_reason = f"stagnant for {counters['stagnantStreak']} consecutive iterations (no measurable progress)"
                 run_data["status"] = "parked"
+                run_data["pausedAt"] = now
                 run_data["stopReason"] = breaker_reason
+            elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
+                action = "predicate_failed"
+                snip = f": {predicate_cmd_check['output']}" if predicate_cmd_check["output"] else ""
+                breaker_reason = (
+                    f"predicate command failed (exit {predicate_cmd_check['exitCode']}): "
+                    f"{predicate_cmd_check['command']}{snip}"
+                )
 
             phase = ns.phase.strip() if ns.phase else f"iter-{iter_n}"
             why = ns.why.strip() if ns.why else ns.summary.strip()
-            trail_result = "predicate-met" if predicate_met else (f"{ns.outcome} ({action})" if action != "continue" else ns.outcome)
+            if predicate_met:
+                trail_result = "predicate-met"
+            elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
+                trail_result = f"predicate-cmd-failed (exit {predicate_cmd_check['exitCode']})"
+            elif action != "continue":
+                trail_result = f"{ns.outcome} ({action})"
+            else:
+                trail_result = ns.outcome
             append_trail_row(
                 run_data["trailPath"],
                 phase=phase,
@@ -647,7 +781,7 @@ def cmd_autopilot(cfg, args):
             run_data["lastHead"] = head
             run_data["lastSnapshotHash"] = snap_digest
             run_data["updatedAt"] = now
-            run_data["history"].append({
+            hist_entry = {
                 "n": iter_n,
                 "ts": now,
                 "phase": phase,
@@ -659,7 +793,10 @@ def cmd_autopilot(cfg, args):
                 "head": head,
                 "evidence": ns.evidence.strip(),
                 "summary": ns.summary.strip(),
-            })
+            }
+            if predicate_cmd_check is not None:
+                hist_entry["predicateCmdCheck"] = predicate_cmd_check
+            run_data["history"].append(hist_entry)
             _save_run(base_dir, run_data, set_active=True)
 
             emit_event(cfg, "autopilot.tick", {
@@ -684,6 +821,7 @@ def cmd_autopilot(cfg, args):
                 "action": action,
                 "reason": breaker_reason,
                 "treeChanged": tree_changed,
+                "predicateCmdCheck": predicate_cmd_check,
                 "elapsedMinutes": round(elapsed, 2),
                 "remainingIterations": max(0, limits["maxIterations"] - counters["iterations"]),
                 "remainingMinutes": round(max(0.0, limits["budgetMinutes"] - elapsed), 2),
@@ -700,7 +838,8 @@ def cmd_autopilot(cfg, args):
                     f"=> {action}"
                 )
                 if breaker_reason:
-                    print(f"  Parked: {breaker_reason}")
+                    label = "Predicate failed" if action == "predicate_failed" else "Parked"
+                    print(f"  {label}: {breaker_reason}")
             return 0 if action in ("continue", "ready_to_finish") else 1
 
         if ns.subcmd == "status":
@@ -726,8 +865,8 @@ def cmd_autopilot(cfg, args):
                 else:
                     print("(no active autopilot run)")
                 return 0
-            elapsed = _elapsed_minutes(run_data["startedAt"])
-            merge_policy, policy_reasons = _merge_policy_summary(cfg)
+            elapsed = _elapsed_minutes(run_data)
+            merge_policy, policy_reasons = _trusted_merge_policy_summary(cfg)
             rows, _ = read_trail_rows(run_data["trailPath"])
             recent = [{k: v for k, v in r.items() if k != "_line"} for r in rows[-5:]]
             payload = {
@@ -775,6 +914,8 @@ def cmd_autopilot(cfg, args):
             now = utc_now_iso()
             run_data["status"] = "paused"
             run_data["updatedAt"] = now
+            if not run_data.get("pausedAt"):
+                run_data["pausedAt"] = now
             run_data["stopReason"] = ns.reason.strip()
             run_data["lastHead"] = head
             run_data["lastSnapshotHash"] = snap_digest
@@ -846,6 +987,12 @@ def cmd_autopilot(cfg, args):
                 ts=now,
             )
 
+            if run_data.get("pausedAt"):
+                paused_dt = parse_iso_utc(run_data["pausedAt"])
+                now_dt = parse_iso_utc(now)
+                if paused_dt is not None and now_dt is not None and now_dt > paused_dt:
+                    run_data["pausedSeconds"] = float(run_data.get("pausedSeconds") or 0.0) + (now_dt - paused_dt).total_seconds()
+            run_data["pausedAt"] = None
             run_data["status"] = "running"
             run_data["stopReason"] = None
             run_data["updatedAt"] = now

@@ -6,8 +6,10 @@ import os
 import re
 import sys
 
+from lib.adapters import QSTACK_VERSION_RE, get_plugin_version, is_qstack_antigravity_wrapper
 from lib.board import sprint_name
 from lib.common import PLUGIN_ROOT, TEAM_FILE, on_path, run_cmd
+from lib.dashboard_proxy import is_dashboard_installed, resolve_dashboard_root
 from lib.evidence import KIND_RE
 from lib.reviewers import (
     HOST_RUNTIMES,
@@ -248,6 +250,14 @@ def cmd_doctor(cfg, args):
             add("FAIL", f"merge.requireEvidence = {req_evidence!r}: must be a list of evidence kind strings (e.g. review, test)")
         elif req_evidence:
             add("OK", f"merge.requireEvidence = {', '.join(req_evidence)}")
+    req_verified = data["merge"].get("requireVerifiedKinds")
+    if req_verified is not None:
+        if not isinstance(req_verified, list) or any(
+            not isinstance(k, str) or not KIND_RE.fullmatch(k.strip()) for k in req_verified
+        ):
+            add("FAIL", f"merge.requireVerifiedKinds = {req_verified!r}: must be a list of evidence kind strings (e.g. test, build)")
+        elif req_verified:
+            add("OK", f"merge.requireVerifiedKinds = {', '.join(req_verified)}")
     carry_review = data["merge"].get("carryReviewOnPatchId", True)
     if not isinstance(carry_review, bool):
         add("FAIL", f"merge.carryReviewOnPatchId = {carry_review!r}: must be a boolean")
@@ -272,33 +282,34 @@ def cmd_doctor(cfg, args):
         add("FAIL", f"pace.autopilot = {ap_cfg!r}: must be an object")
 
     dash_cfg = data.get("dashboard")
-    if isinstance(dash_cfg, dict):
-        if not isinstance(dash_cfg.get("enabled", True), bool):
-            add("FAIL", f"dashboard.enabled = {dash_cfg.get('enabled')!r}: must be a boolean")
-        port_val = dash_cfg.get("defaultPort", 4173)
-        if isinstance(port_val, bool) or not isinstance(port_val, int) or not (port_val == 0 or 1024 <= port_val <= 65535):
-            add("FAIL", f"dashboard.defaultPort = {port_val!r}: must be 0 or an integer between 1024 and 65535")
-        for key in ("statsDays", "issueLimit", "closedIssueLimit"):
-            val = dash_cfg.get(key)
-            if isinstance(val, bool) or not isinstance(val, int) or val < 1:
-                add("FAIL", f"dashboard.{key} = {val!r}: must be an integer >= 1")
-        out_path = dash_cfg.get("outputPath")
-        if out_path is not None:
-            if not isinstance(out_path, str) or not out_path.strip():
-                add("FAIL", f"dashboard.outputPath = {out_path!r}: must be a non-empty relative path or null")
-            else:
-                norm_out = os.path.normpath(out_path.strip())
-                if os.path.isabs(out_path.strip()) or norm_out == ".." or norm_out.startswith(".." + os.sep):
-                    add("FAIL", f"dashboard.outputPath = {out_path!r}: must stay inside the repository")
+    if getattr(cfg, "has_dashboard_config", False) or is_dashboard_installed(allow_dev_checkout=False):
+        if isinstance(dash_cfg, dict):
+            if not isinstance(dash_cfg.get("enabled", True), bool):
+                add("FAIL", f"dashboard.enabled = {dash_cfg.get('enabled')!r}: must be a boolean")
+            port_val = dash_cfg.get("defaultPort", 4173)
+            if isinstance(port_val, bool) or not isinstance(port_val, int) or not (port_val == 0 or 1024 <= port_val <= 65535):
+                add("FAIL", f"dashboard.defaultPort = {port_val!r}: must be 0 or an integer between 1024 and 65535")
+            for key in ("statsDays", "issueLimit", "closedIssueLimit"):
+                val = dash_cfg.get(key)
+                if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+                    add("FAIL", f"dashboard.{key} = {val!r}: must be an integer >= 1")
+            out_path = dash_cfg.get("outputPath")
+            if out_path is not None:
+                if not isinstance(out_path, str) or not out_path.strip():
+                    add("FAIL", f"dashboard.outputPath = {out_path!r}: must be a non-empty relative path or null")
                 else:
-                    add("OK", f"dashboard.outputPath = {out_path.strip()}")
-        check_path("dashboard.roadmapFile", dash_cfg.get("roadmapFile"), want_dir=False)
-        sections = dash_cfg.get("sections")
-        valid_sections = {"overview", "timeline", "board", "specs", "workspace", "metrics"}
-        if not isinstance(sections, list) or not sections or any(s not in valid_sections for s in sections):
-            add("FAIL", f"dashboard.sections = {sections!r}: must be a non-empty subset of {sorted(valid_sections)}")
-    elif dash_cfg is not None:
-        add("FAIL", f"dashboard = {dash_cfg!r}: must be an object")
+                    norm_out = os.path.normpath(out_path.strip())
+                    if os.path.isabs(out_path.strip()) or norm_out == ".." or norm_out.startswith(".." + os.sep):
+                        add("FAIL", f"dashboard.outputPath = {out_path!r}: must stay inside the repository")
+                    else:
+                        add("OK", f"dashboard.outputPath = {out_path.strip()}")
+            check_path("dashboard.roadmapFile", dash_cfg.get("roadmapFile"), want_dir=False)
+            sections = dash_cfg.get("sections")
+            valid_sections = {"overview", "timeline", "board", "specs", "workspace", "metrics"}
+            if not isinstance(sections, list) or not sections or any(s not in valid_sections for s in sections):
+                add("FAIL", f"dashboard.sections = {sections!r}: must be a non-empty subset of {sorted(valid_sections)}")
+        elif dash_cfg is not None:
+            add("FAIL", f"dashboard = {dash_cfg!r}: must be an object")
 
     if cfg.main_checkout:
         wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=cfg.main_checkout)
@@ -311,6 +322,36 @@ def cmd_doctor(cfg, args):
                 other_n = len(non_main) - desktop_n
                 hint = "; run `qstack worktree sweep` to inspect removable ones" if other_n else ""
                 add("OK", f"worktrees: {other_n} qstack/manual, {desktop_n} Desktop App{hint}")
+
+    agents_skills_dir = os.path.join(cfg.checkout or "", ".agents", "skills") if cfg.checkout else None
+    if agents_skills_dir and os.path.isdir(agents_skills_dir):
+        core_ver = get_plugin_version(PLUGIN_ROOT)
+        dash_root, _ = resolve_dashboard_root(allow_dev_checkout=True)
+        dash_ver = get_plugin_version(dash_root) if dash_root else core_ver
+        stale_wrappers = []
+        for sname in sorted(os.listdir(agents_skills_dir)):
+            wfile = os.path.join(agents_skills_dir, sname, "SKILL.md")
+            if not os.path.isfile(wfile):
+                continue
+            try:
+                with open(wfile, encoding="utf-8", errors="replace") as fh:
+                    wtext = fh.read()
+            except OSError:
+                continue
+            if not is_qstack_antigravity_wrapper(wtext):
+                continue
+            expected_ver = dash_ver if sname == "dashboard" else core_ver
+            vm = QSTACK_VERSION_RE.search(wtext)
+            actual_ver = vm.group(1) if vm else "unversioned"
+            if actual_ver != expected_ver:
+                stale_wrappers.append(f"{sname} ({actual_ver} != {expected_ver})")
+        if stale_wrappers:
+            preview = ", ".join(stale_wrappers[:5]) + ("..." if len(stale_wrappers) > 5 else "")
+            add(
+                "WARN",
+                f".agents/skills/ has {len(stale_wrappers)} stale qstack wrapper(s): {preview}; "
+                "run `qstack sync-antigravity` to refresh",
+            )
 
     for level, text in results:
         print(f"{level:5} {text}")

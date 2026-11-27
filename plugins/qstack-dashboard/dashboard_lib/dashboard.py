@@ -19,8 +19,8 @@ import urllib.parse
 import webbrowser
 
 from lib.common import write_atomic
-from lib.dashboard_data import collect_project_snapshot
-from lib.dashboard_ui import build_csp_header, render_dashboard_html
+from dashboard_lib.dashboard_data import collect_project_snapshot
+from dashboard_lib.dashboard_ui import build_csp_header, render_dashboard_html
 from lib.events import emit_event
 from lib.worktree import apply_worktree_sweep, scan_worktrees
 

@@ -13,7 +13,7 @@ Usage (run from any checkout or worktree of the project):
                                 the always-on rules a SessionStart hook injects
   qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]
                                 install a ~/.local/bin/qstack shim and wire Codex SessionStart hook
-  qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--no-shim] [--no-hooks] [--dry-run]
+  qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--with-dashboard|--without-dashboard] [--no-shim] [--no-hooks] [--dry-run]
                                 generate live Antigravity skill wrappers and wire .agents/hooks.json
   qstack upgrade [--check] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]
                                 check/update qstack plugins across Claude, Codex, shim, and Antigravity
@@ -37,8 +37,8 @@ Usage (run from any checkout or worktree of the project):
   qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
                                 summarize workflow events and arena/swarm trials
   qstack dashboard [serve|build|data] [...]
-                                project-scoped progress dashboard (local live server, static
-                                single-file HTML export, or JSON snapshot)
+                                optional project-scoped progress dashboard proxy (requires the
+                                optional `qstack-dashboard` companion plugin)
   qstack board-sync [--issue <N>] [--pr <M>]
                                 add issue/PR to the project board, set Status, ensure and set the
                                 active Sprint (triple-guarded against partial GraphQL responses)
@@ -85,7 +85,7 @@ from lib.config import (  # noqa: E402
     cmd_sources,
     cmd_worker_rules,
 )
-from lib.dashboard import cmd_dashboard  # noqa: E402
+from lib.dashboard_proxy import cmd_dashboard  # noqa: E402
 from lib.doctor import cmd_doctor  # noqa: E402
 from lib.events import cmd_stats  # noqa: E402
 from lib.evidence import cmd_evidence, cmd_verify  # noqa: E402

@@ -73,6 +73,42 @@ def extract_markdown_section(body, heading):
     return rest[:end_match.start()] if end_match else rest
 
 
+def _html_comment_spans(text):
+    return [m.span() for m in re.finditer(r"(?s)<!--.*?-->", text or "")]
+
+
+def _pos_in_spans(pos, spans):
+    return any(start <= pos < end for start, end in spans)
+
+
+def replace_ci_line_in_section(body, heading, ci_prefix, replacement_line):
+    """Replace the first non-commented `ci_prefix` line strictly inside the visible `heading` section."""
+    text = body or ""
+    comments = _html_comment_spans(text)
+    head_pat = re.compile(r"(?m)^" + re.escape(heading) + r"[ \t]*$")
+    head_match = next((m for m in head_pat.finditer(text) if not _pos_in_spans(m.start(), comments)), None)
+    if head_match is None:
+        return text, 0
+
+    stripped = heading.lstrip("#")
+    level = len(heading) - len(stripped)
+    if level <= 0:
+        level = 2
+
+    sec_start = head_match.end()
+    next_head_pat = re.compile(rf"(?m)^#{{1,{level}}}\s+")
+    end_match = next((m for m in next_head_pat.finditer(text, sec_start) if not _pos_in_spans(m.start(), comments)), None)
+    sec_end = end_match.start() if end_match else len(text)
+
+    ci_pat = re.compile(r"(?m)^" + re.escape(ci_prefix) + r".*$")
+    ci_match = next((m for m in ci_pat.finditer(text, sec_start, sec_end) if not _pos_in_spans(m.start(), comments)), None)
+    if ci_match is None:
+        return text, 0
+
+    new_body = text[:ci_match.start()] + replacement_line + text[ci_match.end():]
+    return new_body, 1
+
+
 def statement_is_populated(section_text, prefix):
     """True when `prefix` appears in section_text with a non-empty, non-placeholder value."""
     match = re.search(r"(?m)^" + re.escape(prefix) + r"(.*)$", section_text or "")
@@ -101,7 +137,10 @@ def cmd_merge_watch(cfg, args):
         or (flags - allowed_flags)
         or len(args) != len(flags) + 1
         or ("--cleanup-worktree" in flags and "--no-cleanup-worktree" in flags)
+        or ("--unattended" in flags and "--approved" in flags)
     ):
+        if "--unattended" in flags and "--approved" in flags:
+            print("qstack: --unattended cannot be combined with --approved", file=sys.stderr)
         print(
             "usage: qstack merge-watch <pr-number> [--no-merge] [--approved] [--unattended] [--cleanup-worktree|--no-cleanup-worktree]",
             file=sys.stderr,
@@ -138,13 +177,15 @@ def cmd_merge_watch(cfg, args):
 
     merge_cfg = trusted_data["merge"]
     anchor = merge_cfg.get("anchorCheck")
+    repo_slug = (trusted_data.get("repo") or {}).get("slug") or (cfg.data.get("repo") or {}).get("slug")
+    repo_args = ["--repo", repo_slug] if repo_slug else []
 
     # 1. A conflicting PR dispatches no pull_request workflow, so only webhook checks would ever
     #    show and it would look green. Refuse before watching. Also pin headRefOid so a concurrent
     #    push after checks start cannot sneak an unverified commit into the merge.
     view = None
     for _ in range(10):
-        view = gh_json(["pr", "view", n, "--json", "mergeable,mergeStateStatus,state,headRefOid,headRefName"])
+        view = gh_json(["pr", "view", *repo_args, n, "--json", "mergeable,mergeStateStatus,state,headRefOid,headRefName"])
         if view is None:
             why = "could not read the PR (gh failed; check `gh auth status`)"
             print(f"NOT MERGED - {why}")
@@ -178,7 +219,7 @@ def cmd_merge_watch(cfg, args):
         return 1
 
     def checks():
-        return gh_json(["pr", "checks", n, "--json", "name,bucket,link"]) or []
+        return gh_json(["pr", "checks", *repo_args, n, "--json", "name,bucket,link"]) or []
 
     def registered(current):
         return any(c.get("name") == anchor for c in current) if anchor else bool(current)
@@ -195,7 +236,7 @@ def cmd_merge_watch(cfg, args):
     # 3. Block until the checks settle. The watch's exit code is not a gate (it exits 0 with a
     #    cancelled check); re-watch while anything is pending, since a check can register late.
     for _ in range(3):
-        subprocess.run(["gh", "pr", "checks", n, "--watch", "--interval", "60"], capture_output=True)
+        subprocess.run(["gh", "pr", "checks", *repo_args, n, "--watch", "--interval", "60"], capture_output=True)
         snooze(60)
         current = checks()
         if not any(c.get("bucket") == "pending" for c in current):
@@ -219,7 +260,7 @@ def cmd_merge_watch(cfg, args):
 
     # 4b. Re-verify head SHA did not move while watching checks (catches concurrent pushes before
     #     editing any self-approval body or attempting the merge).
-    latest_head = ((gh_json(["pr", "view", n, "--json", "headRefOid"]) or {}).get("headRefOid") or "").strip()
+    latest_head = ((gh_json(["pr", "view", *repo_args, n, "--json", "headRefOid"]) or {}).get("headRefOid") or "").strip()
     if not latest_head:
         why = "could not re-verify the PR's head commit SHA after checks settled"
         print(f"NOT MERGED - {why}")
@@ -249,18 +290,20 @@ def cmd_merge_watch(cfg, args):
             sha=head_oid,
             required=req_evidence,
             allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)),
+            verified_kinds=merge_cfg.get("requireVerifiedKinds") or [],
         )
         if not ev_res["ok"]:
             unmet = [
                 *ev_res["missing"],
                 *(f"{k}=fail" for k in ev_res["failed"]),
                 *(f"{k}=dirty" for k in ev_res.get("dirty") or []),
+                *(f"{k}=unverified" for k in ev_res.get("unverified") or []),
             ]
             reasons.append(
                 f"missing required evidence for {head_oid[:12]}: {', '.join(unmet)} "
                 "(record cleanly with 'qstack verify' or 'qstack evidence record')"
             )
-    paths = pr_paths(cfg, n, repo_slug=trusted_data["repo"].get("slug"))
+    paths = pr_paths(cfg, n, repo_slug=repo_slug)
     if not paths:
         reasons.append("the PR's changed files could not be listed, so the hold check did not run")
     else:
@@ -280,7 +323,7 @@ def cmd_merge_watch(cfg, args):
             f"it touches high-risk paths ({', '.join(high_risk)}) and merge.selfApproval is not configured"
         )
     elif record and (high_risk or not reasons):
-        body = (gh_json(["pr", "view", n, "--json", "body"]) or {}).get("body") or ""
+        body = (gh_json(["pr", "view", *repo_args, n, "--json", "body"]) or {}).get("body") or ""
         section = extract_markdown_section(body, record["heading"])
         if high_risk and section is None:
             reasons.append(
@@ -299,7 +342,7 @@ def cmd_merge_watch(cfg, args):
     # 6. A self-approval record gets its CI line before the merge; one that cannot be completed refuses.
     if record and section is not None:
         line = f"{record['ciLinePrefix']} every check pass or skipping ({tally}), read from `gh pr checks` before the merge."
-        new_body, count = re.subn(r"(?m)^" + re.escape(record["ciLinePrefix"]) + r".*$", lambda _m: line, body, count=1)
+        new_body, count = replace_ci_line_in_section(body, record["heading"], record["ciLinePrefix"], line)
         if count != 1:
             why = f"the self-approval record has no '{record['ciLinePrefix']}' line to fill in"
             print(f"NOT MERGED - {why}")
@@ -310,7 +353,7 @@ def cmd_merge_watch(cfg, args):
             with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as fh:
                 tmp_path = fh.name
                 fh.write(new_body)
-            edited = subprocess.run(["gh", "pr", "edit", n, "--body-file", tmp_path], capture_output=True, text=True)
+            edited = subprocess.run(["gh", "pr", "edit", *repo_args, n, "--body-file", tmp_path], capture_output=True, text=True)
         finally:
             if tmp_path and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
@@ -323,11 +366,11 @@ def cmd_merge_watch(cfg, args):
     # 7. Merge. Never --auto: without required status checks on the target branch it merges at once with checks pending.
     #    Pin --match-head-commit so a concurrent push between check verification and merge is rejected atomically by GitHub.
     merged = subprocess.run(
-        ["gh", "pr", "merge", n, f"--{merge_cfg['method']}", "--delete-branch", "--match-head-commit", head_oid],
+        ["gh", "pr", "merge", *repo_args, n, f"--{merge_cfg['method']}", "--delete-branch", "--match-head-commit", head_oid],
         capture_output=True,
         text=True,
     )
-    after = gh_json(["pr", "view", n, "--json", "state,mergeCommit"]) or {}
+    after = gh_json(["pr", "view", *repo_args, n, "--json", "state,mergeCommit"]) or {}
     if after.get("state") == "MERGED":
         merge_sha = (after.get("mergeCommit") or {}).get("oid", "")
         print(f"MERGED {merge_sha} ({tally})")

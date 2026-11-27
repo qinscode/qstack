@@ -6,7 +6,7 @@ allowed-tools: Bash(python3 *), Bash(git *), Bash(gh *)
 
 # dashboard
 
-`qstack dashboard` renders a self-contained, project-following management progress page backed by `.claude/qstack.json` (plus local git/worktree/spec/autopilot/evidence/events state and live GitHub Issues, PRs, and Projects v2 data via `gh`).
+`qstack-dashboard` (optional companion plugin for `qstack`, also accessible via `qstack dashboard` when installed) renders a self-contained, project-following management progress page backed by `.claude/qstack.json` (plus local git/worktree/spec/autopilot/evidence/events state and live GitHub Issues, PRs, and Projects v2 data via `gh`).
 
 ## Modes
 
@@ -15,9 +15,9 @@ allowed-tools: Bash(python3 *), Bash(git *), Bash(gh *)
 Starts a loopback-only (`127.0.0.1`) HTTP server scoped to the current repository with live refresh, static HTML export, and guarded `REMOVABLE` worktree sweep:
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard                 # default port from cfg.dashboard.defaultPort (4173)
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard serve --no-open --port 4173
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard serve --offline # local git/specs/roadmap/workspace only
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard"                 # default port from cfg.dashboard.defaultPort (4173)
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard" serve --no-open --port 4173
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard" serve --offline # local git/specs/roadmap/workspace only
 ```
 
 ### 2. Static single-file HTML export (`build`)
@@ -25,9 +25,9 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard serve --offline # local 
 Generates a zero-dependency single-file HTML snapshot that follows the project (defaults to `cfg.dashboard.outputPath`, i.e. `.work/dashboard.html`, or whatever path the project configures in `.claude/qstack.json`, such as `docs/progress.html`):
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard build
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard build --out docs/progress.html --open
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard build --offline --json
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard" build
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard" build --out docs/progress.html --open
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard" build --offline --json
 ```
 
 ### 3. Machine-readable snapshot (`data`)
@@ -35,8 +35,10 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard build --offline --json
 Prints the aggregated JSON snapshot (project metadata, summary roll-ups, tasks, PRs, specs, roadmap, Wayfinder maps, worktrees, autopilot runs, evidence, and metrics) to stdout:
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" dashboard data            # optional: --offline --fetch --days 30
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard" data            # optional: --offline --fetch --days 30
 ```
+
+> When `~/.local/bin/qstack` is on `PATH` and `qstack-dashboard` is installed, `qstack dashboard [serve|build|data]` proxies to the exact same implementation.
 
 ## Project-specific configuration (`.claude/qstack.json`)
 

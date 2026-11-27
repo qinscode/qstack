@@ -69,7 +69,7 @@ class MergeWatchTest(unittest.TestCase):
         self.assertIn("MERGED abc1234", out.stdout)
         self.assertEqual(
             self.merge_calls(),
-            [["pr", "merge", "42", "--merge", "--delete-branch", "--match-head-commit", "deadbeef1111"]],
+            [["pr", "merge", "--repo", "acme/widgets", "42", "--merge", "--delete-branch", "--match-head-commit", "deadbeef1111"]],
         )
         self.assertFalse(any("--auto" in c for c in self.calls()))
 
@@ -91,12 +91,13 @@ class MergeWatchTest(unittest.TestCase):
         self.assertIn("Head branch was modified", out.stdout)
         self.assertEqual(
             self.merge_calls(),
-            [["pr", "merge", "42", "--merge", "--delete-branch", "--match-head-commit", "aaaa1111"]],
+            [["pr", "merge", "--repo", "acme/widgets", "42", "--merge", "--delete-branch", "--match-head-commit", "aaaa1111"]],
         )
+        self.assertIn("--repo", self.merge_calls()[0])
 
     def test_squash_method(self):
         self.watch({"checks": GREEN}, team={"method": "squash"})
-        self.assertEqual(self.merge_calls()[0][3], "--squash")
+        self.assertIn("--squash", self.merge_calls()[0])
 
     def test_missing_anchor_refuses_even_when_everything_else_passed(self):
         out = self.watch({"checks": [{"name": "pages", "bucket": "pass", "link": "u"}]})
@@ -290,6 +291,41 @@ class MergeWatchTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("MERGED", out.stdout)
         self.assertEqual(len(self.merge_calls()), 1)
+
+    def test_merge_watch_passes_repo_flag_rejects_unattended_approved_and_scopes_self_approval_ci_line(self):
+        # 1. --unattended cannot be combined with --approved (usage error exit 2).
+        bad = self.watch({"checks": GREEN}, args=("--unattended", "--approved"))
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("--unattended cannot be combined with --approved", bad.stderr)
+
+        # 2. strictRepo=True verifies every `gh pr view/checks/edit/merge` passes `--repo acme/widgets`,
+        #    AND CI-line replacement updates ONLY the visible line inside `## High-risk self-approval`,
+        #    leaving an earlier HTML comment template untouched.
+        body = (
+            "## Summary\n"
+            "<!-- Template example:\n"
+            "- **CI result:** DO NOT TOUCH COMMENT\n"
+            "-->\n"
+            "- **CI result:** unrelated earlier section line\n\n"
+            "## High-risk self-approval\n"
+            "- **Trigger:** .github/workflows/ci.yml\n"
+            "<!-- - **CI result:** commented inside section -->\n"
+            "- **CI result:** pending\n"
+            "- **Author's statement:** Approved for CI workflow update.\n"
+        )
+        out = self.watch(
+            {"strictRepo": True, "repo": "acme/widgets", "checks": GREEN, "files": [".github/workflows/ci.yml"], "body": body},
+            team=HIGH_RISK_TEAM,
+        )
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("MERGED", out.stdout)
+        with open(self.scenario + ".body", encoding="utf-8") as fh:
+            edited = fh.read()
+        self.assertIn("- **CI result:** DO NOT TOUCH COMMENT", edited)
+        self.assertIn("- **CI result:** unrelated earlier section line", edited)
+        self.assertIn("<!-- - **CI result:** commented inside section -->", edited)
+        self.assertIn("- **CI result:** every check pass or skipping", edited)
+        self.assertNotIn("- **CI result:** pending", edited)
 
 
 class SprintNameTest(unittest.TestCase):

@@ -24,8 +24,9 @@ A switch that is off means that step is proposed to the developer and waits for 
   `rules/autonomy.md`, or run `qstack config` unless a step requires a field not listed above.
 - **Deterministic CLI first:** never hand-roll `gh pr merge`, `gh pr checks --watch`, or manual
   merge-safety guesses — always run `qstack hold-check <pr>` and `qstack merge-watch <pr>` (and
-  `qstack evidence record` when `requireEvidence` is set) so holds, evidence, and audit events are
-  enforced mechanically.
+  `qstack verify --kind test -- <cmd>` for tests/builds or `qstack evidence record` for peer
+  reviews when `requireEvidence` is set) so holds, evidence, and audit events are enforced
+  mechanically.
 
 ## Pace
 

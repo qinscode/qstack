@@ -449,6 +449,110 @@ class PostMergeCleanupTest(V090TestBase):
         self.assertEqual(agy_entry["status"], "KEEP")
         self.assertTrue(any("Antigravity" in r for r in agy_entry["reasons"]))
 
+    def test_verify_cwd_worktree_binding_require_verified_kinds_and_trusted_session_context(self):
+        # Update origin/main with requireEvidence + requireVerifiedKinds + tests.never + holdPaths.
+        self.write_json(os.path.join(self.repo, ".claude", "qstack.json"), {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "tests": {"never": [{"command": "pytest --full", "why": "CI runs full"}]},
+            "merge": {
+                "anchorCheck": "ci/anchor",
+                "agentMerge": "never",
+                "holdPaths": ["^infra/"],
+                "requireEvidence": ["test"],
+                "requireVerifiedKinds": ["test"],
+            },
+        })
+        git(self.repo, "add", ".claude/qstack.json")
+        git(self.repo, "commit", "-q", "-m", "chore: require verified test evidence and never agentMerge")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.write_json(os.path.join(self.repo, ".claude", "qstack.local.json"), {
+            "autonomy": {"mergeOnGreen": True, "unattendedMerge": True},
+        })
+
+        # Create a feature worktree with a different commit SHA and weakened `.claude/qstack.json`.
+        wt = os.path.join(self.repo, ".worktree", "55-verify-cwd")
+        git(self.repo, "worktree", "add", "--no-track", "-b", "55-verify-cwd", wt, "origin/main")
+        self.write_json(os.path.join(wt, ".claude", "qstack.json"), {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "tests": {"never": []},
+            "merge": {
+                "anchorCheck": "ci/anchor",
+                "agentMerge": "allowed",
+                "holdPaths": [],
+                "requireEvidence": [],
+                "requireVerifiedKinds": [],
+            },
+        })
+        with open(os.path.join(wt, "feature.txt"), "w", encoding="utf-8") as fh:
+            fh.write("ok\n")
+        git(wt, "add", ".claude/qstack.json", "feature.txt")
+        git(wt, "commit", "-q", "-m", "feat: branch commit with weakened config")
+        wt_sha = git(wt, "rev-parse", "HEAD")
+        main_sha = git(self.repo, "rev-parse", "HEAD")
+        self.assertNotEqual(wt_sha, main_sha)
+
+        # 1. `session-context` in the weakened worktree must STILL inline trusted origin/main rules!
+        ctx = run_qstack(["session-context"], cwd=wt, home=self.home)
+        self.assertEqual(ctx.returncode, 0, ctx.stderr)
+        self.assertIn("`agentMerge=never`", ctx.stdout)
+        self.assertIn("`^infra/`", ctx.stdout)
+        self.assertIn("`requireVerifiedKinds=test`", ctx.stdout)
+        self.assertIn("`pytest --full`", ctx.stdout)
+        self.assertIn("Trusted policy notice", ctx.stdout)
+        self.assertIn("On: none.", ctx.stdout)
+
+        # 2. Manual `evidence record --kind test` is rejected by `requireVerifiedKinds: ["test"]`
+        #    and by `evidence check --require-verified`.
+        rec = run_qstack(["evidence", "record", "--kind", "test", "--summary", "self-reported pass"], cwd=wt, home=self.home)
+        self.assertEqual(rec.returncode, 0, rec.stderr)
+        chk_manual = run_qstack(
+            ["evidence", "check", "--sha", wt_sha, "--require", "test", "--require-verified", "--json"],
+            cwd=wt,
+            home=self.home,
+        )
+        self.assertEqual(chk_manual.returncode, 1)
+        self.assertEqual(json.loads(chk_manual.stdout)["unverified"], ["test"])
+
+        # merge-watch (reading trusted origin/main policy) also rejects manual test evidence as test=unverified!
+        self.write_json(self.scenario, {
+            "repo": "acme/widgets",
+            "checks": [{"name": "ci/anchor", "bucket": "pass", "link": "u1"}],
+            "files": ["feature.txt"],
+            "view": {"headRefOid": wt_sha, "headRefName": "55-verify-cwd"},
+        })
+        mw_unv = run_qstack(["merge-watch", "55"], cwd=wt, home=self.home, extra_env=self.env())
+        self.assertEqual(mw_unv.returncode, 0, mw_unv.stdout + mw_unv.stderr)
+        self.assertIn("test=unverified", mw_unv.stdout)
+
+        # 3. `qstack verify --cwd <wt>` invoked FROM mainCheckout must bind to `wt_sha` & `55-verify-cwd`,
+        #    even when mainCheckout itself has uncommitted dirty files!
+        dirty_main = os.path.join(self.repo, "main-scratch.txt")
+        with open(dirty_main, "w", encoding="utf-8") as fh:
+            fh.write("dirty on main\n")
+        ver = run_qstack(
+            ["verify", "--kind", "test", "--cwd", wt, "--json", "--", sys.executable, "-c", "print('verified')"],
+            cwd=self.repo,
+            home=self.home,
+        )
+        os.unlink(dirty_main)
+        self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
+        entry = json.loads(ver.stdout)["entry"]
+        self.assertEqual(entry["sha"], wt_sha)
+        self.assertEqual(entry["branch"], "55-verify-cwd")
+        self.assertEqual(entry["source"], "verify")
+        self.assertFalse(entry["dirty"])
+
+        # Now `evidence check --require-verified` passes cleanly on `wt_sha`!
+        chk_ok = run_qstack(
+            ["evidence", "check", "--sha", wt_sha, "--require", "test", "--require-verified", "--json"],
+            cwd=wt,
+            home=self.home,
+        )
+        self.assertEqual(chk_ok.returncode, 0, chk_ok.stdout + chk_ok.stderr)
+        self.assertTrue(json.loads(chk_ok.stdout)["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

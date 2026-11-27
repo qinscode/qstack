@@ -68,6 +68,7 @@ class Config:
         self.sources.append(("defaults", os.path.join(PLUGIN_ROOT, "defaults.json"), "read"))
         team = self._layer(self.team_path, "team")
         self.has_team = bool(team) or bool(self.team_path and os.path.isfile(self.team_path))
+        self.has_dashboard_config = "dashboard" in team
         self._warn_unknown(team, self.team_path)
         data = deep_merge(data, team)
         for kind, path in (("personal (all projects)", self.user_path), ("personal (this project)", self.local_path)):
@@ -237,8 +238,9 @@ def cmd_init(cfg, _args):
     if os.path.exists(cfg.team_path):
         print(f"qstack: {cfg.team_path} already exists; not overwritten", file=sys.stderr)
         return 1
+    skip_init = set(PERSONAL_SECTIONS) | {"version", "dashboard"}
     starter = {"version": 1}
-    starter.update({k: copy.deepcopy(v) for k, v in cfg.defaults.items() if k not in PERSONAL_SECTIONS and k != "version"})
+    starter.update({k: copy.deepcopy(v) for k, v in cfg.defaults.items() if k not in skip_init})
     os.makedirs(os.path.dirname(cfg.team_path), exist_ok=True)
     with open(cfg.team_path, "w", encoding="utf-8") as fh:
         json.dump(starter, fh, indent=2)

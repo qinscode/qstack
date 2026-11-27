@@ -71,6 +71,8 @@ elif args[:2] == ["pr", "view"]:
             sys.exit(1)
         print(json.dumps(pr_view))
 elif args[:2] == ["pr", "checks"]:
+    if scenario.get("strictRepo"):
+        enforce_repo()
     if "--watch" in args:
         sys.exit(0)
     checks = scenario.get("checks", [])
@@ -80,11 +82,15 @@ elif args[:2] == ["pr", "checks"]:
     print(json.dumps(checks))
     sys.exit(8 if any(c["bucket"] == "pending" for c in checks) else 0)
 elif args[:2] == ["pr", "edit"]:
+    if scenario.get("strictRepo"):
+        enforce_repo()
     with open(args[args.index("--body-file") + 1], encoding="utf-8") as fh:
         body = fh.read()
     with open(scenario_path + ".body", "w", encoding="utf-8") as fh:
         fh.write(body)
 elif args[:2] == ["pr", "merge"]:
+    if scenario.get("strictRepo"):
+        enforce_repo()
     base_head = (scenario.get("view") or {}).get("headRefOid", "deadbeef1111")
     current_head = scenario.get("headAtMerge", scenario.get("headAfterChecks", base_head))
     matched_head = flag_value("--match-head-commit")

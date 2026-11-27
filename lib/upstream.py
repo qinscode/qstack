@@ -14,6 +14,7 @@ import tempfile
 import urllib.parse
 
 from lib.common import PLUGIN_ROOT, on_path, read_json, run_cmd, write_atomic
+from lib.dashboard_proxy import discover_dashboard_caches
 
 MANIFEST_FILE = "upstream-skills.json"
 QSTACK_REPO_SLUG = "qinscode/qstack"
@@ -448,7 +449,7 @@ def _cmd_upstream_sync(cfg, args):
 
         selected_map = _filter_changed_skills(rep["changedSkills"], src, ns.skills)
         safe_ref = re.sub(r"[^A-Za-z0-9._-]+", "-", str(rep["targetRef"])).strip("-") or rep["targetSha"][:12]
-        patch_dir = os.path.join("/tmp", "qstack-upstream", f"{src_name}-{safe_ref}")
+        patch_dir = os.path.join(tempfile.gettempdir(), "qstack-upstream", f"{src_name}-{safe_ref}")
 
         results = []
         conflicts = 0
@@ -725,11 +726,15 @@ def cmd_upgrade(cfg, args):
 
     steps = []
     all_ok = True
+    dash_caches = discover_dashboard_caches()
 
     if not ns.skip_claude and on_path("claude"):
         ok1 = _run_upgrade_step(steps, "claude-marketplace", ["claude", "plugin", "marketplace", "update", "qstack"], dry_run=ns.dry_run)
         ok2 = _run_upgrade_step(steps, "claude-plugin", ["claude", "plugin", "update", "qstack@qstack"], dry_run=ns.dry_run)
         all_ok = all_ok and ok1 and ok2
+        if dash_caches["claude"]:
+            ok3 = _run_upgrade_step(steps, "claude-dashboard-plugin", ["claude", "plugin", "update", "qstack-dashboard@qstack"], dry_run=ns.dry_run)
+            all_ok = all_ok and ok3
     elif not ns.skip_claude:
         steps.append({"step": "claude", "status": "skipped", "command": None, "output": "claude CLI not on PATH"})
 
@@ -737,6 +742,9 @@ def cmd_upgrade(cfg, args):
         ok1 = _run_upgrade_step(steps, "codex-marketplace", ["codex", "plugin", "marketplace", "upgrade", "qstack"], dry_run=ns.dry_run)
         ok2 = _run_upgrade_step(steps, "codex-plugin", ["codex", "plugin", "add", "qstack@qstack", "--json"], dry_run=ns.dry_run)
         all_ok = all_ok and ok1 and ok2
+        if dash_caches["codex"]:
+            ok3 = _run_upgrade_step(steps, "codex-dashboard-plugin", ["codex", "plugin", "add", "qstack-dashboard@qstack", "--json"], dry_run=ns.dry_run)
+            all_ok = all_ok and ok3
     elif not ns.skip_codex:
         steps.append({"step": "codex", "status": "skipped", "command": None, "output": "codex CLI not on PATH"})
 

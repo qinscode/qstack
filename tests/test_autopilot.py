@@ -510,6 +510,140 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(warn.returncode, 0, warn.stdout + warn.stderr)
         self.assertIn("WARN  autonomy.unattendedMerge is true while autonomy.mergeOnGreen is false", warn.stdout)
 
+    def test_autopilot_predicate_cmd_pause_budget_concurrent_worktrees_and_tracked_trail(self):
+        # 1. --predicate-cmd is actually executed on --predicate-met / --outcome verified.
+        pred_cmd = f'{sys.executable} -c "import os, sys; sys.exit(0 if os.path.exists(\'done.flag\') else 1)"'
+        s = json.loads(run([
+            "autopilot", "start",
+            "--goal", "Real predicate check",
+            "--predicate", "done.flag exists",
+            "--predicate-cmd", pred_cmd,
+            "--max-iterations", "5",
+            "--max-stagnant", "3",
+            "--json",
+        ], self.repo, self.home).stdout)
+        rid = s["run"]["id"]
+
+        # Premature self-declared victory without done.flag must be rejected!
+        t_fail = run([
+            "autopilot", "tick", "--run", rid,
+            "--summary", "claim done prematurely",
+            "--outcome", "verified",
+            "--evidence", "self-report",
+            "--predicate-met",
+            "--json",
+        ], self.repo, self.home)
+        self.assertEqual(t_fail.returncode, 1)
+        tf_data = json.loads(t_fail.stdout)
+        self.assertEqual(tf_data["action"], "predicate_failed")
+        self.assertFalse(tf_data["predicateCmdCheck"]["passed"])
+
+        # Once done.flag exists, predicate-cmd passes and tick transitions to ready_to_finish.
+        self.write_text("done.flag", "ok\n")
+        t_ok = run([
+            "autopilot", "tick", "--run", rid,
+            "--summary", "created done.flag",
+            "--outcome", "verified",
+            "--evidence", "done.flag",
+            "--predicate-met",
+            "--json",
+        ], self.repo, self.home)
+        self.assertEqual(t_ok.returncode, 0, t_ok.stdout + t_ok.stderr)
+        tok_data = json.loads(t_ok.stdout)
+        self.assertEqual(tok_data["action"], "ready_to_finish")
+        self.assertTrue(tok_data["predicateCmdCheck"]["passed"])
+        self.assertEqual(
+            run(["autopilot", "finish", "--run", rid, "--outcome", "completed", "--summary", "done"], self.repo, self.home).returncode,
+            0,
+        )
+
+        # 2. Pause-aware budget: pausing for 200m and resuming must NOT falsely trip a 30m budget.
+        sp = json.loads(run([
+            "autopilot", "start",
+            "--goal", "Pause budget test",
+            "--predicate", "done",
+            "--budget-minutes", "30",
+            "--json",
+        ], self.repo, self.home).stdout)
+        pid = sp["run"]["id"]
+        self.assertEqual(
+            run(["autopilot", "pause", "--run", pid, "--reason", "overnight", "--next-step", "continue"], self.repo, self.home).returncode,
+            0,
+        )
+        run_file = os.path.join(self.repo, ".git", "qstack", "autopilot", "runs", f"{pid}.json")
+        with open(run_file, encoding="utf-8") as fh:
+            m = json.load(fh)
+        old_start = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=205)).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+        old_pause = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=200)).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+        m["startedAt"] = old_start
+        m["pausedAt"] = old_pause
+        with open(run_file, "w", encoding="utf-8") as fh:
+            json.dump(m, fh)
+        self.assertEqual(run(["autopilot", "resume", "--run", pid], self.repo, self.home).returncode, 0)
+        self.write_text("app.py", "def value():\n    return 99\n")
+        tr = run(["autopilot", "tick", "--run", pid, "--summary", "after sleep", "--outcome", "advanced", "--evidence", "edit", "--json"], self.repo, self.home)
+        self.assertEqual(tr.returncode, 0, tr.stdout + tr.stderr)
+        tr_data = json.loads(tr.stdout)
+        self.assertEqual(tr_data["action"], "continue")
+        self.assertLess(tr_data["elapsedMinutes"], 10.0)
+        self.assertEqual(
+            run(["autopilot", "finish", "--run", pid, "--outcome", "completed", "--summary", "done"], self.repo, self.home).returncode,
+            0,
+        )
+
+        # 3. Concurrent autopilot runs in separate worktrees do not collide, AND start/status honor trusted origin/main.
+        bare = os.path.join(self.tmp.name, "concurrent-origin.git")
+        git_run(self.tmp.name, "init", "--bare", "-q", "-b", "main", bare)
+        git_run(self.repo, "remote", "set-url", "origin", bare)
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "merge": {"agentMerge": "never"},
+        })
+        self.write_text("decisions.tsv", "ts\tphase\tdecision\twhy\tevidence\tresult\n")
+        git_run(self.repo, "add", ".claude/qstack.json", "decisions.tsv")
+        git_run(self.repo, "commit", "-q", "-m", "chore: lock agentMerge=never and track trail")
+        git_run(self.repo, "push", "-q", "-u", "origin", "main")
+        self.write_json(".claude/qstack.local.json", {"autonomy": {"mergeOnGreen": True, "unattendedMerge": True}})
+
+        wt_a = os.path.join(self.tmp.name, "wt-a")
+        wt_b = os.path.join(self.tmp.name, "wt-b")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "feat/wt-a", wt_a, "origin/main")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "feat/wt-b", wt_b, "origin/main")
+
+        # Weaken wt_a's branch config to agentMerge=allowed: start/status must still report merge-ready-only!
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "merge": {"agentMerge": "allowed"},
+        }, base=wt_a)
+
+        ra = run(["autopilot", "start", "--goal", "Task A", "--predicate", "A done", "--json"], wt_a, self.home)
+        rb = run(["autopilot", "start", "--goal", "Task B", "--predicate", "B done", "--json"], wt_b, self.home)
+        self.assertEqual(ra.returncode, 0, ra.stderr)
+        self.assertEqual(rb.returncode, 0, rb.stderr)
+        ra_data = json.loads(ra.stdout)
+        rb_data = json.loads(rb.stdout)
+        self.assertNotEqual(ra_data["run"]["id"], rb_data["run"]["id"])
+        self.assertEqual(ra_data["mergePolicy"], "merge-ready-only")
+
+        sa = json.loads(run(["autopilot", "status", "--json"], wt_a, self.home).stdout)
+        sb = json.loads(run(["autopilot", "status", "--json"], wt_b, self.home).stdout)
+        self.assertEqual(sa["run"]["id"], ra_data["run"]["id"])
+        self.assertEqual(sb["run"]["id"], rb_data["run"]["id"])
+        self.assertEqual(sa["mergePolicy"], "merge-ready-only")
+
+        # 4. Tracked trail file excluded from compute_tree_snapshot unstaged-diff!
+        if ROOT not in sys.path:
+            sys.path.insert(0, ROOT)
+        from lib.tree import compute_tree_snapshot
+        trail_tracked = os.path.join(wt_b, "decisions.tsv")
+        _, _, d1 = compute_tree_snapshot(wt_b, exclude_paths=[trail_tracked])
+        with open(trail_tracked, "a", encoding="utf-8") as fh:
+            fh.write("2026-11-27T00:00:00Z\titer-1\tlog\twhy\tev\tok\n")
+        _, _, d2 = compute_tree_snapshot(wt_b, exclude_paths=[trail_tracked])
+        self.assertEqual(d1, d2)
+
 
 if __name__ == "__main__":
     unittest.main()

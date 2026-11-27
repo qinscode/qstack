@@ -1,0 +1,34 @@
+{
+  "name": "qstack-dashboard",
+  "version": "0.10.0",
+  "description": "Optional project-scoped management progress dashboard companion plugin for qstack (live local server, static HTML export, and JSON snapshot).",
+  "author": {
+    "name": "qinscode"
+  },
+  "repository": "https://github.com/qinscode/qstack",
+  "license": "MIT",
+  "keywords": [
+    "qstack",
+    "dashboard",
+    "project-management",
+    "progress",
+    "workflow"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "qstack Dashboard",
+    "shortDescription": "Optional project-scoped progress dashboard for qstack",
+    "longDescription": "Optional companion plugin for qstack providing a self-contained project-scoped progress dashboard (live 127.0.0.1 server, single-file HTML snapshot export, and JSON data collector) backed by .claude/qstack.json, GitHub Issues/PRs/Projects v2, specs, worktrees, autopilot trails, and evidence.",
+    "developerName": "qinscode",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read"
+    ],
+    "defaultPrompt": [
+      "Open the project progress dashboard with qstack dashboard.",
+      "Build a static single-file progress report with qstack dashboard build."
+    ],
+    "screenshots": []
+  }
+}

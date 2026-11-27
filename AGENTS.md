@@ -1,15 +1,16 @@
 # AGENTS.md (`qstack`)
 
-`qstack` is a self-contained, zero-dependency issue-to-merged-PR workflow plugin for coding agents (Claude Code, Codex, and Antigravity). It bundles 26 native engineering skills, always-on rules, a `SessionStart` hook, and a deterministic Python CLI (`bin/qstack`) backed by `lib/`.
+`qstack` is a self-contained, zero-dependency issue-to-merged-PR workflow plugin for coding agents (Claude Code, Codex, and Antigravity). It bundles 25 native engineering skills, always-on rules, a `SessionStart` hook, and a deterministic Python CLI (`bin/qstack`) backed by `lib/`, plus an optional companion plugin (`qstack-dashboard@qstack` under `plugins/qstack-dashboard/`).
 
 ## Repository Layout
 
-- `bin/qstack` — Python 3.9+ stdlib CLI entrypoint (`python3 -I` isolated-mode safe).
-- `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `dashboard`, `dashboard_data`, `dashboard_ui`, `upstream`, `common`).
+- `bin/qstack` — Python 3.12+ stdlib CLI entrypoint (`python3 -I` isolated-mode safe).
+- `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `dashboard_proxy`, `upstream`, `common`).
+- `plugins/qstack-dashboard/` — Optional companion plugin (`qstack-dashboard@qstack`) registered in `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, containing `.claude-plugin/`, `.codex-plugin/`, `bin/qstack-dashboard`, `dashboard_lib/` (`dashboard`, `dashboard_data`, `dashboard_ui`), and `skills/dashboard/`.
 - `defaults.json` — Layer-1 schema and default configuration values.
 - `upstream-skills.json` — Pinned upstream skill baseline for `qstack upstream`.
 - `rules/` — Plugin-shipped rules (`session.md`, `codex.md`, `antigravity.md`, `pace.md`, `autonomy.md`, `worker.md`). Note: these are shipped to repos using `qstack`, not project rules for developing `qstack` itself.
-- `skills/` — 26 bundled skills, each with `SKILL.md`, `agents/openai.yaml`, and any companion docs.
+- `skills/` — 25 bundled core skills, each with `SKILL.md`, `agents/openai.yaml`, and any companion docs.
 - `hooks/hooks.json` — Claude Code `SessionStart` hook (`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" session-context`).
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` — Plugin and marketplace manifests for Claude Code and Codex.
 - `evals/` — Zero-dependency A/B benchmarking and evaluation framework (`cli.py`, `runner.py`, `sandbox.py`, `adapters.py`, `graders.py`, `extra_graders.py`, `extra_mock.py`, `schema.py`, `stats.py`, `report.py`, `compare.py`, `suites/`, `README.md`, `LESSONS.md`).
@@ -18,9 +19,9 @@
 
 ## Core Engineering Invariants
 
-1. **Zero external dependencies & Python 3.9+ compatibility**
-   - `bin/qstack`, `lib/`, `evals/`, and `tests/` must use Python 3.9+ standard library only (CI tests Python 3.9 on `ubuntu-24.04` and Python 3.12 on `ubuntu-latest`). Avoid 3.10+ syntax such as `X | Y` type unions without `from __future__ import annotations` (prefer `typing.Optional` / `Union` where already used).
-   - Every CLI entrypoint (`bin/qstack`, `evals/cli.py`, `evals/compare.py`) must work cleanly in isolated mode (`python3 -I`), explicitly adding `PLUGIN_ROOT` to `sys.path` as needed.
+1. **Zero external dependencies & Python 3.12+ compatibility**
+   - `bin/qstack`, `lib/`, `plugins/qstack-dashboard/`, `evals/`, and `tests/` must use Python 3.12+ standard library only (CI tests Python 3.12 on `ubuntu-latest`).
+   - Every CLI entrypoint (`bin/qstack`, `plugins/qstack-dashboard/bin/qstack-dashboard`, `evals/cli.py`, `evals/compare.py`) must work cleanly in isolated mode (`python3 -I`), explicitly adding its plugin root to `sys.path` as needed.
 
 2. **Layered configuration & non-weakening guardrails**
    - Merge order (later wins; objects merge key-by-key, lists replace):
@@ -86,7 +87,7 @@ Targeted test modules:
 - `tests/test_board_and_task.py` — `board-sync`, `pull-main`, `task` CLI against temporary git repos.
 - `tests/test_evolution.py` — `python3 -I` smoke, reviewer `--probe`, `evidence`, `events`/`stats`, `worktree sweep`, `sync-antigravity`.
 - `tests/test_autopilot.py` — `autopilot` state machine, circuit breakers, `trail` ledger, unattended merge gates.
-- `tests/test_dashboard.py` — dashboard data snapshot, static HTML build, loopback server.
+- `tests/test_dashboard.py` — optional `qstack-dashboard` companion plugin discovery/proxy, data snapshot, static HTML build, loopback server.
 - `tests/test_evals.py` — eval schema validation, sandbox isolation, graders, stats, reports, compare CLI.
 - `tests/test_v090.py` — trusted policy baseline, dynamic shim, `qstack verify` & dirty-tree guard, timing stats, post-merge worktree cleanup.
 - `tests/test_v091.py` — auto cross-vendor reviewers, priority resolution, and `reviewers setup`.

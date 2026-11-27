@@ -1,6 +1,6 @@
 {
   "name": "qstack",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Self-contained, configurable issue-to-merged-PR workflow plugin for coding agents: orchestrator (flow), spec/planning/TDD/review skills, deterministic task/board/merge CLIs, multi-model peer reviewers (Codex + Antigravity + Claude), and pace/autonomy rules driven by .claude/qstack.json.",
   "author": {
     "name": "qinscode"
@@ -20,7 +20,7 @@
   "interface": {
     "displayName": "qstack",
     "shortDescription": "Configurable issue-to-PR workflow & deterministic CLIs",
-    "longDescription": "Self-contained issue-to-merged-PR workflow for coding agents with 26 native skills (including guarded poteto-mode autopilot and project dashboard), deterministic task/board/merge/autopilot/trail/dashboard/worktree CLIs, multi-model peer review (Codex, Antigravity, Claude), and layered team/personal guardrails configured via .claude/qstack.json.",
+    "longDescription": "Self-contained issue-to-merged-PR workflow for coding agents with 25 native skills (including guarded poteto-mode autopilot; optional project dashboard available separately as qstack-dashboard@qstack), deterministic task/board/merge/autopilot/trail/worktree CLIs, multi-model peer review (Codex, Antigravity, Claude), and layered team/personal guardrails configured via .claude/qstack.json.",
     "developerName": "qinscode",
     "category": "Developer Tools",
     "capabilities": [

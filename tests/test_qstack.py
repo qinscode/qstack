@@ -75,9 +75,10 @@ class QstackTest(unittest.TestCase):
         import re
         skills_dir = os.path.join(ROOT, "skills")
         dirs = sorted(d for d in os.listdir(skills_dir) if os.path.isdir(os.path.join(skills_dir, d)))
-        self.assertGreaterEqual(len(dirs), 24)
+        self.assertEqual(len(dirs), 25)
         self.assertIn("peer-review-code", dirs)
         self.assertIn("peer-review-prd", dirs)
+        self.assertNotIn("dashboard", dirs)
         self.assertNotIn("codex-review-code", dirs)
         self.assertNotIn("codex-review-prd", dirs)
         link_re = re.compile(r"\]\(([^)\s]+)\)")
@@ -112,6 +113,16 @@ class QstackTest(unittest.TestCase):
         for explicit_only in ("autopilot", "to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff", "flow", "arena", "swarm"):
             codex_yaml = os.path.join(skills_dir, explicit_only, "agents", "openai.yaml")
             self.assertIn("allow_implicit_invocation: false", read(codex_yaml), codex_yaml)
+
+        # Optional companion plugin `plugins/qstack-dashboard` must also be self-contained and valid.
+        dash_root = os.path.join(ROOT, "plugins", "qstack-dashboard")
+        dash_skill_md = os.path.join(dash_root, "skills", "dashboard", "SKILL.md")
+        dash_oai = os.path.join(dash_root, "skills", "dashboard", "agents", "openai.yaml")
+        dash_bin = os.path.join(dash_root, "bin", "qstack-dashboard")
+        self.assertTrue(os.path.isfile(dash_skill_md))
+        self.assertIn("name: dashboard\n", read(dash_skill_md))
+        self.assertTrue(os.path.isfile(dash_oai))
+        self.assertTrue(os.path.isfile(dash_bin) and os.access(dash_bin, os.X_OK))
 
     def test_default_hold_paths_include_dot_agents(self):
         self.write(".claude/qstack.json", {"version": 1})
@@ -266,6 +277,7 @@ class QstackTest(unittest.TestCase):
         self.assertEqual(run(["init"], self.repo, self.home).returncode, 0)
         starter = json.loads(read(os.path.join(self.repo, ".claude", "qstack.json")))
         self.assertNotIn("autonomy", starter)
+        self.assertNotIn("dashboard", starter)
         self.assertEqual(run(["init"], self.repo, self.home).returncode, 1)
 
     def _make_fake_bin(self, *names):
@@ -368,11 +380,19 @@ class QstackTest(unittest.TestCase):
     def test_plugin_version_matches_readme(self):
         plugin = json.loads(read(os.path.join(ROOT, ".claude-plugin", "plugin.json")))
         codex_plugin = json.loads(read(os.path.join(ROOT, ".codex-plugin", "plugin.json")))
+        claude_market = json.loads(read(os.path.join(ROOT, ".claude-plugin", "marketplace.json")))
         marketplace = json.loads(read(os.path.join(ROOT, ".agents", "plugins", "marketplace.json")))
+        dash_claude = json.loads(read(os.path.join(ROOT, "plugins", "qstack-dashboard", ".claude-plugin", "plugin.json")))
+        dash_codex = json.loads(read(os.path.join(ROOT, "plugins", "qstack-dashboard", ".codex-plugin", "plugin.json")))
         ver = plugin["version"]
         self.assertEqual(codex_plugin["version"], ver)
+        self.assertEqual(dash_claude["version"], ver)
+        self.assertEqual(dash_codex["version"], ver)
         self.assertEqual(marketplace["name"], "qstack")
         self.assertTrue(any(p.get("name") == "qstack" for p in (marketplace.get("plugins") or [])))
+        self.assertTrue(any(p.get("name") == "qstack-dashboard" for p in (marketplace.get("plugins") or [])))
+        self.assertTrue(any(p.get("name") == "qstack" for p in (claude_market.get("plugins") or [])))
+        self.assertTrue(any(p.get("name") == "qstack-dashboard" for p in (claude_market.get("plugins") or [])))
         readme = read(os.path.join(ROOT, "README.md"))
         self.assertIn(f"**Status:** `v{ver}`", readme)
         self.assertIn(f"- **`v{ver}`", readme)

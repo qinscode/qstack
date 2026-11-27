@@ -237,17 +237,25 @@ def record_evidence(
     return entry, path
 
 
-def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=None):
+def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=None, verified_kinds=None):
     """Verify each required evidence kind has a clean, latest 'pass' entry bound to `sha`.
 
     When `allow_patch_id` (defaulting to `merge.carryReviewOnPatchId`) is True, kinds in
     `PATCH_ID_CARRY_KINDS` (`review`) may inherit a clean latest record whose `patchId`
     matches the current commit's stable branch patch-id whenever no exact-SHA record exists.
+    Any kind listed in `verified_kinds` (defaulting to `merge.requireVerifiedKinds`) must
+    additionally originate from `qstack verify` (`source == "verify"`), rejecting manual
+    self-reported `qstack evidence record` entries.
     """
     resolved_sha = resolve_sha(cfg, sha)
     merge_cfg = cfg.data.get("merge") or {}
     req_list = list(required) if required is not None else list(merge_cfg.get("requireEvidence") or [])
     carry_enabled = bool(merge_cfg.get("carryReviewOnPatchId", True)) if allow_patch_id is None else bool(allow_patch_id)
+    verified_set = (
+        set(verified_kinds)
+        if verified_kinds is not None
+        else set(merge_cfg.get("requireVerifiedKinds") or [])
+    )
 
     all_records = read_evidence_records(cfg)
     exact_records = [r for r in all_records if sha_matches(r.get("sha"), resolved_sha)]
@@ -258,6 +266,7 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
     missing = []
     failed = []
     dirty = []
+    unverified = []
     latest = {}
     matched_by = {}
     for kind in req_list:
@@ -270,6 +279,8 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
                 failed.append(kind)
             elif last.get("dirty") is True:
                 dirty.append(kind)
+            elif kind in verified_set and last.get("source") != "verify":
+                unverified.append(kind)
             continue
 
         if carry_enabled and kind in PATCH_ID_CARRY_KINDS and target_patch_id:
@@ -282,6 +293,8 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
                     failed.append(kind)
                 elif last.get("dirty") is True:
                     dirty.append(kind)
+                elif kind in verified_set and last.get("source") != "verify":
+                    unverified.append(kind)
                 continue
 
         missing.append(kind)
@@ -294,10 +307,12 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
         "patchBase": patch_base,
         "carryReviewOnPatchId": carry_enabled,
         "required": req_list,
-        "ok": not missing and not failed and not dirty,
+        "requireVerifiedKinds": sorted(verified_set),
+        "ok": not missing and not failed and not dirty and not unverified,
         "missing": missing,
         "failed": failed,
         "dirty": dirty,
+        "unverified": unverified,
         "latest": latest,
         "matchedBy": matched_by,
     }
@@ -349,6 +364,11 @@ def cmd_evidence(cfg, args):
     p_chk.add_argument("--base", help="base ref for patch-id review carry-over")
     p_chk.add_argument("--no-patch-id", action="store_true", help="require exact SHA match even for review evidence")
     p_chk.add_argument("--require", action="append", default=None, help="comma-separated required kinds")
+    p_chk.add_argument(
+        "--require-verified",
+        action="store_true",
+        help="require non-review kinds to come from `qstack verify` rather than manual `evidence record`",
+    )
     p_chk.add_argument("--json", dest="as_json", action="store_true")
 
     try:
@@ -419,7 +439,18 @@ def cmd_evidence(cfg, args):
         if ns.subcmd == "check":
             required = _parse_require_list(ns.require, cfg)
             allow_pid = False if ns.no_patch_id else None
-            result = check_evidence(cfg, sha=ns.sha, required=required, base_ref=ns.base, allow_patch_id=allow_pid)
+            verified_kinds = None
+            if ns.require_verified:
+                configured_vk = list((cfg.data.get("merge") or {}).get("requireVerifiedKinds") or [])
+                verified_kinds = sorted(set(configured_vk) | {k for k in required if k not in PATCH_ID_CARRY_KINDS})
+            result = check_evidence(
+                cfg,
+                sha=ns.sha,
+                required=required,
+                base_ref=ns.base,
+                allow_patch_id=allow_pid,
+                verified_kinds=verified_kinds,
+            )
             if ns.as_json:
                 json.dump(result, sys.stdout, indent=2, ensure_ascii=False)
                 print()
@@ -440,6 +471,8 @@ def cmd_evidence(cfg, args):
                         problems.append("latest failed: " + ", ".join(result["failed"]))
                     if result["dirty"]:
                         problems.append("dirty tree: " + ", ".join(result["dirty"]))
+                    if result.get("unverified"):
+                        problems.append("manual self-report rejected (run `qstack verify`): " + ", ".join(result["unverified"]))
                     print(f"FAIL: evidence check failed for {result['sha'][:12]} ({'; '.join(problems)})")
             return 0 if result["ok"] else 1
     except ValueError as err:
@@ -481,15 +514,21 @@ def cmd_verify(cfg, args):
         print(f"qstack: --cwd {ns.cwd!r} is not an existing directory", file=sys.stderr)
         return 2
 
-    git_root = cfg.checkout or git("rev-parse", "--show-toplevel", cwd=run_cwd) or run_cwd
-    if not resolve_evidence_path(cfg):
+    if ns.cwd and os.path.realpath(run_cwd) != os.path.realpath(cfg.cwd):
+        from lib.config import Config
+        target_cfg = Config(cwd=run_cwd)
+    else:
+        target_cfg = cfg
+
+    git_root = target_cfg.checkout or git("rev-parse", "--show-toplevel", cwd=run_cwd) or run_cwd
+    if not resolve_evidence_path(target_cfg):
         print("qstack: not inside a git checkout; cannot locate qstack evidence ledger", file=sys.stderr)
         return 1
     if git("rev-parse", "--verify", "HEAD", cwd=git_root) is None:
         print("qstack: cannot verify on an unborn HEAD; create an initial commit first", file=sys.stderr)
         return 2
 
-    cfg.emit_warnings()
+    target_cfg.emit_warnings()
     dirty_before = is_working_tree_dirty(git_root)
     if dirty_before and not ns.allow_dirty:
         print(
@@ -528,7 +567,7 @@ def cmd_verify(cfg, args):
         summary = f"{shown_cmd} -> exit {exit_code} ({duration_ms}ms)"
 
     entry, path = record_evidence(
-        cfg,
+        target_cfg,
         kind=ns.kind,
         summary=summary,
         status=status,

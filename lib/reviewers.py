@@ -385,6 +385,9 @@ def _setup_target_path(cfg, scope):
             raise ValueError("--scope project requires being inside a git checkout (pass --scope user for global settings)")
         return os.environ.get("QSTACK_LOCAL_FILE") or os.path.join(cfg.main_checkout, LOCAL_FILE)
     if scope == "user":
+        env_user = os.environ.get("QSTACK_USER_FILE")
+        if env_user is not None and env_user.strip():
+            return os.path.expanduser(env_user.strip())
         return os.path.expanduser(USER_FILE)
     raise ValueError(f"unknown scope '{scope}' (expected: project or user)")
 
@@ -632,7 +635,13 @@ def cmd_reviewers_setup(cfg, args):
         for val in (ns.mode, ns.priority, ns.default, ns.by_runtime, ns.enable, ns.disable, ns.model)
     )
     status = _backend_status_map(cfg.data["reviewers"], run_probe=ns.probe, probe_timeout=ns.probe_timeout)
-    _, _, meta = resolve_reviewers_detailed(cfg)
+    meta = None
+    if not (has_mutating_flags and not ns.show):
+        try:
+            _, _, meta = resolve_reviewers_detailed(cfg)
+        except ValueError as err:
+            print(f"qstack: {err}", file=sys.stderr)
+            return 2
 
     try:
         if has_mutating_flags and not ns.show:

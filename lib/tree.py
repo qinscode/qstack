@@ -44,9 +44,17 @@ def compute_tree_snapshot(target, exclude_paths=None):
     if not root:
         raise RuntimeError(f"{target} is not inside a git checkout")
     excluded_real = {os.path.realpath(p) for p in (exclude_paths or ()) if p}
+    real_root = os.path.realpath(root)
+    exclude_specs = []
+    for real_p in sorted(excluded_real):
+        if real_p != real_root and real_p.startswith(real_root + os.sep):
+            rel = os.path.relpath(real_p, real_root).replace(os.sep, "/")
+            exclude_specs.append(f":(exclude){rel}")
+    diff_tail = ("--", ".", *exclude_specs) if exclude_specs else ()
+
     head = git("rev-parse", "--verify", "HEAD", cwd=root) or "(unborn)"
-    staged_diff = hashlib.sha256(_git_bytes(root, "diff", "--cached", "--binary")).hexdigest()
-    unstaged_diff = hashlib.sha256(_git_bytes(root, "diff", "--binary")).hexdigest()
+    staged_diff = hashlib.sha256(_git_bytes(root, "diff", "--cached", "--binary", *diff_tail)).hexdigest()
+    unstaged_diff = hashlib.sha256(_git_bytes(root, "diff", "--binary", *diff_tail)).hexdigest()
     tracked_names = set()
     for gargs in (("diff", "--name-only", "-z"), ("diff", "--cached", "--name-only", "-z")):
         raw = _git_bytes(root, *gargs)

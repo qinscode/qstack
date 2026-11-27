@@ -9,6 +9,11 @@
       "name": "qstack",
       "source": "./",
       "description": "Self-contained, configurable issue-to-merged-PR workflow plugin for coding agents."
+    },
+    {
+      "name": "qstack-dashboard",
+      "source": "./plugins/qstack-dashboard",
+      "description": "Optional project-scoped management progress dashboard companion plugin for qstack (live local server & static HTML export)."
     }
   ]
 }

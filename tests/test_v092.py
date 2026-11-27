@@ -323,6 +323,27 @@ class UpstreamAndUpgradeTest(unittest.TestCase):
         )
         self.assertTrue(os.path.isfile(os.path.join(self.home, ".local", "bin", "qstack")))
         self.assertTrue(os.path.isfile(os.path.join(self.other_repo, ".agents", "hooks.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.other_repo, ".agents", "skills", "dashboard", "SKILL.md")))
+
+        # When optional `qstack-dashboard` IS installed in Claude/Codex caches, `qstack upgrade` upgrades it too
+        # and auto-syncs the dashboard wrapper into `.agents/skills/`.
+        dash_src = os.path.join(ROOT, "plugins", "qstack-dashboard")
+        shutil.copytree(
+            dash_src,
+            os.path.join(self.home, ".claude", "plugins", "cache", "qstack", "qstack-dashboard", "0.9.2"),
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        shutil.copytree(
+            dash_src,
+            os.path.join(self.home, ".codex", "plugins", "cache", "qstack", "qstack-dashboard", "0.9.2"),
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        up2 = run_qstack(["upgrade", "--repo", self.other_repo, "--json"], self.other_repo, self.home, extra_env=self._env())
+        self.assertEqual(up2.returncode, 0, up2.stdout + up2.stderr)
+        u2_steps = [s["step"] for s in json.loads(up2.stdout)["steps"]]
+        self.assertIn("claude-dashboard-plugin", u2_steps)
+        self.assertIn("codex-dashboard-plugin", u2_steps)
+        self.assertTrue(os.path.isfile(os.path.join(self.other_repo, ".agents", "skills", "dashboard", "SKILL.md")))
 
 
 if __name__ == "__main__":

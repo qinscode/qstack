@@ -97,6 +97,7 @@
     ],
     "highRiskPaths": [],
     "requireEvidence": [],
+    "requireVerifiedKinds": [],
     "carryReviewOnPatchId": true,
     "notes": [],
     "selfApproval": null

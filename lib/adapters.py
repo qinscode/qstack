@@ -8,18 +8,32 @@ import shlex
 import sys
 
 from lib.common import PLUGIN_ROOT, read_json, write_atomic
-from lib.config import Config
+from lib.config import Config, load_trusted_team_config
+from lib.dashboard_proxy import format_install_instructions, resolve_dashboard_root
 
 QSTACK_WRAPPER_MARKERS = (
     "<!-- qstack-wrapper:",
     "(Antigravity live wrapper for `qstack:",
 )
+QSTACK_VERSION_RE = re.compile(r"<!--\s*qstack-version:\s*([^\s>]+)\s*-->")
+_TRUSTED_MERGE_KEYS = ("agentMerge", "holdPaths", "highRiskPaths", "requireEvidence", "requireVerifiedKinds")
 
 
-def _render_effective_facts(data):
+def get_plugin_version(base_root=None):
+    """Read `version` from `<base_root>/.claude-plugin/plugin.json` (default: PLUGIN_ROOT)."""
+    root = base_root or PLUGIN_ROOT
+    try:
+        data = read_json(os.path.join(root, ".claude-plugin", "plugin.json"))
+        ver = str((data or {}).get("version") or "").strip()
+        return ver or "unknown"
+    except (OSError, ValueError):
+        return "unknown"
+
+
+def _render_effective_facts(data, trusted_data=None, policy_source=None):
     """Render a compact (<= 10 lines) summary of effective config facts for session-context."""
     lines = []
-    merge = data.get("merge") or {}
+    merge = (trusted_data or data).get("merge") or {}
     merge_parts = [
         f"`agentMerge={merge.get('agentMerge', 'allowed')}`",
         f"`method={merge.get('method', 'merge')}`",
@@ -29,6 +43,9 @@ def _render_effective_facts(data):
     req_ev = merge.get("requireEvidence") or []
     if req_ev:
         merge_parts.append("`requireEvidence=" + ",".join(str(x) for x in req_ev) + "`")
+    req_ver = merge.get("requireVerifiedKinds") or []
+    if req_ver:
+        merge_parts.append("`requireVerifiedKinds=" + ",".join(str(x) for x in req_ver) + "`")
     lines.append(f"- **Merge:** {', '.join(merge_parts)}")
 
     hold_paths = merge.get("holdPaths") or []
@@ -39,6 +56,15 @@ def _render_effective_facts(data):
     if high_risk:
         lines.append(f"- **High-risk paths (`merge.highRiskPaths`):** {', '.join(f'`{p}`' for p in high_risk)}")
 
+    if trusted_data is not None:
+        wt_merge = data.get("merge") or {}
+        if any(wt_merge.get(k) != merge.get(k) for k in _TRUSTED_MERGE_KEYS):
+            src_label = policy_source or "trusted baseline"
+            lines.append(
+                f"- **Trusted policy notice:** worktree `.claude/qstack.json` differs from `{src_label}`; "
+                "trusted baseline merge rules above are enforced."
+            )
+
     reviewers_default = (data.get("reviewers") or {}).get("default")
     if isinstance(reviewers_default, list) and reviewers_default:
         rev_str = ", ".join(f"`{r}`" for r in reviewers_default)
@@ -47,8 +73,9 @@ def _render_effective_facts(data):
     lines.append(f"- **Reviewers (`reviewers.default`):** {rev_str}")
 
     tests = data.get("tests") or {}
+    trusted_never = ((trusted_data or data).get("tests") or {}).get("never") or []
     never_cmds = []
-    for entry in tests.get("never") or []:
+    for entry in trusted_never:
         cmd = entry.get("command") if isinstance(entry, dict) else entry
         if cmd:
             never_cmds.append(f"`{cmd}`")
@@ -126,10 +153,22 @@ def cmd_session_context(cfg, args):
 
     with open(os.path.join(PLUGIN_ROOT, "rules", "session.md"), encoding="utf-8") as fh:
         text = fh.read()
-    pace, autonomy = cfg.data["pace"], cfg.data["autonomy"]
+    trusted_data = None
+    policy_source = None
+    try:
+        trusted_data, policy_source = load_trusted_team_config(cfg, fetch=False)
+    except RuntimeError:
+        trusted_data = None
+        policy_source = None
+
+    pace = cfg.data["pace"]
+    autonomy = dict(cfg.data["autonomy"])
+    if trusted_data and (trusted_data.get("merge") or {}).get("agentMerge") == "never":
+        autonomy["mergeOnGreen"] = False
+        autonomy["unattendedMerge"] = False
     on = [k for k, v in autonomy.items() if v is True]
     off = [k for k, v in autonomy.items() if v is not True]
-    effective_facts = _render_effective_facts(cfg.data)
+    effective_facts = _render_effective_facts(cfg.data, trusted_data=trusted_data, policy_source=policy_source)
     text = (text.replace("{{SPEC_BUDGET}}", str(pace["specBudgetMinutes"]))
             .replace("{{PR_BUDGET}}", str(pace["prBudgetMinutes"]))
             .replace("{{ANNOUNCE}}", str(pace["announceOverMinutes"]))
@@ -465,10 +504,11 @@ def _compact_skill_description(description, max_len=240):
     return joined if len(joined) < len(desc) else desc
 
 
-def _resolve_inlined_skill_body(name, raw_body):
+def _resolve_inlined_skill_body(name, raw_body, plugin_root=None):
     """Resolve `${CLAUDE_PLUGIN_ROOT}` and relative companion `.md` links for single-hop inlining."""
-    skill_dir = os.path.join(PLUGIN_ROOT, "skills", name)
-    body = raw_body.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN_ROOT)
+    base_root = plugin_root or PLUGIN_ROOT
+    skill_dir = os.path.join(base_root, "skills", name)
+    body = raw_body.replace("${CLAUDE_PLUGIN_ROOT}", base_root)
     companion_files = set()
     if os.path.isdir(skill_dir):
         companion_files = {
@@ -519,14 +559,15 @@ def is_qstack_antigravity_wrapper(content):
     return any(marker in (content or "") for marker in QSTACK_WRAPPER_MARKERS)
 
 
-def _render_antigravity_wrapper(name, description, raw_body=None):
-    skill_dir = os.path.join(PLUGIN_ROOT, "skills", name)
+def _render_antigravity_wrapper(name, description, raw_body=None, plugin_root=None):
+    base_root = plugin_root or PLUGIN_ROOT
+    skill_dir = os.path.join(base_root, "skills", name)
     skill_md = os.path.join(skill_dir, "SKILL.md")
     if raw_body is None and os.path.isfile(skill_md):
         with open(skill_md, encoding="utf-8") as fh:
             _, raw_body = _split_frontmatter_and_body(fh.read())
     compact_desc = _compact_skill_description(description)
-    resolved_body, has_companion_ref = _resolve_inlined_skill_body(name, raw_body or "")
+    resolved_body, has_companion_ref = _resolve_inlined_skill_body(name, raw_body or "", plugin_root=base_root)
 
     lines = [
         "---",
@@ -535,6 +576,7 @@ def _render_antigravity_wrapper(name, description, raw_body=None):
         "---",
         "",
         f"<!-- qstack-wrapper: {name} -->",
+        f"<!-- qstack-version: {get_plugin_version(base_root)} -->",
     ]
     if has_companion_ref:
         lines.append(f"> Companion `.md` files referenced below live in `{skill_dir}/`.")
@@ -550,6 +592,8 @@ def cmd_sync_antigravity(cfg, args):
     parser = argparse.ArgumentParser(prog="qstack sync-antigravity", allow_abbrev=False)
     parser.add_argument("--repo", help="target repository directory (default: main checkout)")
     parser.add_argument("--bin-dir", default=os.path.join("~", ".local", "bin"))
+    parser.add_argument("--with-dashboard", action="store_true", help="include optional qstack-dashboard skill wrapper")
+    parser.add_argument("--without-dashboard", action="store_true", help="exclude optional qstack-dashboard skill wrapper")
     parser.add_argument("--no-shim", action="store_true", help="do not create/update the qstack PATH shim")
     parser.add_argument("--no-hooks", action="store_true", help="do not write/update .agents/hooks.json")
     parser.add_argument("--dry-run", action="store_true", help="print planned actions without writing files")
@@ -557,6 +601,10 @@ def cmd_sync_antigravity(cfg, args):
         ns = parser.parse_args(args)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
+
+    if ns.with_dashboard and ns.without_dashboard:
+        print("qstack: pass either --with-dashboard or --without-dashboard, not both", file=sys.stderr)
+        return 2
 
     if ns.repo:
         repo_root = os.path.abspath(os.path.expanduser(ns.repo))
@@ -568,6 +616,22 @@ def cmd_sync_antigravity(cfg, args):
         if not repo_root:
             print("qstack: not inside a git checkout; pass --repo <dir>", file=sys.stderr)
             return 1
+
+    if ns.with_dashboard:
+        dash_root, _ = resolve_dashboard_root(allow_dev_checkout=True)
+        dash_skill_md = os.path.join(dash_root, "skills", "dashboard", "SKILL.md") if dash_root else None
+        if not dash_skill_md or not os.path.isfile(dash_skill_md):
+            print(f"qstack: --with-dashboard requested, but {format_install_instructions()}", file=sys.stderr)
+            return 1
+        include_dashboard = True
+    elif ns.without_dashboard:
+        dash_root = None
+        dash_skill_md = None
+        include_dashboard = False
+    else:
+        dash_root, _ = resolve_dashboard_root(allow_dev_checkout=False)
+        dash_skill_md = os.path.join(dash_root, "skills", "dashboard", "SKILL.md") if dash_root else None
+        include_dashboard = bool(dash_skill_md and os.path.isfile(dash_skill_md))
 
     qstack_cli = os.path.join(PLUGIN_ROOT, "bin", "qstack")
     shim_action = "skipped"
@@ -586,16 +650,24 @@ def cmd_sync_antigravity(cfg, args):
         if os.path.isdir(os.path.join(skills_src_root, d))
         and os.path.isfile(os.path.join(skills_src_root, d, "SKILL.md"))
     )
+    skill_entries = [
+        (name, os.path.join(skills_src_root, name, "SKILL.md"), PLUGIN_ROOT)
+        for name in bundled_names
+    ]
+    if include_dashboard and "dashboard" not in bundled_names:
+        skill_entries.append(("dashboard", dash_skill_md, dash_root))
+        skill_entries.sort(key=lambda item: item[0])
 
     created = []
     updated = []
     unchanged = []
     removed_locked = []
+    removed_optional = []
     skipped_locked = []
     skipped_custom = []
 
-    for name in bundled_names:
-        with open(os.path.join(skills_src_root, name, "SKILL.md"), encoding="utf-8") as fh:
+    for name, src_skill_md, src_plugin_root in skill_entries:
+        with open(src_skill_md, encoding="utf-8") as fh:
             raw_skill = fh.read()
         fm, raw_body = _split_frontmatter_and_body(raw_skill)
         locked = str(fm.get("disable-model-invocation", "")).strip().lower() == "true"
@@ -626,7 +698,7 @@ def cmd_sync_antigravity(cfg, args):
                 skipped_locked.append(name)
             continue
 
-        body = _render_antigravity_wrapper(name, desc, raw_body=raw_body)
+        body = _render_antigravity_wrapper(name, desc, raw_body=raw_body, plugin_root=src_plugin_root)
         if os.path.isfile(wrapper_file):
             try:
                 with open(wrapper_file, encoding="utf-8") as fh:
@@ -647,6 +719,28 @@ def cmd_sync_antigravity(cfg, args):
             if not ns.dry_run:
                 write_atomic(wrapper_file, body)
             created.append(name)
+
+    if not include_dashboard and "dashboard" not in bundled_names:
+        opt_dir = os.path.join(agents_skills_dir, "dashboard")
+        opt_file = os.path.join(opt_dir, "SKILL.md")
+        if os.path.isfile(opt_file):
+            try:
+                with open(opt_file, encoding="utf-8") as fh:
+                    existing = fh.read()
+            except OSError:
+                existing = ""
+            if is_qstack_antigravity_wrapper(existing):
+                if not ns.dry_run:
+                    os.unlink(opt_file)
+                    try:
+                        if not os.listdir(opt_dir):
+                            os.rmdir(opt_dir)
+                    except OSError:
+                        pass
+                removed_optional.append("dashboard")
+            else:
+                print(f"qstack: warning: leaving non-qstack skill untouched: {opt_file}", file=sys.stderr)
+                skipped_custom.append("dashboard")
 
     hooks_path = os.path.join(agents_dir, "hooks.json")
     hooks_action = "skipped"
@@ -692,8 +786,11 @@ def cmd_sync_antigravity(cfg, args):
     )
     if removed_locked:
         print(f"{prefix}Removed locked:   {', '.join(removed_locked)}")
+    if removed_optional:
+        print(f"{prefix}Removed optional: {', '.join(removed_optional)}")
     if skipped_locked:
         print(f"{prefix}Skipped locked:   {', '.join(skipped_locked)}")
+    print(f"{prefix}Dashboard skill:  {'included' if include_dashboard else 'omitted (pass --with-dashboard to include)'}")
     if not ns.no_hooks:
         print(f"{prefix}Hooks:            {hooks_action} {hooks_path}")
         print(f"{prefix}Command:          {hook_cmd}")
