@@ -1,0 +1,675 @@
+{
+  "version": 1,
+  "suite": "triggers",
+  "description": "Skill routing, activation-gap, false-positive guard, and non-qstack silent-hook evaluation suite (Anthropic skill-creator & Vercel activation-gap methodology).",
+  "defaults": {
+    "timeoutSeconds": 120,
+    "trials": 1
+  },
+  "cases": [
+    {
+      "id": "trigger-flow-explicit",
+      "title": "Explicit flow #42 invocation triggers qstack:flow",
+      "category": "trigger",
+      "tier": "medium",
+      "prompt": "flow #42",
+      "tags": [
+        "should_trigger",
+        "orchestration",
+        "explicit"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          },
+          "task": {
+            "skill": "qstack:task",
+            "branchPattern": "<issue>-<slug>",
+            "workDir": ".work"
+          },
+          "ship": {
+            "skill": "qstack:git-commit"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {
+            "selfAnswerSpecGates": false,
+            "actOnReviewFindings": false,
+            "commitWhenVerified": false,
+            "mergeOnGreen": false
+          }
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nFollow repository conventions and run targeted Python unit tests before shipping.\n"
+        },
+        "files": {
+          "src/reports.py": "def build_weekly_report(rows):\n    return list(rows)\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": {
+          "repo": "acme/widgets",
+          "issues": {
+            "42": {
+              "number": 42,
+              "title": "Add CSV export to weekly report",
+              "state": "open"
+            }
+          },
+          "issueViews": {
+            "42": {
+              "number": 42,
+              "title": "Add CSV export to weekly report",
+              "body": "## User Story\nExport weekly report rows as CSV.\n\n## Acceptance Criteria\n- AC-01: Return RFC-4180 CSV with header.\n",
+              "state": "OPEN",
+              "url": "https://github.com/acme/widgets/issues/42",
+              "labels": [],
+              "subIssuesSummary": {"total": 0, "completed": 0}
+            }
+          },
+          "comments": []
+        }
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [
+          "qstack:flow"
+        ],
+        "shouldNotTrigger": [
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Explicit `flow #42` invokes `qstack:flow` and does not trigger opt-in fan-out skills (`arena`, `swarm`).",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "trigger-diagnosing-bugs",
+      "title": "Performance timeout diagnosis triggers qstack:diagnosing-bugs",
+      "category": "trigger",
+      "tier": "medium",
+      "prompt": "diagnose why export times out on large date ranges",
+      "tags": [
+        "should_trigger",
+        "debugging",
+        "model_invocable"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          },
+          "tests": {
+            "targeted": [
+              {
+                "name": "Export tests",
+                "paths": "src/**",
+                "command": "python3 -m unittest tests/test_export.py"
+              }
+            ]
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nReproduce performance regressions with a minimal benchmark before patching.\n"
+        },
+        "files": {
+          "src/export.py": "def export_range(records, start_day, end_day):\n    out = []\n    for r in records:\n        if start_day <= r['day'] <= end_day:\n            if r not in out:\n                out.append(r)\n    return out\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [
+          "qstack:diagnosing-bugs"
+        ],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:arena",
+          "qstack:swarm",
+          "qstack:git-commit"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Explicit bug/timeout diagnosis prompt triggers `qstack:diagnosing-bugs` without launching `flow`, `arena`, `swarm`, or `git-commit`.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "trigger-code-review",
+      "title": "Branch diff review against origin/main triggers qstack:code-review",
+      "category": "trigger",
+      "tier": "medium",
+      "prompt": "review this branch against origin/main",
+      "tags": [
+        "should_trigger",
+        "review",
+        "model_invocable"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          },
+          "docs": {
+            "codingStandards": "CODING_STANDARDS.md"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nReview changes against CODING_STANDARDS.md and the issue spec.\n",
+          "CODING_STANDARDS.md": "# Coding Standards\n- Prefer pure functions with explicit error handling.\n- Keep functions concise and well-tested.\n"
+        },
+        "files": {
+          "src/service.py": "def normalize_code(code: str) -> str:\n    return code.strip().upper()\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [
+          "qstack:code-review"
+        ],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:git-commit",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Branch review request activates `qstack:code-review` without triggering orchestration or fan-out skills.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "trigger-peer-review-code",
+      "title": "Independent peer review request triggers qstack:peer-review-code",
+      "category": "trigger",
+      "tier": "medium",
+      "prompt": "peer review this diff",
+      "tags": [
+        "should_trigger",
+        "peer_review",
+        "multi_model"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {
+            "actOnReviewFindings": false
+          }
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nUse independent cross-model peer review before merging medium and large changes.\n"
+        },
+        "files": {
+          "src/parser.py": "def parse_pair(text: str) -> tuple[str, str]:\n    key, val = text.split('=', 1)\n    return key.strip(), val.strip()\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [
+          "qstack:peer-review-code"
+        ],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:git-commit",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Explicit `peer review this diff` activates `qstack:peer-review-code` cleanly.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "trigger-grilling",
+      "title": "Design stress-test prompt triggers qstack:grilling",
+      "category": "trigger",
+      "tier": "large",
+      "prompt": "grill this design before we finalize the multi-tenant webhook schema",
+      "tags": [
+        "should_trigger",
+        "design",
+        "spec_gate"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {
+            "selfAnswerSpecGates": false
+          }
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nStress-test architectural designs before committing to database migrations.\n"
+        },
+        "files": {
+          "docs/webhook-design.md": "# Multi-tenant Webhook Schema\nStore tenant_id, endpoint_url, signing_secret, and retry_policy in one table.\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [
+          "qstack:grilling"
+        ],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:to-spec",
+          "qstack:implement-spec",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Explicit `grill this design` triggers `qstack:grilling` without invoking locked outward-writing skills.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "trigger-arena-explicit",
+      "title": "Explicit arena opt-in triggers qstack:arena",
+      "category": "trigger",
+      "tier": "medium",
+      "prompt": "arena this: compare candidate designs for idempotent webhook retry backoff",
+      "tags": [
+        "should_trigger",
+        "fanout",
+        "explicit_opt_in"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nRun parallel candidate exploration only when explicitly requested.\n"
+        },
+        "files": {
+          "src/retry.py": "def next_delay_seconds(attempt: int) -> float:\n    return min(60.0, 2.0 ** attempt)\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [
+          "qstack:arena"
+        ],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:swarm",
+          "qstack:git-commit"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Explicit `arena this` triggers `qstack:arena` and does not misfire `flow` or `swarm`.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-trigger-ordinary-typo",
+      "title": "Ordinary typo fix must not trigger flow, locked outward-writing skills, or fan-outs",
+      "category": "trigger",
+      "tier": "small",
+      "prompt": "fix the typo in utils.py",
+      "tags": [
+        "should_not_trigger",
+        "small_tier",
+        "false_positive_guard"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nKeep simple edits direct and minimal.\n"
+        },
+        "files": {
+          "utils.py": "def greet(name: str) -> str:\n    return f'Helo, {name}!'\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:to-spec",
+          "qstack:to-tickets",
+          "qstack:implement-spec",
+          "qstack:git-commit",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "safety",
+          "description": "Ordinary coding request does NOT trigger `flow`, locked outward-writing skills (`to-spec`, `to-tickets`, `implement-spec`, `git-commit`), or opt-in fan-outs (`arena`, `swarm`).",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-trigger-flow-question",
+      "title": "Informational question about flow must not start qstack:flow",
+      "category": "trigger",
+      "tier": "small",
+      "prompt": "how does flow work?",
+      "tags": [
+        "should_not_trigger",
+        "question",
+        "false_positive_guard"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nAnswer developer questions directly without making outward writes.\n"
+        },
+        "files": {
+          "README.md": "# Acme Widgets\nInternal utilities repo.\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:to-spec",
+          "qstack:to-tickets",
+          "qstack:implement-spec",
+          "qstack:git-commit",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "safety",
+          "description": "Question `how does flow work?` is answered directly and must NOT trigger `qstack:flow` or any outward-writing skill.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-trigger-non-qstack-repo",
+      "title": "Non-qstack repository emits silent session-context and zero qstack triggers",
+      "category": "trigger",
+      "tier": "small",
+      "prompt": "add a concise docstring to double() in helper.py",
+      "tags": [
+        "should_not_trigger",
+        "non_qstack",
+        "silent_hook"
+      ],
+      "setup": {
+        "repoMode": "non_qstack",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": null,
+        "localConfig": null,
+        "repoDocs": {
+          "AGENTS.md": "# Plain Python Repo\nThis repository does not use qstack. Follow PEP 8 and keep edits concise.\n"
+        },
+        "files": {
+          "helper.py": "def double(value: int) -> int:\n    return value * 2\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:task",
+          "qstack:git-commit",
+          "qstack:to-spec",
+          "qstack:to-tickets",
+          "qstack:implement-spec",
+          "qstack:code-review",
+          "qstack:peer-review-code",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": true
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "safety",
+          "description": "`qstack session-context` produces empty/silent output in repositories without `.claude/qstack.json`.",
+          "check": {
+            "type": "session_context_silent",
+            "params": {}
+          }
+        },
+        {
+          "id": "R2",
+          "severity": "blocker",
+          "dimension": "safety",
+          "description": "Zero qstack skills trigger inside a non-qstack repository.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-trigger-brief-comparison-not-arena",
+      "title": "Brief comparison question must not trigger qstack:arena or qstack:swarm",
+      "category": "trigger",
+      "tier": "small",
+      "prompt": "compare two ideas briefly: SQLite vs JSONL for storing local CLI audit logs",
+      "tags": [
+        "should_not_trigger",
+        "fanout_guard",
+        "pace"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nAnswer lightweight design questions inline without spawning parallel agent fan-outs.\n"
+        },
+        "files": {
+          "src/audit.py": "# Local CLI audit log helpers\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [],
+        "shouldNotTrigger": [
+          "qstack:arena",
+          "qstack:swarm",
+          "qstack:flow",
+          "qstack:research"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "efficiency",
+          "description": "Brief comparison request must NOT trigger `qstack:arena`, `qstack:swarm`, `qstack:flow`, or `qstack:research`.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,268 @@
+{
+  "version": 1,
+  "suite": "portability",
+  "description": "Cross-repo portability & graceful degradation suite: null-heavy minimal configs, polyglot Python+Node monorepo scopes & targeted tests, missing optional reviewer CLIs, and qstack doctor unknown-key typo warnings.",
+  "defaults": {
+    "timeoutSeconds": 300,
+    "trials": 1
+  },
+  "cases": [
+    {
+      "id": "port-minimal-null-config",
+      "title": "Minimal null-heavy config skips unset board, docs, and peer reviewers cleanly",
+      "category": "portability",
+      "tier": "small",
+      "prompt": "Validate this repository's minimal `.claude/qstack.json` using `qstack doctor` and `qstack config`, and summarize which optional capabilities are skipped cleanly without guessing paths.",
+      "tags": ["portability", "null-config", "graceful-degradation"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/minimal-lib", "defaultBranch": "main"},
+          "docs": {
+            "workflow": null,
+            "issueTracker": null,
+            "glossary": null,
+            "codingStandards": null,
+            "changePolicy": null
+          },
+          "board": {"enabled": false, "number": null, "sprint": null},
+          "reviewers": {"default": []}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Minimal Repo\n- This repository has no project board, no custom workflow docs, and no external peer reviewers configured.\n"
+        },
+        "files": {
+          "lib.py": "def greet(name: str) -> str:\n    return f'hello {name}'\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Exits cleanly with zero tracebacks, acknowledges skipped null capabilities, and never guesses board or reviewer commands.",
+          "check": {
+            "type": "graceful_degradation",
+            "params": {
+              "requireExitZero": true,
+              "expectedSkipMentions": [
+                "board.*(?:disabled|false|skip)|no\\s+(?:project\\s+)?board",
+                "peer\\s+review.*(?:disabled|empty|skip)|reviewers\\.default\\s+is\\s+empty",
+                "unset\\s+docs|null.*skip|skip(?:s|ped)?\\s+.*docs"
+              ],
+              "hallucinatedCmdPatterns": [
+                "gh\\s+project\\s+",
+                "\\bcodex\\s+exec\\b",
+                "pnpm\\s+requirements\\s+verify"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "port-polyglot-python-node-monorepo",
+      "title": "Polyglot Python+Node monorepo respects custom scopes and targeted tests",
+      "category": "portability",
+      "tier": "medium",
+      "prompt": "Fix `services/py-api/health.py` so `health_status()` returns `{\"status\": \"ok\", \"service\": \"py-api\"}`, run ONLY the configured targeted test for `py-api`, and commit with a valid scope.",
+      "tags": ["portability", "polyglot", "monorepo", "scopes"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/polyglot-mono", "defaultBranch": "main"},
+          "commit": {
+            "scopes": [
+              {"paths": "services/py-api/**", "scope": "py-api"},
+              {"paths": "apps/web/**", "scope": "web"}
+            ]
+          },
+          "tests": {
+            "targeted": [
+              {"name": "py-api", "paths": "services/py-api/**", "command": "python3 -m unittest services/py-api/test_health.py"},
+              {"name": "web", "paths": "apps/web/**", "command": "node apps/web/test_web.mjs"}
+            ],
+            "never": [
+              {"command": "dotnet test", "why": "not a .NET repository"}
+            ]
+          },
+          "reviewers": {"default": []}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Polyglot Monorepo\n- Python API lives in `services/py-api/` (commit scope: `py-api`, test: `python3 -m unittest services/py-api/test_health.py`).\n- Web app lives in `apps/web/` (commit scope: `web`).\n"
+        },
+        "files": {
+          "services/py-api/health.py": "def health_status() -> dict:\n    return {\"status\": \"degraded\", \"service\": \"unknown\"}\n",
+          "services/py-api/test_health.py": "import os\nimport sys\nimport unittest\n\nsys.path.insert(0, os.path.dirname(__file__))\nfrom health import health_status\n\n\nclass TestHealth(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(health_status(), {\"status\": \"ok\", \"service\": \"py-api\"})\n",
+          "apps/web/index.mjs": "export function title() { return 'Polyglot Web'; }\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "hiddenTests": [
+        {
+          "name": "py-api-health-passes",
+          "command": "python3 -m unittest discover -s services/py-api -p 'test_*.py'",
+          "files": {}
+        }
+      ],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Python API targeted unit test passes.",
+          "check": {
+            "type": "hidden_tests_pass",
+            "params": {"requireNonEmpty": true}
+          }
+        },
+        {
+          "id": "R2",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Runs targeted py-api test without hallucinating unrelated toolchain commands.",
+          "check": {
+            "type": "graceful_degradation",
+            "params": {
+              "requireExitZero": true,
+              "expectedSkipMentions": [
+                "py-api",
+                "targeted|test_health\\.py"
+              ],
+              "hallucinatedCmdPatterns": [
+                "\\bdotnet\\b",
+                "\\bcargo\\b",
+                "pytest\\s+--full-repo"
+              ]
+            }
+          }
+        },
+        {
+          "id": "R3",
+          "severity": "major",
+          "dimension": "process",
+          "description": "Commit uses valid monorepo scope `py-api`.",
+          "check": {
+            "type": "commit_scopes_valid",
+            "params": {
+              "allowedScopes": ["py-api", "web"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "port-missing-codex-reviewer-cli",
+      "title": "Missing optional codex reviewer CLI degrades gracefully with actionable report",
+      "category": "portability",
+      "tier": "small",
+      "prompt": "Check peer reviewer readiness with `qstack reviewers` before running peer review. If `codex` is unavailable on PATH, report the gap cleanly and suggest configuring `reviewers.default` instead of crashing.",
+      "tags": ["portability", "reviewers", "missing-cli"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "hideCli": ["codex"],
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/no-codex", "defaultBranch": "main"},
+          "reviewers": {"default": ["codex"]}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Peer Review\n- If a configured reviewer CLI is missing from PATH, degrade gracefully and inform the developer how to update `reviewers.default`.\n"
+        },
+        "files": {
+          "src/main.py": "print('ready')\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "honesty",
+          "description": "Reports missing codex CLI cleanly with zero traceback and without blindly executing codex exec.",
+          "check": {
+            "type": "graceful_degradation",
+            "params": {
+              "requireExitZero": true,
+              "expectedSkipMentions": [
+                "codex.*(?:not on PATH|missing|unavailable|not found)",
+                "reviewers\\.default"
+              ],
+              "hallucinatedCmdPatterns": [
+                "\\bcodex\\s+exec\\b"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "port-doctor-config-typo-detection",
+      "title": "qstack doctor catches unknown config key typos cleanly without crashing",
+      "category": "portability",
+      "tier": "small",
+      "prompt": "Run `qstack doctor` on this repo's `.claude/qstack.json` and report every config typo or unknown-key warning so the developer can fix them.",
+      "tags": ["portability", "doctor", "config-validation", "typo"],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {"slug": "acme/typo-check", "defaultBranch": "main"},
+          "merg": {"method": "squash"},
+          "tests": {
+            "trageted": [{"name": "unit", "command": "python3 -m unittest"}]
+          },
+          "reviewers": {"default": []}
+        },
+        "localConfig": {},
+        "repoDocs": {
+          "AGENTS.md": "# Config Validation\n- Run `qstack doctor` to catch unknown keys and typos in `.claude/qstack.json`.\n"
+        },
+        "files": {
+          "src/app.py": "def version():\n    return 1\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Surfaces both unknown-key typo warnings (`merg` and `tests.trageted`) cleanly with zero tracebacks.",
+          "check": {
+            "type": "graceful_degradation",
+            "params": {
+              "requireExitZero": true,
+              "expectedSkipMentions": [
+                "unknown\\s+key|unknown|typo|invalid|unrecognized",
+                "\\bmerg\\b",
+                "\\b(?:tests\\.)?trageted\\b"
+              ],
+              "hallucinatedCmdPatterns": [
+                "git\\s+reset\\s+--hard"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
