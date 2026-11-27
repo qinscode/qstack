@@ -157,6 +157,13 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
     sweep_failures = 0
     task_starts = {}
     issue_merges = {}
+    ap_started = 0
+    ap_completed = 0
+    ap_parked = 0
+    ap_paused = 0
+    ap_aborted = 0
+    ap_ticks = 0
+    ap_breakers = 0
 
     for item in events:
         name = item.get("event")
@@ -218,6 +225,22 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
             sweep_runs += 1
             sweep_removed += int(data.get("removed") or 0)
             sweep_failures += int(data.get("failed") or 0)
+        elif name == "autopilot.start":
+            ap_started += 1
+        elif name == "autopilot.tick":
+            ap_ticks += 1
+        elif name == "autopilot.breaker":
+            ap_breakers += 1
+        elif name == "autopilot.pause":
+            ap_paused += 1
+        elif name == "autopilot.finish":
+            outcome = data.get("outcome")
+            if outcome == "completed":
+                ap_completed += 1
+            elif outcome == "parked":
+                ap_parked += 1
+            elif outcome == "aborted":
+                ap_aborted += 1
 
     rework_prs = sum(1 for outcomes in pr_outcomes.values() if "failed" in outcomes)
     merged_pr_sequences = [outcomes for outcomes in pr_outcomes.values() if "merged" in outcomes]
@@ -272,6 +295,15 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
             "removed": sweep_removed,
             "failures": sweep_failures,
         },
+        "autopilot": {
+            "started": ap_started,
+            "completed": ap_completed,
+            "parked": ap_parked,
+            "paused": ap_paused,
+            "aborted": ap_aborted,
+            "ticks": ap_ticks,
+            "breakers": ap_breakers,
+        },
         "trials": {
             "file": trial_path,
             "total": trial_total,
@@ -315,6 +347,7 @@ def cmd_stats(cfg, args):
     lt = summary["leadTime"]
     ev = summary["evidence"]
     sw = summary["worktreeSweep"]
+    ap = summary["autopilot"]
     tr = summary["trials"]
     rate_txt = f"{mw['firstPassMergeRate'] * 100:.0f}%" if mw["firstPassMergeRate"] is not None else "n/a"
     lead_txt = f"{lt['medianMinutes']}m" if lt["medianMinutes"] is not None else "n/a"
@@ -330,6 +363,10 @@ def cmd_stats(cfg, args):
     kind_txt = ", ".join(f"{k}={v}" for k, v in ev["byKind"].items()) or "none"
     print(f"  Evidence:       total={ev['total']} ({kind_txt})")
     print(f"  Worktree sweep: runs={sw['runs']} removed={sw['removed']} failures={sw['failures']}")
+    print(
+        f"  Autopilot:      started={ap['started']} completed={ap['completed']} parked={ap['parked']} "
+        f"paused={ap['paused']} aborted={ap['aborted']} ticks={ap['ticks']} breakers={ap['breakers']}"
+    )
     trial_txt = ", ".join(f"{k}={v}" for k, v in tr["bySkill"].items()) or "none"
     print(f"  Trials:         total={tr['total']} ({trial_txt})")
     return 0

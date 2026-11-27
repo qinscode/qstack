@@ -85,3 +85,17 @@ for the developer at the end of the report:
 `qstack merge-watch` enforces `merge.holdPaths`, `merge.highRiskPaths` / `merge.selfApproval.statementLinePrefix`, the switch, and the team cap itself: it prints
 `GREEN … - not merged: <why>` instead of merging. For the remaining cases (review requested first, unseen commits, or a migration-only high-risk PR missing its self-approval section), pass
 `--no-merge` when one applies. Say which condition held the PR and wait.
+
+## `autonomy.unattendedMerge`
+
+Applies ONLY to explicit `qstack:autopilot` runs (invoked via `qstack merge-watch <pr> --unattended`).
+
+- **Off (default):** `autopilot` drives the work through verification, opens the PR, waits for CI to turn green, checks all holds and required evidence, and stops at **merge-ready** for the developer.
+- **On:** allows `qstack merge-watch <pr> --unattended` to merge when **every** condition below holds:
+  1. `merge.agentMerge` is not `"never"` (team cap forces both `mergeOnGreen` and `unattendedMerge` to `false`);
+  2. `autonomy.mergeOnGreen` is also `true`;
+  3. `qstack hold-check` is clear (zero `merge.holdPaths` matches);
+  4. zero `merge.highRiskPaths` matches (an unattended run **never** merges a high-risk PR, even if a self-approval section exists);
+  5. every `merge.requireEvidence` kind passes for the PR's pinned `headRefOid` (with `review` optionally carried across a clean rebase via `git patch-id` when `merge.carryReviewOnPatchId` is `true`).
+
+Prose instructions in chat ("going to bed", "keep going") never relax a team guardrail (`merge.agentMerge`, `holdPaths`, `highRiskPaths`, `requireEvidence`) or override `autonomy.unattendedMerge: false`.

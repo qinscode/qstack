@@ -1,0 +1,5 @@
+interface:
+  display_name: "Autopilot"
+  short_description: "Guarded poteto-mode autonomous loop with audit trail & pause/pickup"
+policy:
+  allow_implicit_invocation: false

@@ -251,6 +251,22 @@ def cmd_doctor(cfg, args):
     cleanup_wt = data["autonomy"].get("cleanupWorktreeOnMerge")
     if cleanup_wt is not None and not isinstance(cleanup_wt, bool):
         add("FAIL", f"autonomy.cleanupWorktreeOnMerge = {cleanup_wt!r}: must be a boolean")
+    carry_review = data["merge"].get("carryReviewOnPatchId", True)
+    if not isinstance(carry_review, bool):
+        add("FAIL", f"merge.carryReviewOnPatchId = {carry_review!r}: must be a boolean")
+    if data["autonomy"].get("unattendedMerge") and not data["autonomy"].get("mergeOnGreen"):
+        add("WARN", "autonomy.unattendedMerge is true while autonomy.mergeOnGreen is false: unattended runs will still stop at merge-ready")
+    ap_cfg = (data.get("pace") or {}).get("autopilot")
+    if isinstance(ap_cfg, dict):
+        for key, minimum in (("maxIterations", 1), ("maxStagnant", 1), ("budgetMinutes", 5), ("heartbeatMinutes", 1)):
+            val = ap_cfg.get(key)
+            if isinstance(val, bool) or not isinstance(val, int) or val < minimum:
+                add("FAIL", f"pace.autopilot.{key} = {val!r}: must be an integer >= {minimum}")
+        audit_flag = ap_cfg.get("crossModelTrailAudit")
+        if not isinstance(audit_flag, bool):
+            add("FAIL", f"pace.autopilot.crossModelTrailAudit = {audit_flag!r}: must be a boolean")
+    elif ap_cfg is not None:
+        add("FAIL", f"pace.autopilot = {ap_cfg!r}: must be an object")
 
     if cfg.main_checkout:
         wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=cfg.main_checkout)

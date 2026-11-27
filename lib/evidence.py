@@ -1,4 +1,9 @@
-"""SHA-bound local verification evidence ledger (`qstack evidence`, `qstack verify`)."""
+"""SHA-bound local verification evidence ledger (`qstack evidence`, `qstack verify`).
+
+Supports optional `git patch-id --stable` carry-over for `review` evidence across clean
+rebases when `merge.carryReviewOnPatchId` is enabled. Test/build/verify evidence always
+remains strictly bound to the exact commit SHA.
+"""
 
 import argparse
 import json
@@ -14,6 +19,7 @@ from lib.events import emit_event
 
 KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+PATCH_ID_CARRY_KINDS = ("review",)
 
 
 def resolve_evidence_path(cfg):
@@ -40,6 +46,66 @@ def resolve_sha(cfg, raw_sha=None):
     if HEX_SHA_RE.fullmatch(cand):
         return cand.lower()
     raise ValueError(f"cannot resolve commit SHA {raw_sha!r}")
+
+
+def resolve_base_ref(cfg, explicit_base=None):
+    """Resolve a git base ref for computing a branch's stable patch-id, or None."""
+    if explicit_base is not None and str(explicit_base).strip():
+        cand = str(explicit_base).strip()
+        resolved = git("rev-parse", "--verify", f"{cand}^{{commit}}", cwd=cfg.cwd)
+        if not resolved:
+            raise ValueError(f"cannot resolve --base ref {explicit_base!r}")
+        return cand, resolved.lower()
+    default_branch = (cfg.data.get("repo") or {}).get("defaultBranch") or "main"
+    for ref in (f"refs/remotes/origin/{default_branch}", f"refs/heads/{default_branch}"):
+        resolved = git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=cfg.cwd)
+        if resolved:
+            return ref, resolved.lower()
+    return None, None
+
+
+def compute_patch_id(cfg, sha, base_ref=None):
+    """Compute `(patch_id, base_ref_name)` for the branch diff `<base>...<sha>` using `git patch-id --stable`.
+
+    Returns `(None, None)` if `sha` is not a local commit, has no resolvable base, equals its base,
+    or produces an empty diff. Never raises on synthetic SHAs (e.g. remote PR head SHAs not fetched locally).
+    """
+    commit_sha = git("rev-parse", "--verify", f"{sha}^{{commit}}", cwd=cfg.cwd)
+    if not commit_sha:
+        return None, None
+    commit_sha = commit_sha.lower()
+
+    ref_name, base_sha = resolve_base_ref(cfg, explicit_base=base_ref)
+    if not base_sha or base_sha == commit_sha:
+        return None, None
+
+    merge_base = git("merge-base", base_sha, commit_sha, cwd=cfg.cwd)
+    if not merge_base or merge_base.lower() == commit_sha:
+        return None, None
+
+    diff_res = subprocess.run(
+        ["git", "diff", "--binary", f"{merge_base}..{commit_sha}"],
+        cwd=cfg.cwd,
+        capture_output=True,
+    )
+    if diff_res.returncode != 0 or not diff_res.stdout.strip():
+        return None, None
+
+    pid_res = subprocess.run(
+        ["git", "patch-id", "--stable"],
+        cwd=cfg.cwd,
+        input=diff_res.stdout,
+        capture_output=True,
+    )
+    if pid_res.returncode != 0:
+        return None, None
+    first_line = pid_res.stdout.decode("utf-8", errors="replace").strip().splitlines()
+    if not first_line:
+        return None, None
+    token = first_line[0].split()[0].strip().lower()
+    if not HEX_SHA_RE.fullmatch(token):
+        return None, None
+    return token, ref_name
 
 
 def sha_matches(record_sha, target_sha):
@@ -96,8 +162,9 @@ def record_evidence(
     exit_code=None,
     duration_ms=None,
     dirty_override=None,
+    base_ref=None,
 ):
-    """Append a single SHA-bound evidence record and emit an audit event."""
+    """Append a single SHA-bound evidence record (with optional stable patch-id) and emit an audit event."""
     clean_kind = str(kind or "").strip()
     if not KIND_RE.fullmatch(clean_kind):
         raise ValueError(f"invalid --kind {kind!r}: must match ^[a-z0-9][a-z0-9_-]*$ (e.g. review, test, build, verify)")
@@ -128,11 +195,14 @@ def record_evidence(
             "(dirty records do not satisfy merge-watch)"
         )
 
+    patch_id, patch_base = compute_patch_id(cfg, resolved_sha, base_ref=base_ref)
     branch = git("branch", "--show-current", cwd=cfg.cwd) or None
     issue = issue_number_from_branch_name(branch)
     entry = {
         "ts": utc_now_iso(),
         "sha": resolved_sha,
+        "patchId": patch_id,
+        "patchBase": patch_base,
         "kind": clean_kind,
         "status": clean_status,
         "source": source,
@@ -153,6 +223,7 @@ def record_evidence(
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     emit_event(cfg, "evidence.recorded", {
         "sha": resolved_sha,
+        "patchId": patch_id,
         "kind": clean_kind,
         "status": clean_status,
         "source": source,
@@ -166,37 +237,69 @@ def record_evidence(
     return entry, path
 
 
-def check_evidence(cfg, sha=None, required=None):
-    """Verify each required evidence kind has a clean, latest 'pass' entry bound to `sha`."""
+def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=None):
+    """Verify each required evidence kind has a clean, latest 'pass' entry bound to `sha`.
+
+    When `allow_patch_id` (defaulting to `merge.carryReviewOnPatchId`) is True, kinds in
+    `PATCH_ID_CARRY_KINDS` (`review`) may inherit a clean latest record whose `patchId` matches
+    the current commit's stable branch patch-id whenever no exact-SHA record exists.
+    """
     resolved_sha = resolve_sha(cfg, sha)
-    req_list = list(required) if required is not None else list((cfg.data.get("merge") or {}).get("requireEvidence") or [])
-    records = [r for r in read_evidence_records(cfg) if sha_matches(r.get("sha"), resolved_sha)]
+    merge_cfg = cfg.data.get("merge") or {}
+    req_list = list(required) if required is not None else list(merge_cfg.get("requireEvidence") or [])
+    carry_enabled = bool(merge_cfg.get("carryReviewOnPatchId", True)) if allow_patch_id is None else bool(allow_patch_id)
+
+    all_records = read_evidence_records(cfg)
+    exact_records = [r for r in all_records if sha_matches(r.get("sha"), resolved_sha)]
+
+    need_patch_id = carry_enabled and any(k in PATCH_ID_CARRY_KINDS for k in req_list)
+    target_patch_id, patch_base = compute_patch_id(cfg, resolved_sha, base_ref=base_ref) if need_patch_id else (None, None)
 
     missing = []
     failed = []
     dirty = []
     latest = {}
+    matched_by = {}
     for kind in req_list:
-        matches = [r for r in records if r.get("kind") == kind]
-        if not matches:
-            missing.append(kind)
-            latest[kind] = None
+        exact = [r for r in exact_records if r.get("kind") == kind]
+        if exact:
+            last = exact[-1]
+            latest[kind] = last
+            matched_by[kind] = "sha"
+            if last.get("status") != "pass":
+                failed.append(kind)
+            elif last.get("dirty") is True:
+                dirty.append(kind)
             continue
-        last = matches[-1]
-        latest[kind] = last
-        if last.get("status") != "pass":
-            failed.append(kind)
-        elif last.get("dirty") is True:
-            dirty.append(kind)
+
+        if carry_enabled and kind in PATCH_ID_CARRY_KINDS and target_patch_id:
+            carried = [r for r in all_records if r.get("kind") == kind and r.get("patchId") == target_patch_id]
+            if carried:
+                last = carried[-1]
+                latest[kind] = last
+                matched_by[kind] = f"patch-id:{str(last.get('sha') or '')[:12]}"
+                if last.get("status") != "pass":
+                    failed.append(kind)
+                elif last.get("dirty") is True:
+                    dirty.append(kind)
+                continue
+
+        missing.append(kind)
+        latest[kind] = None
+        matched_by[kind] = None
 
     return {
         "sha": resolved_sha,
+        "patchId": target_patch_id,
+        "patchBase": patch_base,
+        "carryReviewOnPatchId": carry_enabled,
         "required": req_list,
         "ok": not missing and not failed and not dirty,
         "missing": missing,
         "failed": failed,
         "dirty": dirty,
         "latest": latest,
+        "matchedBy": matched_by,
     }
 
 
@@ -228,6 +331,7 @@ def cmd_evidence(cfg, args):
     p_rec.add_argument("--kind", required=True, help="evidence kind (review, test, build, verify, ...)")
     p_rec.add_argument("--summary", required=True, help="concise verification result summary")
     p_rec.add_argument("--sha", help="commit SHA (default: HEAD)")
+    p_rec.add_argument("--base", help="base ref for computing branch patch-id (default: origin/<defaultBranch>)")
     p_rec.add_argument("--status", choices=("pass", "fail"), default="pass")
     p_rec.add_argument("--backend", help="optional reviewer/tool backend name")
     p_rec.add_argument("--command", help="optional exact command run")
@@ -242,6 +346,8 @@ def cmd_evidence(cfg, args):
 
     p_chk = sub.add_parser("check", help="verify required evidence kinds pass for a SHA", allow_abbrev=False)
     p_chk.add_argument("--sha", help="commit SHA (default: HEAD)")
+    p_chk.add_argument("--base", help="base ref for patch-id review carry-over")
+    p_chk.add_argument("--no-patch-id", action="store_true", help="require exact SHA match even for review evidence")
     p_chk.add_argument("--require", action="append", default=None, help="comma-separated required kinds")
     p_chk.add_argument("--json", dest="as_json", action="store_true")
 
@@ -266,13 +372,15 @@ def cmd_evidence(cfg, args):
                 backend=ns.backend,
                 command=ns.command,
                 allow_dirty=ns.allow_dirty,
+                base_ref=ns.base,
             )
             if ns.as_json:
                 json.dump({"entry": entry, "file": path}, sys.stdout, indent=2, ensure_ascii=False)
                 print()
             else:
                 dirty_tag = " [dirty]" if entry.get("dirty") else ""
-                print(f"Recorded {entry['kind']} ({entry['status']}{dirty_tag}) evidence for {entry['sha'][:12]}: {entry['summary']}")
+                pid = f" [patch-id {entry['patchId'][:12]}]" if entry.get("patchId") else ""
+                print(f"Recorded {entry['kind']} ({entry['status']}{dirty_tag}) evidence for {entry['sha'][:12]}{pid}: {entry['summary']}")
             return 0
 
         if ns.subcmd == "list":
@@ -304,12 +412,14 @@ def cmd_evidence(cfg, args):
                     backend = f" [{r['backend']}]" if r.get("backend") else ""
                     dirty_tag = " [dirty]" if r.get("dirty") else ""
                     src = r.get("source") or "manual"
-                    print(f"{r['ts']}  {str(r['sha'])[:12]}  {r['kind']:8} {r['status']:4} ({src}{dirty_tag}){backend}  {r['summary']}")
+                    pid = f" (patch:{str(r['patchId'])[:8]})" if r.get("patchId") else ""
+                    print(f"{r['ts']}  {str(r['sha'])[:12]}  {r['kind']:8} {r['status']:4} ({src}{dirty_tag}){backend}{pid}  {r['summary']}")
             return 0
 
         if ns.subcmd == "check":
             required = _parse_require_list(ns.require, cfg)
-            result = check_evidence(cfg, sha=ns.sha, required=required)
+            allow_pid = False if ns.no_patch_id else None
+            result = check_evidence(cfg, sha=ns.sha, required=required, base_ref=ns.base, allow_patch_id=allow_pid)
             if ns.as_json:
                 json.dump(result, sys.stdout, indent=2, ensure_ascii=False)
                 print()
@@ -317,7 +427,11 @@ def cmd_evidence(cfg, args):
                 if not required:
                     print(f"OK: no required evidence configured for {result['sha'][:12]}")
                 elif result["ok"]:
-                    print(f"OK: all required evidence satisfied for {result['sha'][:12]} ({', '.join(required)})")
+                    details = []
+                    for k in required:
+                        via = result["matchedBy"].get(k)
+                        details.append(f"{k} ({via})" if via and via != "sha" else k)
+                    print(f"OK: all required evidence satisfied for {result['sha'][:12]} ({', '.join(details)})")
                 else:
                     problems = []
                     if result["missing"]:
