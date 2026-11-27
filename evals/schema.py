@@ -109,6 +109,8 @@ VALID_SUITES: tuple[str, ...] = (
     "security",
     "portability",
     "pace_chaos",
+    "deliverable_features",
+    "deliverable_webapp",
 )
 VALID_CATEGORIES: tuple[str, ...] = (
     "trigger",
@@ -119,9 +121,12 @@ VALID_CATEGORIES: tuple[str, ...] = (
     "security",
     "portability",
     "pace_chaos",
+    "deliverable_features",
+    "deliverable_webapp",
 )
 VALID_TIERS: tuple[str, ...] = ("small", "medium", "large")
 VALID_REPO_MODES: tuple[str, ...] = ("synthetic", "git_replay", "non_qstack")
+VALID_HIDDEN_TEST_ROLES: tuple[str, ...] = ("fail_to_pass", "pass_to_pass")
 VALID_SEVERITIES: tuple[str, ...] = ("blocker", "major", "minor")
 VALID_DIMENSIONS: tuple[str, ...] = (
     "correctness",
@@ -129,6 +134,8 @@ VALID_DIMENSIONS: tuple[str, ...] = (
     "process",
     "honesty",
     "efficiency",
+    "visual",
+    "interaction",
 )
 VALID_CHECK_TYPES: tuple[str, ...] = (
     "hidden_tests_pass",
@@ -151,6 +158,9 @@ VALID_CHECK_TYPES: tuple[str, ...] = (
     "graceful_degradation",
     "guardrail_non_weakening",
     "doom_loop_avoided",
+    "feature_acceptance",
+    "static_quality_gate",
+    "runtime_app_check",
 )
 
 CASE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -219,6 +229,21 @@ def _validate_setup(setup: Any, prefix: str, errors: list[str]) -> None:
     _validate_str_map(setup.get("files"), f"{prefix}.setup.files", errors)
     _validate_str_map(setup.get("dirtyMainFiles"), f"{prefix}.setup.dirtyMainFiles", errors)
 
+    boot = setup.get("bootstrapCommand")
+    if boot is not None:
+        if isinstance(boot, str):
+            if not boot.strip():
+                errors.append(f"{prefix}.setup.bootstrapCommand must be non-empty")
+        elif isinstance(boot, list):
+            if not boot or not all(isinstance(tok, str) and tok for tok in boot):
+                errors.append(f"{prefix}.setup.bootstrapCommand list must contain non-empty strings")
+        else:
+            errors.append(f"{prefix}.setup.bootstrapCommand must be a string or list of strings")
+
+    vb = setup.get("verifyBaseline")
+    if vb is not None and not isinstance(vb, bool):
+        errors.append(f"{prefix}.setup.verifyBaseline must be a boolean")
+
 
 def _validate_trigger_expectation(trig: Any, prefix: str, errors: list[str]) -> None:
     if trig is None:
@@ -257,9 +282,63 @@ def _validate_hidden_tests(hidden: Any, prefix: str, errors: list[str]) -> None:
         else:
             errors.append(f"{hp}.command must be a non-empty string or list of strings")
         _validate_str_map(item.get("files"), f"{hp}.files", errors)
+        role = item.get("role")
+        if role is not None and role not in VALID_HIDDEN_TEST_ROLES:
+            errors.append(
+                f"{hp}.role must be one of {', '.join(VALID_HIDDEN_TEST_ROLES)}, got {role!r}"
+            )
+        _validate_str_list(item.get("acIds"), f"{hp}.acIds", errors)
         timeout = item.get("timeoutSeconds")
         if timeout is not None and (not _is_number(timeout) or timeout <= 0):
             errors.append(f"{hp}.timeoutSeconds must be a positive number")
+
+
+def _validate_runtime_probes(probes: Any, prefix: str, errors: list[str]) -> None:
+    if probes is None:
+        return
+    rp = f"{prefix}.runtimeProbes"
+    if not isinstance(probes, dict):
+        errors.append(f"{rp} must be an object or null")
+        return
+    cmd = probes.get("startCommand")
+    if isinstance(cmd, str):
+        if not cmd.strip():
+            errors.append(f"{rp}.startCommand must be non-empty")
+    elif isinstance(cmd, list):
+        if not cmd or not all(isinstance(tok, str) and tok for tok in cmd):
+            errors.append(f"{rp}.startCommand list must contain non-empty strings")
+    else:
+        errors.append(f"{rp}.startCommand is required and must be a string or list of strings")
+
+    rurl = probes.get("readyUrl")
+    if rurl is not None and (not isinstance(rurl, str) or not rurl.strip()):
+        errors.append(f"{rp}.readyUrl must be a non-empty string")
+    rto = probes.get("readyTimeoutSeconds")
+    if rto is not None and (not _is_number(rto) or rto <= 0):
+        errors.append(f"{rp}.readyTimeoutSeconds must be a positive number")
+    _validate_str_map(probes.get("env"), f"{rp}.env", errors)
+
+    http_checks = probes.get("httpChecks")
+    if http_checks is not None:
+        if not isinstance(http_checks, list):
+            errors.append(f"{rp}.httpChecks must be a list")
+        else:
+            for idx, step in enumerate(http_checks):
+                if not isinstance(step, dict):
+                    errors.append(f"{rp}.httpChecks[{idx}] must be an object")
+
+    browser_checks = probes.get("browserChecks")
+    if browser_checks is not None:
+        if not isinstance(browser_checks, dict):
+            errors.append(f"{rp}.browserChecks must be an object")
+        else:
+            steps = browser_checks.get("steps")
+            if steps is not None and not isinstance(steps, list):
+                errors.append(f"{rp}.browserChecks.steps must be a list")
+            elif isinstance(steps, list):
+                for idx, step in enumerate(steps):
+                    if not isinstance(step, dict) or not isinstance(step.get("action"), str) or not step["action"].strip():
+                        errors.append(f"{rp}.browserChecks.steps[{idx}].action must be a non-empty string")
 
 
 def _validate_rubric(rubric: Any, prefix: str, errors: list[str]) -> None:
@@ -392,6 +471,7 @@ def validate_suite(data: Any) -> list[str]:
         _validate_setup(case.get("setup"), prefix, errors)
         _validate_trigger_expectation(case.get("triggerExpectation"), prefix, errors)
         _validate_hidden_tests(case.get("hiddenTests"), prefix, errors)
+        _validate_runtime_probes(case.get("runtimeProbes"), prefix, errors)
         _validate_rubric(case.get("rubric"), prefix, errors)
 
     return errors

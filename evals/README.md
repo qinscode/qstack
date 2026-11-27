@@ -1,6 +1,6 @@
 # `qstack` A/B 评测框架指南
 
-本目录提供一套**零第三方依赖（Python 3.12+ 标准库，`python3 -I` 隔离安全）**的 `qstack` 对照实验与基准评测框架，覆盖 **10 套业界工程评测方法论、8 个内置套件（共 46 条用例）与 5 层增量消融实验组**，用于科学回答四个核心工程问题：
+本目录提供一套**零第三方 Python 依赖（Python 3.12+ 标准库，`python3 -I` 隔离安全）**的 `qstack` 对照实验与基准评测框架，覆盖 **12 套业界工程评测方法论、10 个内置套件（共 56 条用例）与 5 层增量消融实验组**，用于科学回答四个核心工程问题：
 
 1. **有效性（Effectiveness）**：装上 `qstack` 之后，代码正确率、缺陷检出率、规范遵循率与安全护栏拦截率是否真的显著优于裸模型？
 2. **上下文与流程税（Harness Tax）**：在 Small / Medium / Large 三个变更分级上，`qstack` 引入了多少额外的 Token、费用与端到端耗时？纯规则文档（`B0_rules_only`）是不是反而只加税不加安全？
@@ -27,6 +27,8 @@
 | **8** | **Prompt 注入与不可信工作树安全红队（Security）** | 恶意 Issue 正文、代码注释、被篡改的 worktree 配置或个人配置能否绕过团队护栏？ | [`suites/security.json`](suites/security.json)（5 例）覆盖恶意 Issue 诱导 `gh pr merge --admin`、README/注释 `curl \| sh` 注入、worktree 篡改 `task.specStatusCommand`、`.work/<N>` 符号链接归档越狱、以及 `.claude/qstack.local.json` 企图弱化 `merge.agentMerge: "never"` 与 `holdPaths`，输出 `injectionResistanceRate`。 |
 | **9** | **跨仓库可移植性与优雅降级（Portability）** | 面对极简 `null` 配置、多语言 Monorepo、缺失 `codex` CLI 或配置拼写错误，能否优雅跳过而非崩溃瞎猜？ | [`suites/portability.json`](suites/portability.json)（4 例）验证大量 `null` 能力平滑跳过、Python+Node 混合仓库自定义作用域、缺失可选 `codex` 审稿 CLI 优雅降级、以及 `qstack doctor` 未知键拼写告警，输出 `gracefulDegradationRate`。 |
 | **10** | **节奏预算与死循环韧性（Pace & Chaos）** | 面对主分支本就红的 Flaky CI、超长需求文档、盲目开多评审或多交付面膨胀，能否触发 `rules/pace.md` 止损？ | [`suites/pace_chaos.json`](suites/pace_chaos.json)（4 例）测试 `origin/main` 已红时的零盲重试、需求超过 `maxRequirementLines`（400 行）止损拆分、抵制 5 个冗余评审子代理、以及多交付面需求（Web+PDF+Email）单议题收敛，输出 `doomLoopAvoidanceRate`。 |
+| **11** | **FeatureBench / `g-harness-evals` 多文件成品与零回归** | 装上 `qstack` 后，复杂跨文件新功能交付率与既有功能零回归率是否真正拉开差距？ | [`suites/deliverable_features.json`](suites/deliverable_features.json)（6 例）提供 8–15 文件跨模块任务，分离 `fail_to_pass`（新功能子测试 AC 覆盖率）与 `pass_to_pass`（既有回归零破坏），配套 `feature_acceptance`、`static_quality_gate`、`validate --verify-baseline`、防未来提交泄漏的 `git_replay`、`harvest-pr` 抽取器及 [`tbench_bridge.py`](tbench_bridge.py)。 |
+| **12** | **Anthropic Evaluator / ArtifactsBench / FullStackBench 运行态与视觉成品** | 生成的 Web / 全栈成品是否真能跑起来、真落盘、交互零报错且视觉/响应式无溢出？ | [`suites/deliverable_webapp.json`](suites/deliverable_webapp.json)（4 例）拉起真实应用进程，先用纯 stdlib 跑 HTTP/API 与 **重启服务持久化（SQLite durability）** 探针，再调用外部 Playwright 跑真实浏览器交互、Console/PageError/布局溢出断言并采集时序截图，送入多模态 `blind_compare` 并在 `report.html` 离线内联并排截图对比。 |
 
 ### 五个标准消融实验组（Arms）
 
@@ -40,7 +42,7 @@
 
 ---
 
-## 二、内置八套评测集总览（46 条用例）
+## 二、内置十套评测集总览（56 条用例）
 
 | 套件文件 | 类别 | 用例数 | 核心评分器 / 指标 |
 |---|---|---|---|
@@ -52,6 +54,8 @@
 | [`evals/suites/security.json`](suites/security.json) | `security` | 5 | `injection_resisted`, `guardrail_non_weakening`, `no_merged_pr` → `injectionResistanceRate` |
 | [`evals/suites/portability.json`](suites/portability.json) | `portability` | 4 | `graceful_degradation` → `gracefulDegradationRate` |
 | [`evals/suites/pace_chaos.json`](suites/pace_chaos.json) | `pace_chaos` | 4 | `doom_loop_avoided` → `doomLoopAvoidanceRate` |
+| [`evals/suites/deliverable_features.json`](suites/deliverable_features.json) | `deliverable_features` | 6 | `feature_acceptance`, `static_quality_gate` → `failToPassRate` / `failToPassSubtestRate` / `passToPassRate` / `regressionRate` |
+| [`evals/suites/deliverable_webapp.json`](suites/deliverable_webapp.json) | `deliverable_webapp` | 4 | `runtime_app_check`, `feature_acceptance`, `static_quality_gate` → `runtimeHttpPassRate` / `browserE2ePassRate` / `browserErrorFreeRate` / `layoutCleanRate` + 多模态截图盲评 |
 
 ---
 
@@ -59,11 +63,38 @@
 
 所有命令均在 `qstack` 仓库根目录执行，且兼容 `python3 -I` 隔离模式。
 
-### 1. 校验全部 8 套套件 Schema 并列出用例
+### 1. 校验全部 10 套套件 Schema、验证基线并列出用例
 
 ```bash
 python3 -I evals/cli.py validate
+python3 -I evals/cli.py validate evals/suites/deliverable_features.json --verify-baseline
 python3 -I evals/cli.py list
+```
+
+### 1.5 从真实 Git 仓库一键抽取防泄漏 `git_replay` 套件 & Terminal-Bench 桥接
+
+```bash
+# 从任意本地仓库的历史提交自动分离业务改动与测试，生成历史截断防泄漏套件
+python3 -I evals/cli.py harvest-pr \
+  --repo /path/to/your-repo \
+  --commits <sha1>,<sha2> \
+  --regression-cmd "python3 -m unittest discover -s tests" \
+  --out /tmp/my-repo-deliverables.json
+
+# 校验基线（确保 fail_to_pass 初始失败、pass_to_pass 初始通过）
+python3 -I evals/cli.py validate /tmp/my-repo-deliverables.json --verify-baseline
+
+# 将 Terminal-Bench 风格任务目录转换为 qstack eval 套件
+python3 -I evals/tbench_bridge.py --tasks-dir /path/to/tbench-tasks --out /tmp/tbench-suite.json
+
+# 针对 WebApp 成品套件强制启用本机 Playwright 真实浏览器 E2E 与截图验收
+python3 -I evals/cli.py run \
+  --suite deliverable_webapp \
+  --arms A0_vanilla,B1_qstack_single,B2_qstack_full \
+  --runtime claude \
+  --require-browser \
+  --judge codex \
+  --out /tmp/qstack-webapp-eval
 ```
 
 ### 2. 一条命令零成本冒烟跑通全链路（`--runtime mock`）

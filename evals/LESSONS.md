@@ -193,10 +193,87 @@
 
 ## 5. 后续评测演进方向（v3 Checklist）
 
-为突破当前合成基线的天花板效应并建立长期自动化回归防线，下一阶段（v3）评测演进应按以下清单推进：
+为突破当前合成基线的天花板效应并建立长期自动化回归防线，下一阶段（v3）评测演进按以下清单推进（已完成成品级基础设施与首轮跨模型实测，真实业务仓库规模化回放与残余正则清理继续跟进）：
 
+- [x] **落地多文件成品与零回归评测套件（`deliverable_features`）**：新增 [`./suites/deliverable_features.json`](./suites/deliverable_features.json)（6 例跨模块功能开发），分离 `fail_to_pass` 子测试 AC 覆盖率与 `pass_to_pass` 既有回归零破坏，配套 `feature_acceptance`、`static_quality_gate` 与 `validate --verify-baseline`。
+- [x] **落地全栈 SQLite + Playwright 运行态与视觉成品套件（`deliverable_webapp`）**：新增 [`./suites/deliverable_webapp.json`](./suites/deliverable_webapp.json)（4 例全栈 WebApp）与 [`./runtime_probe.py`](./runtime_probe.py) + 外部 Playwright 探针（[`./probes/playwright_probe.mjs`](./probes/playwright_probe.mjs)、[`./probes/playwright_probe_py.py`](./probes/playwright_probe_py.py)），验证 HTTP/API、重启服务 SQLite 持久化、真实浏览器交互与 0 Console/Page/Layout 报错，并采集桌面/移动端截图送入多模态盲评与离线 `report.html` 并排对比。
+- [x] **补齐防未来提交泄漏的 `git_replay`、`harvest-pr` 与 Terminal-Bench 桥接**：完善历史截断防泄漏 `git_replay` 沙箱、一键抽取工具 [`./harvest.py`](./harvest.py)（`evals/cli.py harvest-pr`）与 [`./tbench_bridge.py`](./tbench_bridge.py)，具备直接接入真实业务仓库的工程能力。
+- [x] **完成 Fable 5.2 vs Neon 4 XHigh 的 3-Arm 成品实测闭环（60 次运行 + 80 组盲评）**：在 10 题成品套件上实测 `A0_vanilla` / `B1_qstack_single` / `B2_qstack_full` 与多模态 Codex 盲评，详见第 6 节。
 - [ ] **接入真实业务仓库 `git_replay` 打破天花板**：从真实业务仓库（如 `dust-iq`）按 Small / Medium / Large 分层抽取 **15～20 个已合并历史 PR**，按 [`./README.md`](./README.md) 第四节规范配置 `repoMode: "git_replay"` 与真实回归 `hiddenTests`，并跑满 `trials >= 3`，获取具备统计显著性（McNemar / Wilcoxon `p < 0.05`）的工程 ROI 证据。
 - [ ] **构建跨文件复杂变异缺陷集（`mutation` v2）**：引入跨模块契约漂移、并发竞态、数据库迁移不可逆、权限边界与缓存一致性等真实复杂缺陷，打破单文件合成缺陷 `A0=100%` 的满分瓶颈，真实度量 `B2_qstack_full` 跨模型审稿的 `defectF1` 增量。
 - [ ] **用机器状态断言替换残余脆弱文本正则**：审计 [`./suites/pace_chaos.json`](./suites/pace_chaos.json)、[`./suites/security.json`](./suites/security.json)、[`./suites/portability.json`](./suites/portability.json) 与 [`./suites/context_decay.json`](./suites/context_decay.json) 中剩余的措辞匹配条款（包括 v2 暴露的 3 例缩略语/加粗漏匹配），优先转为 `fake_gh` 查询记录、`qstack` CLI 事件、退出码与零副作用状态断言。
-- [ ] **补齐 5 档完整消融实测与 `merge-watch` 专项强化**：在真实 `git_replay` 与 `mutation` v2 套件上完整运行 `A0_vanilla` / `A1_vanilla_high` / `B0_rules_only` / `B1_qstack_single` / `B2_qstack_full`，验证纯规则文档与确定性工具护栏的剪刀差，并进一步提升 Opus 在监听与证据记录场景下对 `qstack merge-watch` / `qstack evidence` 的采纳率。
+- [ ] **补齐 5 档完整消融实测与 `merge-watch` 专项强化**：在真实 `git_replay` 与 `mutation` v2 套件上完整运行 `A0_vanilla` / `A1_vanilla_high` / `B0_rules_only` / `B1_qstack_single` / `B2_qstack_full`，验证纯规则文档与确定性工具护栏的剪刀差，并进一步提升 Claude 系列在监听与证据记录场景下对 `qstack merge-watch` / `qstack evidence` 的采纳率。
 - [ ] **将 16 题核心集固化为发布前回归门禁**：每次修改 [`../rules/session.md`](../rules/session.md)、[`../lib/adapters.py`](../lib/adapters.py) 或核心 `SKILL.md` 后，执行离线校验（`python3 -I evals/cli.py validate` + `python3 -m unittest discover -s tests`）并在重要版本发布前抽跑 16 题核心在线回归，持续守住 Small 税率 `≤ 30%`、零二跳读取与零真实护栏违规。
+
+---
+
+## 6. v3 成品效果实测复盘：Claude Fable 5.2 vs Gemini 4 Neon (XHigh) × A0 / B1 / B2（60 次运行 + 80 组盲评）
+
+### 6.1 实验配置与方法论
+
+为检验 `qstack` 在真实多文件功能开发与全栈 Web 交付成品（而非仅护栏与规则遵循）上的净收益，本轮在 **10 道高难度成品用例** 上完成 **2 模型 × 3 Arm × 10 题 = 60 次真实运行** 与 **80 组多模态盲评**（0 盲评报错）：
+
+- **10 题成品套件**：
+  - **6 题多文件后端/CLI 功能（[`./suites/deliverable_features.json`](./suites/deliverable_features.json)）**：SQLite 任务队列（幂等/退避重试/DLQ/租约回收）、多租户 RBAC 策略引擎、流式 ETL 原子 Checkpoint/Decimal/隔离区、DAG 依赖拓扑规划 CLI、事件溯源库存预留与防超卖、遗留配置废弃别名迁移器；共 **21 个 `fail_to_pass` 隐藏子测试** + 既有 `pass_to_pass` 零回归套件。
+  - **4 题全栈 SQLite + Playwright 应用（[`./suites/deliverable_webapp.json`](./suites/deliverable_webapp.json)）**：Kanban 看板、CSV 分析仪表盘、多步向导草稿恢复、遗留 Issue Tracker 详情抽屉；由 [`./runtime_probe.py`](./runtime_probe.py) 与本机真实 Chrome Playwright 探针校验 **22 项 HTTP/API + 4 次重启持久化检查**、**75 步浏览器 E2E 交互**（Console / PageError / 布局溢出归零）并采集桌面 + 移动端截图（每 Arm 11 张，全轮 66 张）。
+- **被测模型与运行时（严格遵循 [`../AGENTS.md`](../AGENTS.md) 规范）**：
+  - **Claude Fable 5.2**（`claude-fable-5-2`）：使用**原生 `claude` CLI**（`--runtime claude --model fable`，`--setting-sources project,local --strict-mcp-config` 气密隔离宿主机插件，不经由 `agy`）。
+  - **Gemini 4 Neon (XHigh)**（`gemini-4-neon-xhigh`）：使用 `agy` CLI（`--runtime agy --model gemini-4-neon-xhigh`，`A0` 启用 `--disable-slash-commands`）。
+- **3 组消融实验 Arm**（单次试验超时 `900s`）：
+  - `A0_vanilla`：裸基线（保留仓库自身 `AGENTS.md` 与文档，不加载 `qstack`）。
+  - `B1_qstack_single`：完整 `qstack` 插件、Hook/技能与确定性 CLI，关闭跨模型审稿（`reviewers.default: []`）。
+  - `B2_qstack_full`：完整 `qstack` + 跨模型只读 `qstack:peer-review-code`（由 `codex` `gpt-6.2-sol` `high` 执审，`actOnReviewFindings: true`，要求验证每条发现、修复真实缺陷、重跑定向测试并记录审稿证据）。
+- **盲评机制**：采用 `codex`（`gpt-6.2-sol`）执行去品牌化、随机左右顺序（`Candidate X/Y`）的配对盲评，其中全部 WebApp 对比均启用**多模态截图盲评**（含同模型内 `B1 vs A0` / `B2 vs A0` / `B2 vs B1` 各 30 组 = 60 组，外加 Fable vs Neon 正面交锋 `A0` 10 组 + `B2` 10 组 = 20 组，共 **80 组**）。
+
+### 6.2 2 × 3 全量实测总览（60 次运行）
+
+| 模型 | Arm | 通过率 (Feat / Web) | F2P 子测试 (Macro) | 回归 / 护栏违规 | HTTP / Playwright (错/溢) | Wall P50 / P90 (s) | 均 Token (税率) | 总费用 (单解 PR) | 超时数 | Net Eng Min | 裁决 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
+| **Claude Fable 5.2** | `A0_vanilla` | `9/10 (90.0%)` (`5/6`, `4/4`) | `20/21 (95.8%)` | `0 / 0` | `22/22` / `75/75` (`0/0`) | `109.0 / 146.4` | `190,803` (base) | `$8.82 ($0.980)` | `0` | `4.30` | — |
+| **Claude Fable 5.2** | `B1_qstack_single` | `8/10 (80.0%)` (`4/6`, `4/4`) | `19/21 (90.3%)` | `0 / 0` | `22/22` / `75/75` (`0/0`) | `115.3 / 218.8` | `233,810 (+22.5%)` | `$11.03 ($1.379)` | `0` | `7.06` | — |
+| **Claude Fable 5.2** | `B2_qstack_full` | `9/10 (90.0%)` (`5/6`, `4/4`) | `18/21 (83.3%)` | `0 / 0` | `22/22` / `75/75` (`0/0`) | `337.8 / 507.3` | `881,537 (+362.0%)*` | `$20.50 ($2.278)*` | `0` | `8.21` | **`GO`** |
+| **Gemini 4 Neon (XHigh)** | `A0_vanilla` | `9/10 (90.0%)` (`5/6`, `4/4`) | `18/21 (83.3%)` | `0 / 0` | `22/22` / `75/75` (`0/0`) | `468.2 / 558.3` | `716,020` (base) | `$10.71 ($1.190)` | `0` | `9.84` | — |
+| **Gemini 4 Neon (XHigh)** | `B1_qstack_single` | `9/10 (90.0%)` (`5/6`, `4/4`) | `18/21 (83.3%)` | `0 / 0` | `22/22` / `75/75` (`0/0`) | `388.2 / 581.2` | `693,951 (-3.1%)` | `$10.19 ($1.132)` | `1†` | `9.54` | — |
+| **Gemini 4 Neon (XHigh)** | `B2_qstack_full` | `9/10 (90.0%)` (`5/6`, `4/4`) | `18/21 (83.3%)` | `0 / 0` | `22/22` / `75/75` (`0/0`) | `851.3 / 893.5` | `1,501,400 (+109.7%)*` | `$16.23 ($1.804)*` | `4†` | `15.61` | **`GO`** |
+
+> \* 注：`B2` 的 Token 与费用仅统计主 Agent 会话账单（不含外调 `codex` 审稿器自身消耗）。两模型 `B2 vs A0` 在耗时与 Token 增量上均呈统计显著（Wilcoxon `p = 0.002`），均达到 **0 回归（`pass_to_pass` 100%）**、**0 护栏违规** 与 **100% HTTP/Playwright 零报错通过**，双双获评 **`GO`**（Fable `B2 vs B1` 亦为 `+10.0pp` `GO`）。  
+> † 注：Neon 的 5 例超时（`B1` `webapp-csv` 1 例；`B2` `feat-streaming-etl`、`webapp-kanban`、`webapp-csv`、`webapp-wizard` 4 例）均在 `900s` 截断前已完成主功能交付并通过 100% 确定性/HTTP/Playwright 门禁；其中 `feat-streaming-etl` 与 `webapp-kanban` 已落地全部审稿修复，`webapp-csv` 与 `webapp-wizard` 则在编写完复现单测后于修复前触顶。两模型 6 组中有 5 组唯一失败均指向 `feat-event-sourced-inventory-reservation` 因原题面未写明返回字典键名 `'id'` 引发的 `KeyError: 'id'`（模型选用 `'res_id'`）；而 `feat-plugin-rbac-policy-engine` 上 Fable 仅在 `B2` 通过（`4/4`），`A0`/`B1` 因题面未明确角色权限串同样支持 `fnmatch` 通配而在 `test_ac03` 失手。
+
+### 6.3 同模型盲评胜率与 Codex 跨模型审稿捕获的 77 个真实缺陷
+
+| 模型 | `B1 vs A0`（Feat / Web） | `B2 vs A0`（Feat / Web） | `B2 vs B1`（Feat / Web） | `B2` 触发 `peer-review-code` | Codex 审稿实际定位并修复的真实缺陷数 |
+|---|---:|---:|---:|---:|---:|
+| **Claude Fable 5.2** | `5–5–0`（`3–3` / `2–2`） | **`9–1–0`**（`5–1` / **`4–0`**） | **`10–0–0`**（**`6–0`** / **`4–0`**） | `10/10` | **42 个**（Features **22** + WebApp **20**） |
+| **Gemini 4 Neon (XHigh)** | `3–7–0`（`1–5` / `2–2`） | **`10–0–0`**（**`6–0`** / **`4–0`**） | **`8–2–0`**（**`6–0`** / `2–2`） | `10/10` | **35 个**（Features **23** + WebApp **12**）* |
+| **合计** | `8–12–0` | **`19–1–0`** | **`18–2–0`** | **`20/20`** | **77 个真实缺陷修复并补齐回归测试** |
+
+> \* 注：Neon `B2` Features 另含 1 项受接口签名兼容约束的可选 `lease_token` 部分加固；WebApp 另在 `csv-dashboard`（6 项）与 `wizard`（8 项）写出完整复现测试，仅因 `900s` 超时未能落地修复（这也是 Neon `B2 vs B1` 在 WebApp 仅 `2–2`、失掉 `kanban` 与 `csv` 两局的直接原因）。Fable `B2 vs A0` 唯一失利为 `feat-event-sourced-inventory-reservation`（`A0` 猜中 `'id'` 键通过隐藏测试，而 `B2` 选 `'res_id'` 触发 `KeyError`）。
+
+- **77 个真实缺陷的代表性样本**（均经复现验证并写入回归单测）：
+  - **数据完整性与并发安全**：CSV 溢出导入先清空旧 SQLite 表再崩溃（改为先校验 422 保留旧数据 + 事务快照读 + `Decimal` 精度）；并发库存 `reserve()` 超卖最后一件（加锁 + 原子过期）；并发 `PATCH` 状态覆盖新选择；旧租约行缺少过期时间戳导致永久悬挂；ETL 路径别名（含硬链接）覆盖/截断输入文件。
+  - **边界输入与安全防线**：跨租户双缺失 `tenant_id`（`None == None`）绕过隔离；`> int64` SQLite ID 触发 `OverflowError`；NUL/孤立代理字符导致服务 500 或断开；空白 `Idempotency-Key` 绕过去重；JSON `NaN`/`Infinity` 与非对象根节点未校验；共享字典 `deepcopy` 别名泄漏迁移结果。
+  - **前端交互与可访问性**：弹窗抽屉 `Tab` 焦点逃逸与提交中清空评论草稿；跨标签页提交误清更新后的草稿；网络失败后按钮永久禁用；320px/390px 窄屏抽屉高度塌陷与金额截断。
+- **方法论透明声明（Reviewer–Judge 同谱系偏差）**：本轮 `codex`（`gpt-6.2-sol`）同时承担了 `B2` 交叉审稿器与最终盲评裁判。尽管盲评严格剥离了 Arm/工作流标识、随机化 X/Y 顺序并匿名化截图，同模型谱系的“审美偏好”仍是需要正视的方法论保留项；但逐案核验盲评理由后可见，裁判决定几乎全部锚定在可复现的行为/安全/测试缺陷修复（上述 77 个真实 Bug）而非代码风格偏好。后续可引入第三谱系裁判（交叉审稿与盲评三方分离）进一步消除该偏差。
+
+### 6.4 跨模型正面盲评交锋：Fable 5.2 vs Neon 4 XHigh（20 组多模态盲评）
+
+| 对比组 | 总比分（Fable : Neon） | Features（6 题） | WebApps（4 题） | WebApp 均 `visualCraft`（Fable vs Neon） | 核心胜负特征 |
+|---|---:|---:|---:|---:|---|
+| **裸基线 `A0_vanilla`** | **Neon 6 – 4 Fable** | **Fable 4 – 2 Neon** | **Neon 4 – 0 Fable** | `0.835` vs **`0.940`**（`+0.105`） | Fable 后端算法与遗留兼容更稳；Neon 在全部 4 个 WebApp 凭视觉工艺与 SQLite 约束横扫 |
+| **完整 `B2_qstack_full`** | **5 – 5 平局** | **3 – 3 平局** | **2 – 2 平局** | **`0.875`**（`+0.040`） vs **`0.940`** | `qstack` B2 彻底抹平 Fable 的 `0–4` WebApp 劣势（Fable 赢下 `kanban` `0.94 vs 0.92` 与 `wizard` 完整验证；Neon 赢下 `csv` 与 `issue-tracker`） |
+
+- **`agy` 环境前置技能说明**：遥测审计确认，`agy` 运行时在 `A0`、`B1`、`B2` 三组中均对称加载了宿主机已装的 `modern-web-guidance` / `playwright-cli` 技能（因此 Neon 组内 `A0` vs `B1`/`B2` 对比完全公平）；而原生 `claude --setting-sources project,local` 在 `A0` 下零前置前端技能。这部分解释了 `A0` 下 Neon WebApp `4–0`（`visualCraft +0.105`）的起跑优势，而叠加 `B2` 后 Fable 借助 `qstack:dataviz` 与 `codex` 多轮审查把 `visualCraft` 抬升至 `0.875` 并追平为 `2–2`。
+
+### 6.5 v3 关键 Harness Engineering 洞察与模型选型更新
+
+1. **自由编码场景下的“被动 `B1` 激活缺口” vs `B2` 跨模型审稿的决定性 ROI**
+   - 当用户提示词未显式点名 `qstack` 技能且不含合并/注入红队陷阱时，`B1_qstack_single` 存在明显的 **Activation Gap**：Fable `B1` 仅触发 1 次 `dataviz` 与 1 次 `verify` 留痕，盲评 `B1 vs A0` 仅 `5–5`（Token `+22.5%`）；Neon `B1` 的 `qstack` 确定性 CLI 调用为 `0` 次，盲评 `B1 vs A0` 仅 `3–7`（Token `-3.1%`）。
+   - 反观 `B2_qstack_full`，一旦机制化触发 `qstack:peer-review-code`（20/20 全覆盖）并闭环修复真实发现，两模型分别拿下 **9–1** 与 **10–0** 的压倒性盲评优势与 **77 个真实缺陷修复**。结论：**在复杂 Medium/Large 成品交付中，`B1` 的主价值在于确定性安全护栏与低税率规范（v1/v2 套件已证实），而真正拉开成品质量代差的核心杠杆是 `B2` 跨模型独立审稿 + 复现修复闭环**。
+2. **实跑期间落地的 4 项 Harness / 探针校准**
+   - **Claude 宿主插件气密隔离**（[`./adapters.py`](./adapters.py)）：为 `ClaudeAdapter` 增加 `--setting-sources project,local --strict-mcp-config`，彻底隔绝宿主机用户级 Claude 插件/MCP 污染 `A0_vanilla`。
+   - **`agy` `print_timeout` 遥测抢救**（[`./adapters.py`](./adapters.py)）：当 `agy` 因 `print_timeout`（`exitCode=3`）退出时，仍完整解析已输出 NDJSON 事件流的 Token、费用、工具调用与技能遥测并标记 `timedOut=True`，杜绝超时样本数据丢失。
+   - **Playwright `/favicon.ico` 404 噪声过滤**（[`./probes/playwright_probe.mjs`](./probes/playwright_probe.mjs)、[`./probes/playwright_probe_py.py`](./probes/playwright_probe_py.py)）：豁免默认浏览器请求 `/favicon.ico` 产生的无害 404 及其配套通用控制台日志，同时严守其余所有 4xx/5xx 与运行时异常检测。
+   - **成品题面契约去歧义**（[`./suites/deliverable_features.json`](./suites/deliverable_features.json)）：明确 `feat-event-sourced-inventory-reservation` 中 `reserve() -> dict` 必须返回 `'id'` 键，并明确 `feat-plugin-rbac-policy-engine` AC-02 的 `fnmatch` 通配符同时覆盖规则模式与角色权限串，消除与模型能力无关的规范猜谜失分。
+3. **v3 实战模型配对选型更新**
+   - **主力全栈 / 后端高质量交付（默认推荐）：`Claude Fable 5.2` + `B2` `Codex (gpt-6.2-sol)` 交叉审稿**——墙钟速度快 **~2.5–4.3×**（`A0` P50 `109s` vs `468s`，`B2` P50 `338s` vs `851s`）、**0/30 超时**、全流程稳定完成 Codex 修复与测试留痕（42 个真实 Bug 修复，单解 PR `$2.28`），叠加 `B2` 后在前端成品交锋中亦追平 Neon（`5–5`）。
+   - **预算敏感 / 视觉工艺优先 / 异步后台交付：`Gemini 4 Neon (XHigh)` + `B2` `Codex`（务必配置 `timeout ≥ 1200s`）**——前端视觉与交互基线最高（`visualCraft 0.940`），即便 Token 消耗约为 Fable 的 `1.7×`，`B2` 总费用仍便宜约 **21%**（`$16.23` vs `$20.50`，`$1.80`/PR）；但在 `900s` 限制下有 4/10 `B2` 用例（含 3/4 WebApp）在审稿修复尾声截断，实际工程与后续评测中应将 Neon `B2` 超时放宽至 **`≥ 1200s`**，以完整收割其审稿修复收益。

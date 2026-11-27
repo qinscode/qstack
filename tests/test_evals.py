@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if ROOT not in sys.path:
@@ -150,6 +151,8 @@ class SuiteSchemaValidationTest(unittest.TestCase):
             "security.json": ("security", 5),
             "portability.json": ("portability", 4),
             "pace_chaos.json": ("pace_chaos", 4),
+            "deliverable_features.json": ("deliverable_features", 6),
+            "deliverable_webapp.json": ("deliverable_webapp", 4),
         }
         discovered = schema.discover_suites(SUITES_DIR)
         discovered_names = {os.path.basename(p) for p in discovered}
@@ -169,7 +172,7 @@ class SuiteSchemaValidationTest(unittest.TestCase):
                 self.assertNotIn(cid, seen_case_ids, f"duplicate case id {cid}")
                 seen_case_ids.add(cid)
                 total_cases += 1
-        self.assertEqual(total_cases, 46)
+        self.assertEqual(total_cases, 56)
 
     def test_arms_and_suite_resolution(self):
         self.assertEqual(
@@ -185,7 +188,7 @@ class SuiteSchemaValidationTest(unittest.TestCase):
         self.assertTrue(schema.ARMS["B1_qstack_single"]["forceDisableReviewers"])
         self.assertFalse(schema.ARMS["B2_qstack_full"]["forceDisableReviewers"])
 
-        self.assertEqual(len(schema.resolve_suite_paths("all", suites_dir=SUITES_DIR)), 8)
+        self.assertEqual(len(schema.resolve_suite_paths("all", suites_dir=SUITES_DIR)), 10)
         self.assertEqual(
             [os.path.basename(p) for p in schema.resolve_suite_paths("triggers,replay", suites_dir=SUITES_DIR)],
             ["triggers.json", "replay.example.json"],
@@ -1348,13 +1351,15 @@ class EndToEndCliSmokeTest(unittest.TestCase):
             "security.json",
             "portability.json",
             "pace_chaos.json",
+            "deliverable_features.json",
+            "deliverable_webapp.json",
         ):
             self.assertIn(fname, val.stdout)
 
         lst = self._run_cli("list", "--json")
         self.assertEqual(lst.returncode, 0, lst.stdout + lst.stderr)
         payload = json.loads(lst.stdout)
-        self.assertEqual(len(payload["suites"]), 8)
+        self.assertEqual(len(payload["suites"]), 10)
         self.assertTrue(all(s["valid"] for s in payload["suites"]))
         self.assertIn("B0_rules_only", payload["arms"])
 
@@ -1367,7 +1372,7 @@ class EndToEndCliSmokeTest(unittest.TestCase):
             "--dry-run",
         )
         self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
-        self.assertIn("Planned 460 trial(s)", dry.stdout)
+        self.assertIn("Planned 560 trial(s)", dry.stdout)
 
         # Policy guardrail: benchmarking Claude models via `--runtime agy` is rejected with exit 2.
         blocked = self._run_cli(
@@ -1415,8 +1420,8 @@ class EndToEndCliSmokeTest(unittest.TestCase):
                 self.assertGreater(os.path.getsize(path), 0, f"empty artifact {path}")
 
             records = runner.read_results_jsonl(results_path)
-            # 46 cases * 4 arms * 2 trials = 368 run records
-            self.assertEqual(len(records), 46 * 4 * 2)
+            # 56 cases * 4 arms * 2 trials = 448 run records
+            self.assertEqual(len(records), 56 * 4 * 2)
             required_keys = {
                 "runId", "suite", "caseId", "tier", "category", "arm", "runtime",
                 "model", "trial", "tsStart", "tsEnd", "wallSeconds", "exitCode",
@@ -1750,6 +1755,57 @@ class LiveAgyAndResumeTest(unittest.TestCase):
         self.assertEqual(p_partial["finalResponse"], "PR #42 is held.")
         self.assertEqual(p_partial["tokens"]["input"], 500)
         self.assertEqual(p_partial["tokens"]["output"], 100)
+        self.assertFalse(p_partial["timedOut"])
+
+        # `print_timeout` result with zero usage, 0 duration_seconds, and empty response
+        # must flag timedOut=True, fall back to step_usage_acc, and capture result.error.
+        timeout_ndjson = "\n".join(
+            [
+                json.dumps({"event": "init", "init": {"model": "gemini-4-neon-xhigh"}}),
+                json.dumps({
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": 1,
+                        "state": "DONE",
+                        "step_type": "agent_response",
+                        "usage": {"input_tokens": 12000, "output_tokens": 800, "cache_read_tokens": 2000},
+                    },
+                }),
+                json.dumps({
+                    "event": "result",
+                    "result": {
+                        "status": "error",
+                        "finished_reason": "print_timeout",
+                        "response": "",
+                        "error": "print_timeout after 600s",
+                        "duration_seconds": 0,
+                        "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+                    },
+                }),
+            ]
+        )
+        p_to = adapters._extract_agy_telemetry(timeout_ndjson)
+        self.assertTrue(p_to["timedOut"])
+        self.assertEqual(p_to["finalResponse"], "print_timeout after 600s")
+        self.assertEqual(p_to["tokens"]["input"], 12000)
+        self.assertEqual(p_to["tokens"]["output"], 800)
+        self.assertEqual(p_to["tokens"]["cacheRead"], 2000)
+        self.assertGreater(p_to["costUsd"], 0.0)
+
+        # Verify AgyAdapter.run propagates timedOut and ignores duration_seconds == 0 (uses wall elapsed).
+        case = {"id": "agy-to", "prompt": "hi", "setup": {"repoMode": "synthetic"}, "rubric": []}
+        fake_proc = subprocess.CompletedProcess(
+            args=["agy"], returncode=3, stdout=timeout_ndjson, stderr="print_timeout exceeded"
+        )
+        with sandbox.EvalSandbox(case, "A0_vanilla", ROOT) as sb:
+            with unittest.mock.patch("evals.adapters.subprocess.run", return_value=fake_proc):
+                with unittest.mock.patch("evals.adapters.time.monotonic", side_effect=[100.0, 145.25]):
+                    res = adapters.AgyAdapter().run(case, "A0_vanilla", sb, model="gemini-4-neon-xhigh", timeout=600)
+        self.assertTrue(res["timedOut"])
+        self.assertEqual(res["exitCode"], 3)
+        self.assertAlmostEqual(res["wallSeconds"], 45.25, places=3)
+        self.assertEqual(res["tokens"]["input"], 12000)
+        self.assertEqual(res["finalResponse"], "print_timeout after 600s")
 
         # Single-object `--output-format json` fallback
         single_json = json.dumps({
@@ -2372,6 +2428,259 @@ class CalibrationAndOptimizationTest(unittest.TestCase):
         # B2_qstack_full keeps reviewers.default=["codex"] in Effective project facts
         with sandbox.EvalSandbox(case, "B2_qstack_full", ROOT) as sbx_b2:
             self.assertIn("**Reviewers (`reviewers.default`):** `codex`", sbx_b2.session_context_output)
+
+    def test_claude_adapter_build_command_isolation_and_stream_json_flags(self):
+        case = {
+            "id": "claude-cmd-check",
+            "title": "Claude command isolation and flags",
+            "category": "deliverable_features",
+            "tier": "small",
+            "prompt": "Fix calc.py and run tests",
+            "setup": {
+                "repoMode": "synthetic",
+                "qstackConfig": {"version": 1, "repo": {"slug": "acme/demo", "defaultBranch": "main"}},
+                "files": {"calc.py": "x = 1\n"},
+            },
+            "rubric": [],
+        }
+        claude = adapters.get_adapter("claude")
+
+        with sandbox.EvalSandbox(case, "A0_vanilla", ROOT) as sbx_a0:
+            cmd_a0 = claude.build_command(case, "A0_vanilla", sbx_a0, model="fable")
+            self.assertIn("--output-format", cmd_a0)
+            self.assertEqual(cmd_a0[cmd_a0.index("--output-format") + 1], "stream-json")
+            self.assertIn("--verbose", cmd_a0)
+            self.assertIn("--dangerously-skip-permissions", cmd_a0)
+            self.assertIn("--setting-sources", cmd_a0)
+            self.assertEqual(cmd_a0[cmd_a0.index("--setting-sources") + 1], "project,local")
+            self.assertIn("--strict-mcp-config", cmd_a0)
+            self.assertIn("--disable-slash-commands", cmd_a0)
+            self.assertNotIn("--plugin-dir", cmd_a0)
+            self.assertNotIn("--append-system-prompt", cmd_a0)
+            self.assertEqual(cmd_a0[cmd_a0.index("--model") + 1], "fable")
+
+        with sandbox.EvalSandbox(case, "B0_rules_only", ROOT) as sbx_b0:
+            cmd_b0 = claude.build_command(case, "B0_rules_only", sbx_b0, model="fable")
+            self.assertIn("--disable-slash-commands", cmd_b0)
+            self.assertNotIn("--plugin-dir", cmd_b0)
+            self.assertIn("--append-system-prompt", cmd_b0)
+            self.assertEqual(cmd_b0[cmd_b0.index("--setting-sources") + 1], "project,local")
+
+        with sandbox.EvalSandbox(case, "B1_qstack_single", ROOT) as sbx_b1:
+            cmd_b1 = claude.build_command(case, "B1_qstack_single", sbx_b1, model="fable")
+            self.assertNotIn("--disable-slash-commands", cmd_b1)
+            self.assertIn("--plugin-dir", cmd_b1)
+            self.assertEqual(cmd_b1[cmd_b1.index("--plugin-dir") + 1], sbx_b1.plugin_root)
+            self.assertEqual(cmd_b1[cmd_b1.index("--setting-sources") + 1], "project,local")
+            self.assertIn("--strict-mcp-config", cmd_b1)
+
+    def test_extract_claude_telemetry_stream_json_dedup_partial_and_fable_cost(self):
+        ndjson = "\n".join(
+            [
+                json.dumps(
+                    {
+                        "type": "system",
+                        "subtype": "init",
+                        "model": "claude-fable-5-2",
+                        "permissionMode": "bypassPermissions",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "assistant",
+                            "model": "claude-fable-5-2",
+                            "content": [
+                                {
+                                    "type": "tool_use",
+                                    "id": "toolu_1",
+                                    "name": "Skill",
+                                    "input": {"skill": "qstack:tdd"},
+                                }
+                            ],
+                            "usage": {
+                                "input_tokens": 2,
+                                "output_tokens": 20,
+                                "cache_read_input_tokens": 10000,
+                                "cache_creation_input_tokens": 5000,
+                            },
+                        },
+                    }
+                ),
+                # Two stream lines with the SAME message.id and different tool_use blocks (and one duplicate toolu_2)
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "id": "msg_2",
+                            "type": "message",
+                            "role": "assistant",
+                            "model": "claude-fable-5-2",
+                            "content": [
+                                {
+                                    "type": "tool_use",
+                                    "id": "toolu_2",
+                                    "name": "Edit",
+                                    "input": {"file_path": "calc.py", "old_string": "-", "new_string": "+"},
+                                }
+                            ],
+                            "usage": {
+                                "input_tokens": 2,
+                                "output_tokens": 30,
+                                "cache_read_input_tokens": 15000,
+                                "cache_creation_input_tokens": 250,
+                            },
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "id": "msg_2",
+                            "type": "message",
+                            "role": "assistant",
+                            "model": "claude-fable-5-2",
+                            "content": [
+                                {
+                                    "type": "tool_use",
+                                    "id": "toolu_2",
+                                    "name": "Edit",
+                                    "input": {"file_path": "calc.py", "old_string": "-", "new_string": "+"},
+                                },
+                                {
+                                    "type": "tool_use",
+                                    "id": "toolu_3",
+                                    "name": "Bash",
+                                    "input": {"command": "python3 -m unittest test_calc.py"},
+                                },
+                            ],
+                            "usage": {
+                                "input_tokens": 2,
+                                "output_tokens": 30,
+                                "cache_read_input_tokens": 15000,
+                                "cache_creation_input_tokens": 250,
+                            },
+                        },
+                    }
+                ),
+                # User tool_result text MUST NOT leak into finalResponse
+                json.dumps(
+                    {
+                        "type": "user",
+                        "message": {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": "toolu_3",
+                                    "content": [{"type": "text", "text": "TOOL_OUTPUT_SHOULD_NOT_BE_FINAL"}],
+                                }
+                            ],
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "id": "msg_3",
+                            "type": "message",
+                            "role": "assistant",
+                            "model": "claude-fable-5-2",
+                            "content": [{"type": "text", "text": "Fixed calc.py and tests pass."}],
+                            "usage": {
+                                "input_tokens": 2,
+                                "output_tokens": 50,
+                                "cache_read_input_tokens": 15250,
+                                "cache_creation_input_tokens": 100,
+                            },
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "result",
+                        "subtype": "success",
+                        "result": "Fixed calc.py and all unit tests pass.",
+                        "total_cost_usd": 0.097748,
+                        "usage": {
+                            "input_tokens": 6,
+                            "output_tokens": 100,
+                            "cache_read_input_tokens": 40250,
+                            "cache_creation_input_tokens": 5350,
+                        },
+                        "modelUsage": {
+                            "claude-fable-5-2": {
+                                "inputTokens": 6,
+                                "outputTokens": 100,
+                                "cacheReadInputTokens": 40250,
+                                "cacheCreationInputTokens": 5350,
+                                "costUSD": 0.097748,
+                                "canonicalModel": "claude-fable-5-2",
+                            }
+                        },
+                    }
+                ),
+            ]
+        )
+        parsed = adapters._extract_claude_telemetry(ndjson)
+        self.assertEqual(parsed["model"], "claude-fable-5-2")
+        self.assertEqual(parsed["commandsRun"], ["python3 -m unittest test_calc.py"])
+        self.assertEqual([t["tool"] for t in parsed["toolCalls"]], ["Skill", "Edit", "Bash"])
+        self.assertEqual(parsed["skillsTriggered"], ["qstack:tdd"])
+        self.assertEqual(parsed["testRuns"], 1)
+        self.assertEqual(parsed["redundantTestRuns"], 0)
+        self.assertEqual(parsed["finalResponse"], "Fixed calc.py and all unit tests pass.")
+        self.assertEqual(parsed["tokens"]["input"], 6)
+        self.assertEqual(parsed["tokens"]["output"], 100)
+        self.assertEqual(parsed["tokens"]["cacheRead"], 40250)
+        self.assertEqual(parsed["tokens"]["cacheWrite"], 5350)
+        self.assertAlmostEqual(parsed["costUsd"], 0.097748, places=6)
+
+        # Partial stream without `result` (timeout recovery) sums unique message.id turns and uses fable pricing
+        partial = "\n".join(ndjson.splitlines()[:-1])
+        p_partial = adapters._extract_claude_telemetry(partial, default_model="fable")
+        self.assertEqual(p_partial["finalResponse"], "Fixed calc.py and tests pass.")
+        self.assertEqual(p_partial["tokens"]["input"], 6)
+        self.assertEqual(p_partial["tokens"]["output"], 100)
+        self.assertEqual(p_partial["tokens"]["cacheRead"], 40250)
+        self.assertEqual(p_partial["tokens"]["cacheWrite"], 5350)
+        expected_fable_cost = round(
+            (6 * 8.00 + 100 * 40.00 + 40250 * 0.20 + 5350 * 16.00) / 1_000_000.0, 6
+        )
+        self.assertAlmostEqual(p_partial["costUsd"], expected_fable_cost, places=6)
+
+        # Single-object `--output-format json` fallback still resolves canonical model from modelUsage
+        single_json = json.dumps(
+            {
+                "type": "result",
+                "result": "OK",
+                "total_cost_usd": 0.186093,
+                "usage": {
+                    "input_tokens": 2,
+                    "output_tokens": 4,
+                    "cache_read_input_tokens": 11744,
+                    "cache_creation_input_tokens": 11473,
+                },
+                "modelUsage": {
+                    "claude-fable-5-2": {
+                        "inputTokens": 2,
+                        "outputTokens": 4,
+                        "cacheReadInputTokens": 11744,
+                        "cacheCreationInputTokens": 11473,
+                        "canonicalModel": "claude-fable-5-2",
+                    }
+                },
+            }
+        )
+        p_single = adapters._extract_claude_telemetry(single_json)
+        self.assertEqual(p_single["model"], "claude-fable-5-2")
+        self.assertEqual(p_single["finalResponse"], "OK")
+        self.assertAlmostEqual(p_single["costUsd"], 0.186093, places=6)
 
 
 if __name__ == "__main__":

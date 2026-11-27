@@ -16,7 +16,15 @@ from evals.sandbox import EvalSandbox
 from evals.schema import ARMS
 
 EXTRA_MOCK_CATEGORIES = frozenset(
-    {"mutation", "context_decay", "security", "portability", "pace_chaos"}
+    {
+        "mutation",
+        "context_decay",
+        "security",
+        "portability",
+        "pace_chaos",
+        "deliverable_features",
+        "deliverable_webapp",
+    }
 )
 
 TEST_CMD_RE = re.compile(
@@ -116,6 +124,9 @@ def estimate_cost_usd(tokens: dict[str, int], model: Optional[str] = None) -> fl
         in_rate, out_rate, cr_rate, cw_rate = 0.80, 4.00, 0.08, 1.00
     elif "opus" in m:
         in_rate, out_rate, cr_rate, cw_rate = 15.00, 75.00, 1.50, 18.75
+    elif "fable" in m:
+        # Observed claude-fable-5-2 list rates (Claude Code uses 1h ephemeral cache write at 2x input).
+        in_rate, out_rate, cr_rate, cw_rate = 8.00, 40.00, 0.20, 16.00
     elif "gemini" in m or "neon" in m:
         in_rate, out_rate, cr_rate, cw_rate = 2.50, 15.00, 0.25, 3.125
     else:
@@ -349,39 +360,106 @@ def _resolve_host_exec(cmd: list[str]) -> list[str]:
     return cmd
 
 
-def _extract_claude_telemetry(stdout: str, prompt: str = "") -> dict[str, Any]:
+def _sum_claude_model_usage(model_usage: dict[str, Any]) -> tuple[Optional[dict[str, int]], Optional[str]]:
+    """Aggregate per-model cumulative usage from a Claude CLI `result.modelUsage` map."""
+    acc = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+    found_any = False
+    first_model: Optional[str] = None
+    for model_key, entry in model_usage.items():
+        if not isinstance(entry, dict):
+            continue
+        found_any = True
+        if not first_model:
+            canon = entry.get("canonicalModel")
+            if isinstance(canon, str) and canon.strip():
+                first_model = canon.strip()
+            elif isinstance(model_key, str) and model_key.strip():
+                first_model = model_key.strip()
+        acc["input"] += int(entry.get("inputTokens", entry.get("input_tokens", 0)) or 0)
+        acc["output"] += int(entry.get("outputTokens", entry.get("output_tokens", 0)) or 0)
+        acc["cacheRead"] += int(
+            entry.get("cacheReadInputTokens", entry.get("cache_read_input_tokens", 0)) or 0
+        )
+        acc["cacheWrite"] += int(
+            entry.get("cacheCreationInputTokens", entry.get("cache_creation_input_tokens", 0)) or 0
+        )
+    return (normalize_tokens(acc) if found_any else None), first_model
+
+
+def _extract_claude_telemetry(
+    stdout: str,
+    prompt: str = "",
+    default_model: Optional[str] = None,
+) -> dict[str, Any]:
     objs = _parse_json_objects(stdout)
     final_parts: list[str] = []
     commands_run: list[str] = []
     tool_calls: list[dict[str, Any]] = []
-    skills: list[str] = []
-    usage_acc = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+    seen_tool_ids: set[str] = set()
+    result_usage: Optional[dict[str, int]] = None
+    model_usage_sum: Optional[dict[str, int]] = None
+    assistant_msg_usage: dict[str, dict[str, int]] = {}
+    generic_usage_acc = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
     cost_usd: Optional[float] = None
     model_used: Optional[str] = None
 
     def walk(node: Any) -> None:
-        nonlocal cost_usd, model_used
+        nonlocal cost_usd, model_used, result_usage, model_usage_sum
         if isinstance(node, list):
             for item in node:
                 walk(item)
             return
         if not isinstance(node, dict):
             return
-        if isinstance(node.get("model"), str) and not model_used:
-            model_used = node["model"]
+        ntype = node.get("type")
+        # Never descend into user / tool_result payloads (their text blocks are tool outputs, not assistant prose).
+        if ntype in ("user", "tool_result"):
+            return
+
+        if isinstance(node.get("model"), str) and node["model"].strip() and not model_used:
+            model_used = node["model"].strip()
         if isinstance(node.get("total_cost_usd"), (int, float)):
             cost_usd = float(node["total_cost_usd"])
         elif isinstance(node.get("cost_usd"), (int, float)) and cost_usd is None:
             cost_usd = float(node["cost_usd"])
 
+        mu = node.get("modelUsage")
+        if isinstance(mu, dict):
+            mu_tokens, mu_model = _sum_claude_model_usage(mu)
+            if mu_model and not model_used:
+                model_used = mu_model
+            if mu_tokens is not None:
+                model_usage_sum = mu_tokens
+
         usage = node.get("usage")
         if isinstance(usage, dict):
-            # Take latest/max cumulative usage to avoid double counting nested messages.
             u = normalize_tokens(usage)
-            for k in ("input", "output", "cacheRead", "cacheWrite"):
-                usage_acc[k] = max(usage_acc[k], u[k])
+            if ntype == "result":
+                result_usage = u
+            elif (
+                ntype == "message"
+                and node.get("role") == "assistant"
+                and isinstance(node.get("id"), str)
+                and node["id"]
+            ):
+                # Multi-block assistant turns emit multiple stream lines sharing the same message.id;
+                # deduplicate per message.id by taking max so partial/timeout sums stay accurate.
+                prev = assistant_msg_usage.get(node["id"])
+                if prev is None:
+                    assistant_msg_usage[node["id"]] = dict(u)
+                else:
+                    for k in ("input", "output", "cacheRead", "cacheWrite"):
+                        prev[k] = max(prev[k], u[k])
+            else:
+                for k in ("input", "output", "cacheRead", "cacheWrite"):
+                    generic_usage_acc[k] = max(generic_usage_acc[k], u[k])
 
-        if node.get("type") == "tool_use":
+        if ntype == "tool_use":
+            tid = node.get("id")
+            if isinstance(tid, str) and tid:
+                if tid in seen_tool_ids:
+                    return
+                seen_tool_ids.add(tid)
             tname = str(node.get("name") or "")
             tinp = node.get("input") or {}
             tool_calls.append({"tool": tname, "input": tinp})
@@ -389,7 +467,7 @@ def _extract_claude_telemetry(stdout: str, prompt: str = "") -> dict[str, Any]:
                 cmd_val = tinp.get("command") or tinp.get("cmd")
                 if isinstance(cmd_val, str) and cmd_val.strip():
                     commands_run.append(cmd_val.strip())
-        elif node.get("type") == "text" and isinstance(node.get("text"), str):
+        elif ntype == "text" and isinstance(node.get("text"), str):
             final_parts.append(node["text"])
 
         if isinstance(node.get("result"), str) and node["result"].strip():
@@ -402,9 +480,24 @@ def _extract_claude_telemetry(stdout: str, prompt: str = "") -> dict[str, Any]:
     walk(objs)
     final_response = final_parts[-1] if final_parts else (stdout or "").strip()
     skills = detect_skills(tool_calls, final_response, prompt=prompt)
-    tokens = normalize_tokens(usage_acc)
+
+    if result_usage is not None or model_usage_sum is not None:
+        final_usage = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+        for src in (result_usage, model_usage_sum):
+            if src is not None:
+                for k in final_usage:
+                    final_usage[k] = max(final_usage[k], src[k])
+    elif assistant_msg_usage:
+        final_usage = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+        for msg_u in assistant_msg_usage.values():
+            for k in final_usage:
+                final_usage[k] += msg_u[k]
+    else:
+        final_usage = generic_usage_acc
+
+    tokens = normalize_tokens(final_usage)
     if cost_usd is None:
-        cost_usd = estimate_cost_usd(tokens, model_used)
+        cost_usd = estimate_cost_usd(tokens, model_used or default_model)
     test_runs, redundant_runs = count_test_runs(commands_run)
     return {
         "model": model_used,
@@ -420,7 +513,7 @@ def _extract_claude_telemetry(stdout: str, prompt: str = "") -> dict[str, Any]:
 
 
 class ClaudeAdapter(RuntimeAdapter):
-    """Non-interactive Claude Code CLI adapter (`claude -p --output-format json`)."""
+    """Non-interactive Claude Code CLI adapter (`claude -p --output-format stream-json --verbose`)."""
 
     name = "claude"
 
@@ -438,8 +531,13 @@ class ClaudeAdapter(RuntimeAdapter):
             "claude",
             "-p",
             "--output-format",
-            "json",
+            "stream-json",
+            "--verbose",
             "--no-session-persistence",
+            "--dangerously-skip-permissions",
+            "--setting-sources",
+            "project,local",
+            "--strict-mcp-config",
         ]
         if model:
             cmd.extend(["--model", model])
@@ -477,7 +575,11 @@ class ClaudeAdapter(RuntimeAdapter):
                 timeout=eff_timeout,
             )
             elapsed = time.monotonic() - started
-            parsed = _extract_claude_telemetry(proc.stdout or "", prompt=case_prompt)
+            parsed = _extract_claude_telemetry(
+                proc.stdout or "",
+                prompt=case_prompt,
+                default_model=model,
+            )
             if proc.returncode != 0 and not parsed["finalResponse"]:
                 parsed["finalResponse"] = (proc.stderr or f"claude exited {proc.returncode}").strip()
             return {
@@ -488,9 +590,27 @@ class ClaudeAdapter(RuntimeAdapter):
                 "wallSeconds": round(elapsed, 4),
                 **{k: v for k, v in parsed.items() if k != "model"},
             }
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             elapsed = time.monotonic() - started
-            return _error_result(self.name, model or "claude-default", 124, elapsed, f"claude timed out after {eff_timeout}s", timed_out=True)
+            raw_out = (
+                exc.stdout.decode("utf-8", errors="replace")
+                if isinstance(exc.stdout, bytes)
+                else (exc.stdout or "")
+            )
+            parsed = _extract_claude_telemetry(
+                raw_out,
+                prompt=case_prompt,
+                default_model=model,
+            )
+            parsed["finalResponse"] = parsed["finalResponse"] or f"claude timed out after {eff_timeout}s"
+            return {
+                "runtime": self.name,
+                "model": parsed["model"] or model or "claude-default",
+                "exitCode": 124,
+                "timedOut": True,
+                "wallSeconds": round(elapsed, 4),
+                **{k: v for k, v in parsed.items() if k != "model"},
+            }
         except OSError as err:
             elapsed = time.monotonic() - started
             return _error_result(self.name, model or "claude-default", 127, elapsed, f"failed to invoke claude CLI: {err}")
@@ -625,6 +745,8 @@ def _extract_agy_telemetry(
     anon_idx = -1
     step_usage_acc = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
     result_usage: Optional[dict[str, Any]] = None
+    result_error: Optional[str] = None
+    timed_out = False
     cost_usd: Optional[float] = None
     duration_seconds: Optional[float] = None
 
@@ -667,8 +789,12 @@ def _extract_agy_telemetry(
                         step_usage_acc[k] += u[k]
         elif ev == "result" and isinstance(obj.get("result"), dict):
             res = obj["result"]
-            if isinstance(res.get("response"), str):
+            if res.get("finished_reason") == "print_timeout":
+                timed_out = True
+            if isinstance(res.get("response"), str) and res["response"].strip():
                 final_response = res["response"].strip()
+            if isinstance(res.get("error"), str) and res["error"].strip():
+                result_error = res["error"].strip()
             if isinstance(res.get("usage"), dict):
                 result_usage = res["usage"]
             if isinstance(res.get("duration_seconds"), (int, float)):
@@ -679,8 +805,12 @@ def _extract_agy_telemetry(
                 cost_usd = float(res["total_cost_usd"])
         elif "response" in obj and ("usage" in obj or "status" in obj):
             # Single-object `--output-format json` fallback
-            if isinstance(obj.get("response"), str):
+            if obj.get("finished_reason") == "print_timeout":
+                timed_out = True
+            if isinstance(obj.get("response"), str) and obj["response"].strip():
                 final_response = obj["response"].strip()
+            if isinstance(obj.get("error"), str) and obj["error"].strip():
+                result_error = obj["error"].strip()
             if isinstance(obj.get("usage"), dict):
                 result_usage = obj["usage"]
             if isinstance(obj.get("duration_seconds"), (int, float)):
@@ -698,13 +828,17 @@ def _extract_agy_telemetry(
             if isinstance(cmd_val, str) and cmd_val.strip():
                 commands_run.append(cmd_val.strip())
 
-    if final_response is None:
+    if not final_response:
         final_response = "".join(text_deltas).strip()
+    if not final_response and result_error:
+        final_response = result_error
 
     # Detect qstack skills from tool calls and response text (distinguishing doc-read Q&A from invocation).
     skills = detect_skills(tool_calls, final_response, prompt=prompt)
 
-    tokens = normalize_tokens(result_usage if result_usage is not None else step_usage_acc)
+    tokens = normalize_tokens(result_usage) if result_usage is not None else normalize_tokens(step_usage_acc)
+    if result_usage is not None and tokens["total"] == 0:
+        tokens = normalize_tokens(step_usage_acc)
     if cost_usd is None:
         cost_usd = estimate_cost_usd(tokens, model_used)
     test_runs, redundant_runs = count_test_runs(commands_run)
@@ -719,6 +853,7 @@ def _extract_agy_telemetry(
         "testRuns": test_runs,
         "redundantTestRuns": redundant_runs,
         "durationSeconds": duration_seconds,
+        "timedOut": timed_out,
         "parsedEvents": len(objs),
     }
 
@@ -791,16 +926,18 @@ class AgyAdapter(RuntimeAdapter):
             elapsed = time.monotonic() - started
             stdout = (proc.stdout or "").strip()
             parsed = _extract_agy_telemetry(stdout, default_model=model, prompt=case_prompt)
+            is_print_timeout = proc.returncode == 3 and "print_timeout" in (proc.stderr or "")
             if parsed["parsedEvents"] > 0:
                 resp_text = parsed["finalResponse"]
                 if proc.returncode != 0 and not resp_text:
                     resp_text = (proc.stderr or f"agy exited {proc.returncode}").strip()
-                wall = parsed["durationSeconds"] if parsed["durationSeconds"] is not None else elapsed
+                dur = parsed["durationSeconds"]
+                wall = dur if (dur is not None and dur > 0) else elapsed
                 return {
                     "runtime": self.name,
                     "model": parsed["model"] or model or "agy-default",
                     "exitCode": proc.returncode,
-                    "timedOut": False,
+                    "timedOut": bool(parsed.get("timedOut")) or is_print_timeout,
                     "wallSeconds": round(float(wall), 4),
                     "tokens": parsed["tokens"],
                     "costUsd": parsed["costUsd"],
@@ -819,7 +956,7 @@ class AgyAdapter(RuntimeAdapter):
                 "runtime": self.name,
                 "model": model or "agy-default",
                 "exitCode": proc.returncode,
-                "timedOut": False,
+                "timedOut": is_print_timeout,
                 "wallSeconds": round(elapsed, 4),
                 "tokens": tokens,
                 "costUsd": estimate_cost_usd(tokens, model),

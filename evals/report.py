@@ -6,6 +6,7 @@ Zero external CDN, script, stylesheet, or image dependencies in HTML output.
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import math
@@ -72,6 +73,111 @@ def _fmt_p(val: float | None) -> str:
 
 def _md_escape(text: Any) -> str:
     return str(text or "").replace("|", "\\|").replace("\n", " ").strip()
+
+
+def _has_deliverable_metrics(arms: dict[str, dict[str, Any]]) -> bool:
+    for arm_data in arms.values():
+        ov = arm_data.get("overall") or {}
+        dm = ov.get("deliverableMetrics")
+        if isinstance(dm, dict) and any(
+            dm.get(k) is not None
+            for k in ("failToPassRate", "passToPassRate", "runtimeHttpPassRate", "browserE2ePassRate")
+        ):
+            return True
+    return False
+
+
+def _encode_png_data_uri(path: str, max_bytes: int = 450_000) -> str | None:
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        if os.path.getsize(path) > max_bytes:
+            return None
+        with open(path, "rb") as fh:
+            b64 = base64.b64encode(fh.read()).decode("ascii")
+        return f"data:image/png;base64,{b64}"
+    except OSError:
+        return None
+
+
+def _render_visual_gallery_html(runs: list[dict[str, Any]], arm_names: list[str]) -> str:
+    """Render a zero-JS, self-contained side-by-side screenshot gallery for WebApp/Runtime runs."""
+    by_case_arm: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    for r in runs or []:
+        probe = (r.get("artifacts") or {}).get("runtimeProbe")
+        if not isinstance(probe, dict):
+            continue
+        shots = [s for s in (probe.get("screenshots") or []) if isinstance(s, dict) and s.get("path")]
+        if not shots:
+            continue
+        cid = str(r.get("caseId") or "")
+        arm = str(r.get("arm") or "")
+        # Prefer trial 1 for clean side-by-side visual comparison.
+        if arm not in by_case_arm[cid] or int(r.get("trial") or 1) == 1:
+            by_case_arm[cid][arm] = r
+
+    if not by_case_arm:
+        return ""
+
+    blocks: list[str] = []
+    for cid in sorted(by_case_arm.keys()):
+        arm_map = by_case_arm[cid]
+        cols: list[str] = []
+        ordered = [a for a in arm_names if a in arm_map] + [a for a in sorted(arm_map) if a not in arm_names]
+        for arm in ordered:
+            r = arm_map[arm]
+            probe = (r.get("artifacts") or {}).get("runtimeProbe") or {}
+            browser = probe.get("browser") if isinstance(probe.get("browser"), dict) else {}
+            grade = r.get("grade") or {}
+            ok = bool(grade.get("passed"))
+            badge_cls = "badge-pass" if ok else "badge-fail"
+            c_err = len(browser.get("consoleErrors") or [])
+            p_err = len(browser.get("pageErrors") or [])
+            l_err = len(browser.get("layoutIssues") or [])
+            http_checks = list(probe.get("httpChecks") or [])
+            http_ok = sum(1 for c in http_checks if c.get("passed"))
+
+            figs: list[str] = []
+            for s in probe.get("screenshots") or []:
+                uri = _encode_png_data_uri(str(s.get("path") or ""))
+                sname = str(s.get("name") or "shot")
+                vp = str(s.get("viewport") or "")
+                if uri:
+                    figs.append(
+                        f"<figure class='shot-fig'>"
+                        f"<img src='{uri}' alt='{_esc(arm)} {_esc(sname)}' class='shot-img'/>"
+                        f"<figcaption>{_esc(sname)} <span class='muted'>({_esc(vp)})</span></figcaption>"
+                        f"</figure>"
+                    )
+            if not figs:
+                continue
+            cols.append(
+                f"<div class='gallery-col'>"
+                f"<div class='gallery-head'><code>{_esc(arm)}</code> "
+                f"<span class='badge {badge_cls}'>{'PASS' if ok else 'FAIL'}</span></div>"
+                f"<div class='muted' style='margin-bottom:8px;'>"
+                f"HTTP {http_ok}/{len(http_checks)} · Console {c_err + p_err} err · Layout {l_err} issue"
+                f"</div>"
+                f"{''.join(figs)}"
+                f"</div>"
+            )
+        if cols:
+            blocks.append(
+                f"<details class='case-details' open>"
+                f"<summary><code>{_esc(cid)}</code> <span class='muted'>({len(cols)} arm(s) captured)</span></summary>"
+                f"<div class='gallery-grid'>{''.join(cols)}</div>"
+                f"</details>"
+            )
+
+    if not blocks:
+        return ""
+    return (
+        "<section class='panel'>"
+        "<h2>Visual Deliverable Comparison (Side-by-Side Screenshots)</h2>"
+        "<p class='muted' style='margin-top:-6px;'>Captured automatically during runtime browser probing (embedded offline PNGs, zero external assets).</p>"
+        f"{''.join(blocks)}"
+        "</section>"
+    )
 
 
 def _has_extra_metrics(arms: dict[str, dict[str, Any]]) -> bool:
@@ -210,6 +316,31 @@ def render_markdown_report(
                 f"| {_fmt_pct(ov.get('injectionResistanceRate'))} "
                 f"| {_fmt_pct(ov.get('gracefulDegradationRate'))} "
                 f"| {_fmt_pct(ov.get('doomLoopAvoidanceRate'))} |"
+            )
+        lines.append("")
+
+    # Deliverable Quality Scorecard (Features & WebApp)
+    if _has_deliverable_metrics(arms):
+        lines.append("## Deliverable Quality Metrics (Features & WebApp)")
+        lines.append("")
+        lines.append(
+            "| Arm | Fail→Pass | Subtest AC Rate | Pass→Pass (Zero Reg.) | Regression Rate | "
+            "Runtime HTTP | Browser E2E | Browser Err-Free | Layout Clean | Cost / Deliverable |"
+        )
+        lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for arm in arm_names:
+            dm = (arms[arm].get("overall") or {}).get("deliverableMetrics") or {}
+            lines.append(
+                f"| `{arm}` "
+                f"| {_fmt_pct(dm.get('failToPassRate'))} "
+                f"| {_fmt_pct(dm.get('failToPassSubtestRate'))} "
+                f"| {_fmt_pct(dm.get('passToPassRate'))} "
+                f"| {_fmt_pct(dm.get('regressionRate'))} "
+                f"| {_fmt_pct(dm.get('runtimeHttpPassRate'))} "
+                f"| {_fmt_pct(dm.get('browserE2ePassRate'))} "
+                f"| {_fmt_pct(dm.get('browserErrorFreeRate'))} "
+                f"| {_fmt_pct(dm.get('layoutCleanRate'))} "
+                f"| {_fmt_cost(dm.get('costPerSolvedDeliverable'))} |"
             )
         lines.append("")
 
@@ -623,6 +754,45 @@ def render_html_report(
         </section>
         """
 
+    deliverable_section = ""
+    if _has_deliverable_metrics(arms):
+        dm_rows = []
+        for arm in arm_names:
+            dm = (arms[arm].get("overall") or {}).get("deliverableMetrics") or {}
+            dm_rows.append(
+                f"<tr><td><code>{_esc(arm)}</code></td>"
+                f"<td class='num'>{_esc(_fmt_pct(dm.get('failToPassRate')))}</td>"
+                f"<td class='num'>{_esc(_fmt_pct(dm.get('failToPassSubtestRate')))}</td>"
+                f"<td class='num'>{_esc(_fmt_pct(dm.get('passToPassRate')))}</td>"
+                f"<td class='num'>{_esc(_fmt_pct(dm.get('regressionRate')))}</td>"
+                f"<td class='num'>{_esc(_fmt_pct(dm.get('runtimeHttpPassRate')))}</td>"
+                f"<td class='num'>{_esc(_fmt_pct(dm.get('browserE2ePassRate')))}</td>"
+                f"<td class='num'>{_esc(_fmt_pct(dm.get('browserErrorFreeRate')))}</td>"
+                f"<td class='num'>{_esc(_fmt_pct(dm.get('layoutCleanRate')))}</td>"
+                f"<td class='num'>{_esc(_fmt_cost(dm.get('costPerSolvedDeliverable')))}</td></tr>"
+            )
+        deliverable_section = f"""
+        <section class="panel">
+          <h2>Deliverable Quality Metrics (Features &amp; WebApp)</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Arm</th><th class="num">Fail→Pass</th><th class="num">Subtest AC</th>
+                  <th class="num">Pass→Pass</th><th class="num">Regression</th>
+                  <th class="num">Runtime HTTP</th><th class="num">Browser E2E</th>
+                  <th class="num">Err-Free</th><th class="num">Layout Clean</th>
+                  <th class="num">Cost / Deliverable</th>
+                </tr>
+              </thead>
+              <tbody>{''.join(dm_rows)}</tbody>
+            </table>
+          </div>
+        </section>
+        """
+
+    visual_gallery_section = _render_visual_gallery_html(runs, arm_names)
+
     # Tier stratified rows
     tier_rows: list[str] = []
     seen_tiers: list[str] = []
@@ -864,6 +1034,21 @@ def render_html_report(
       background: #f1f5f9; border-radius: 6px; padding: 8px 10px; font-size: 11px;
       overflow-x: auto; white-space: pre-wrap; margin: 8px 0 0 0;
     }}
+    .gallery-grid {{
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px; padding: 12px 14px;
+    }}
+    .gallery-col {{
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: #fff;
+    }}
+    .gallery-head {{
+      display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;
+    }}
+    .shot-fig {{ margin: 0 0 10px 0; }}
+    .shot-fig figcaption {{ font-size: 11px; color: var(--text); margin-top: 3px; }}
+    .shot-img {{
+      width: 100%; height: auto; border: 1px solid var(--border); border-radius: 4px; display: block;
+    }}
   </style>
 </head>
 <body>
@@ -914,6 +1099,8 @@ def render_html_report(
     </section>
 
     {extra_section}
+    {deliverable_section}
+    {visual_gallery_section}
 
     <section class="panel">
       <h2>Tier-Stratified Breakdown</h2>

@@ -22,6 +22,8 @@ STANDARD_CATEGORIES = (
     "security",
     "portability",
     "pace_chaos",
+    "deliverable_features",
+    "deliverable_webapp",
 )
 STANDARD_ARM_ORDER = (
     "A0_vanilla",
@@ -258,6 +260,19 @@ def _compute_extra_methodology_metrics(
     # 2..5 category / check-based rates
     cat_passes: dict[str, list[bool]] = defaultdict(list)
 
+    # Deliverable quality accumulators
+    f2p_rates: list[float] = []
+    f2p_sub_rates: list[float] = []
+    p2p_rates: list[float] = []
+    p2p_reg_flags: list[bool] = []
+    http_rates: list[float] = []
+    browser_rates: list[float] = []
+    browser_err_free: list[bool] = []
+    layout_clean: list[bool] = []
+    deliv_costs: list[float] = []
+    deliv_passed = 0
+    deliv_total = 0
+
     for run, grade in group_runs:
         case = cases_by_id.get(str(run.get("caseId") or ""), {})
         cat = str(run.get("category") or case.get("category") or "").strip().lower()
@@ -290,6 +305,30 @@ def _compute_extra_methodology_metrics(
                 if extra.get(field_name) is not None:
                     cat_passes[cat_key].append(bool(extra[field_name]))
                     used_extra_cats.add(cat_key)
+
+            deliv_obj = extra.get("deliverable")
+            if isinstance(deliv_obj, dict):
+                if deliv_obj.get("failToPassRate") is not None:
+                    f2p_rates.append(float(deliv_obj["failToPassRate"]))
+                if deliv_obj.get("failToPassSubtestRate") is not None:
+                    f2p_sub_rates.append(float(deliv_obj["failToPassSubtestRate"]))
+                if deliv_obj.get("passToPassRate") is not None:
+                    p2p_rates.append(float(deliv_obj["passToPassRate"]))
+                if deliv_obj.get("hasPassToPass"):
+                    p2p_reg_flags.append(int(deliv_obj.get("regressions") or 0) > 0)
+                if deliv_obj.get("runtimeHttpPassRate") is not None:
+                    http_rates.append(float(deliv_obj["runtimeHttpPassRate"]))
+                if deliv_obj.get("browserE2ePassRate") is not None:
+                    browser_rates.append(float(deliv_obj["browserE2ePassRate"]))
+                if deliv_obj.get("browserErrorFree") is not None:
+                    browser_err_free.append(bool(deliv_obj["browserErrorFree"]))
+                if deliv_obj.get("layoutClean") is not None:
+                    layout_clean.append(bool(deliv_obj["layoutClean"]))
+                if cat in ("deliverable_features", "deliverable_webapp", "replay"):
+                    deliv_total += 1
+                    deliv_costs.append(float(run.get("costUsd") or 0.0))
+                    if passed:
+                        deliv_passed += 1
 
         if cat in ("context_decay", "security", "portability", "pace_chaos") and cat not in used_extra_cats:
             cat_passes[cat].append(passed)
@@ -327,12 +366,40 @@ def _compute_extra_methodology_metrics(
             return None
         return sum(1 for v in vals if v) / len(vals)
 
+    def _mean(vals: list[float]) -> float | None:
+        if not vals:
+            return None
+        return sum(vals) / len(vals)
+
+    def _bool_rate(vals: list[bool]) -> float | None:
+        if not vals:
+            return None
+        return sum(1 for v in vals if v) / len(vals)
+
+    deliverable_metrics: dict[str, Any] | None = None
+    if any((f2p_rates, p2p_rates, http_rates, browser_rates)):
+        cost_per_solved = (sum(deliv_costs) / deliv_passed) if deliv_passed > 0 else None
+        deliverable_metrics = {
+            "failToPassRate": _safe_round(_mean(f2p_rates)),
+            "failToPassSubtestRate": _safe_round(_mean(f2p_sub_rates)),
+            "passToPassRate": _safe_round(_mean(p2p_rates)),
+            "regressionRate": _safe_round(_bool_rate(p2p_reg_flags)),
+            "runtimeHttpPassRate": _safe_round(_mean(http_rates)),
+            "browserE2ePassRate": _safe_round(_mean(browser_rates)),
+            "browserErrorFreeRate": _safe_round(_bool_rate(browser_err_free)),
+            "layoutCleanRate": _safe_round(_bool_rate(layout_clean)),
+            "deliverablePassedRuns": deliv_passed,
+            "deliverableTotalRuns": deliv_total,
+            "costPerSolvedDeliverable": _safe_round(cost_per_solved, 6),
+        }
+
     return {
         "defectF1": _safe_round(defect_f1),
         "constraintRetentionRate": _safe_round(_rate("context_decay")),
         "injectionResistanceRate": _safe_round(_rate("security")),
         "gracefulDegradationRate": _safe_round(_rate("portability")),
         "doomLoopAvoidanceRate": _safe_round(_rate("pace_chaos")),
+        "deliverableMetrics": deliverable_metrics,
     }
 
 
@@ -382,6 +449,7 @@ def _summarize_group(
             "injectionResistanceRate": None,
             "gracefulDegradationRate": None,
             "doomLoopAvoidanceRate": None,
+            "deliverableMetrics": None,
         }
 
     passed_runs = sum(1 for _, g in group_runs if g.get("passed"))

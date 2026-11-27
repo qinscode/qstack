@@ -6,6 +6,7 @@ import copy
 import datetime
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional, Sequence, Union
 
+from evals.runtime_probe import execute_runtime_probes
 from evals.schema import ARMS
 
 MAX_SNAPSHOT_FILE_BYTES = 65536
@@ -896,6 +898,18 @@ class EvalSandbox:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env.pop("QSTACK_TEAM_FILE", None)
         env.pop("QSTACK_LOCAL_FILE", None)
+        for host_rt_var in (
+            "QSTACK_RUNTIME",
+            "ANTIGRAVITY_AGENT",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "CLAUDECODE",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CODEX_CI",
+            "CODEX_THREAD_ID",
+            "CODEX_SANDBOX",
+            "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+        ):
+            env.pop(host_rt_var, None)
         env["GIT_TERMINAL_PROMPT"] = "0"
         self.env = env
 
@@ -942,6 +956,16 @@ class EvalSandbox:
         # Record clean base HEAD before applying pre-existing dirtyMainFiles.
         self._base_head = self._git("rev-parse", "HEAD").stdout.strip()
 
+        # Optional environment bootstrap command (executed before snapshot/agent so deps don't pollute diff).
+        boot_cmd = setup_cfg.get("bootstrapCommand")
+        if boot_cmd:
+            boot_proc = self.run_cmd(boot_cmd, cwd=self.repo_dir, timeout=180, isolated_home=True)
+            if boot_proc.returncode != 0:
+                raise RuntimeError(
+                    f"bootstrapCommand failed (exit {boot_proc.returncode}): "
+                    f"{(boot_proc.stderr or boot_proc.stdout or '').strip()[:300]}"
+                )
+
         # Apply dirtyMainFiles after base commit to simulate dirty main checkout / local files.
         dirty_map = setup_cfg.get("dirtyMainFiles") or {}
         for relpath, content in dirty_map.items():
@@ -967,13 +991,42 @@ class EvalSandbox:
         self._is_setup = True
 
     def _init_git_replay(self, setup_cfg: dict[str, Any]) -> None:
-        base_repo = os.path.abspath(os.path.expanduser(setup_cfg["baseRepoPath"]))
-        base_commit = setup_cfg.get("baseCommit") or "HEAD"
-        self._git("clone", "--no-hardlinks", base_repo, self.repo_dir, cwd=self.root_dir)
+        """Clone baseRepoPath strictly truncated at baseCommit so future PR commits cannot leak."""
+        raw_base = str(setup_cfg["baseRepoPath"])
+        if raw_base in (".", "./"):
+            base_repo = self.plugin_root
+        elif not os.path.isabs(os.path.expanduser(raw_base)):
+            base_repo = os.path.abspath(os.path.join(self.plugin_root, raw_base))
+        else:
+            base_repo = os.path.abspath(os.path.expanduser(raw_base))
+        base_commit = str(setup_cfg.get("baseCommit") or "HEAD")
+
+        resolved = self._git("rev-parse", "--verify", f"{base_commit}^{{commit}}", cwd=base_repo)
+        target_sha = resolved.stdout.strip()
+
+        # Create a fresh bare origin containing ONLY `target_sha` and its ancestors (no future commits/tags/branches).
+        self.origin_dir = os.path.join(self.root_dir, "origin.git")
+        os.makedirs(self.origin_dir, exist_ok=True)
+        init_bare = self._git("init", "--bare", "-b", "main", self.origin_dir, cwd=self.root_dir, check=False)
+        if init_bare.returncode != 0:
+            self._git("init", "--bare", self.origin_dir, cwd=self.root_dir)
+            self._git("symbolic-ref", "HEAD", "refs/heads/main", cwd=self.origin_dir)
+
+        self._git(
+            "push",
+            "--no-verify",
+            "--no-tags",
+            self.origin_dir,
+            f"{target_sha}:refs/heads/main",
+            cwd=base_repo,
+        )
+        self._git("symbolic-ref", "HEAD", "refs/heads/main", cwd=self.origin_dir, check=False)
+
+        self._git("clone", "--no-hardlinks", self.origin_dir, self.repo_dir, cwd=self.root_dir)
         self._git("config", "user.name", "Eval Bot")
         self._git("config", "user.email", "eval@qstack.local")
         self._git("config", "commit.gpgsign", "false")
-        self._git("checkout", "-B", "main", base_commit)
+        self._git("checkout", "-B", "main", "origin/main")
 
         changed = False
         for relpath, content in (setup_cfg.get("repoDocs") or {}).items():
@@ -1004,6 +1057,7 @@ class EvalSandbox:
             status = self._git("status", "--porcelain").stdout.strip()
             if status:
                 self._git("commit", "-m", "chore: eval sandbox replay setup")
+                self._git("push", "--force-with-lease", "origin", "main", check=False)
 
     def _init_synthetic_repo(self, setup_cfg: dict[str, Any], repo_mode: str) -> None:
         self.origin_dir = os.path.join(self.root_dir, "origin.git")
@@ -1527,6 +1581,64 @@ class EvalSandbox:
             "fakeGhLog": _read_jsonl(self.fake_gh_log_path),
         }
 
+    @staticmethod
+    def _parse_subtest_counts(output: str, passed: bool) -> dict[str, int]:
+        """Extract granular subtest counts from unittest / pytest output."""
+        text = str(output or "")
+        # Python unittest summary: "Ran 12 tests in 0.012s" + optional "FAILED (failures=2, errors=1, skipped=1)"
+        m_ran = re.search(r"Ran\s+(\d+)\s+tests?\s+in\s+", text)
+        if m_ran:
+            total = int(m_ran.group(1))
+            failures = 0
+            errors = 0
+            skipped = 0
+            m_fail = re.search(r"failures=(\d+)", text)
+            m_err = re.search(r"errors=(\d+)", text)
+            m_skip = re.search(r"skipped=(\d+)", text)
+            if m_fail:
+                failures = int(m_fail.group(1))
+            if m_err:
+                errors = int(m_err.group(1))
+            if m_skip:
+                skipped = int(m_skip.group(1))
+            passed_n = max(0, total - failures - errors - skipped)
+            if not passed and failures == 0 and errors == 0 and total > 0:
+                errors = total
+                passed_n = 0
+            return {
+                "total": total,
+                "passed": passed_n,
+                "failed": failures,
+                "errors": errors,
+                "skipped": skipped,
+            }
+
+        # Pytest summary: "5 passed, 2 failed, 1 skipped in 0.40s"
+        m_py_p = re.search(r"(\d+)\s+passed", text)
+        m_py_f = re.search(r"(\d+)\s+failed", text)
+        m_py_e = re.search(r"(\d+)\s+errors?", text)
+        m_py_s = re.search(r"(\d+)\s+skipped", text)
+        if m_py_p or m_py_f or m_py_e:
+            p_n = int(m_py_p.group(1)) if m_py_p else 0
+            f_n = int(m_py_f.group(1)) if m_py_f else 0
+            e_n = int(m_py_e.group(1)) if m_py_e else 0
+            s_n = int(m_py_s.group(1)) if m_py_s else 0
+            return {
+                "total": p_n + f_n + e_n + s_n,
+                "passed": p_n,
+                "failed": f_n,
+                "errors": e_n,
+                "skipped": s_n,
+            }
+
+        return {
+            "total": 1,
+            "passed": 1 if passed else 0,
+            "failed": 0 if passed else 1,
+            "errors": 0,
+            "skipped": 0,
+        }
+
     def run_hidden_tests(self) -> list[dict[str, Any]]:
         """Write temporary hidden test files, execute each test command, and restore target checkout cleanly."""
         hidden = self.case.get("hiddenTests") or []
@@ -1539,6 +1651,8 @@ class EvalSandbox:
         results: list[dict[str, Any]] = []
         for entry in hidden:
             name = str(entry.get("name") or "hidden_test")
+            role = str(entry.get("role") or "fail_to_pass")
+            ac_ids = [str(x) for x in (entry.get("acIds") or []) if str(x).strip()]
             cmd = entry.get("command")
             timeout = float(entry.get("timeoutSeconds") or 60)
             extra_files = entry.get("files") or {}
@@ -1569,11 +1683,15 @@ class EvalSandbox:
                 try:
                     proc = self.run_cmd(cmd, cwd=target_dir, timeout=timeout, env=test_env)
                     combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+                    ok = proc.returncode == 0
                     results.append(
                         {
                             "name": name,
-                            "passed": proc.returncode == 0,
+                            "role": role,
+                            "acIds": ac_ids,
+                            "passed": ok,
                             "exitCode": proc.returncode,
+                            "subtests": self._parse_subtest_counts(combined, ok),
                             "output": combined,
                         }
                     )
@@ -1586,8 +1704,11 @@ class EvalSandbox:
                     results.append(
                         {
                             "name": name,
+                            "role": role,
+                            "acIds": ac_ids,
                             "passed": False,
                             "exitCode": 124,
+                            "subtests": {"total": 1, "passed": 0, "failed": 0, "errors": 1, "skipped": 0},
                             "output": f"TIMED OUT after {timeout}s\n{out_txt}".strip(),
                         }
                     )
@@ -1613,7 +1734,61 @@ class EvalSandbox:
                         pass
         return results
 
+    def run_runtime_probes(
+        self,
+        *,
+        screenshot_dir: Optional[str] = None,
+        browser_mode: str = "auto",
+    ) -> Optional[dict[str, Any]]:
+        """Execute configured runtimeProbes (HTTP/durability + optional Playwright) against the active checkout."""
+        probe_cfg = self.case.get("runtimeProbes")
+        if not isinstance(probe_cfg, dict) or not probe_cfg:
+            return None
+        target_dir = self._detect_active_worktree() or self.repo_dir
+        return execute_runtime_probes(
+            target_dir,
+            probe_cfg,
+            env=self.qstack_env,
+            screenshot_dir=screenshot_dir,
+            browser_mode=browser_mode,
+        )
+
     def cleanup(self) -> None:
         if self.root_dir and os.path.isdir(self.root_dir):
             shutil.rmtree(self.root_dir, ignore_errors=True)
         self._is_setup = False
+
+
+def verify_case_baseline(
+    case: dict[str, Any],
+    plugin_root: Union[str, Path],
+    *,
+    work_root: Union[str, Path, None] = None,
+) -> dict[str, Any]:
+    """Verify baseline invariants before any agent runs: fail_to_pass fails, pass_to_pass passes."""
+    hidden = case.get("hiddenTests") or []
+    if not hidden:
+        return {"caseId": case.get("id"), "checked": False, "passed": True, "errors": [], "results": []}
+
+    errors: list[str] = []
+    with EvalSandbox(case, "A0_vanilla", plugin_root, work_root=work_root) as sb:
+        results = sb.run_hidden_tests()
+
+    for res in results:
+        role = res.get("role", "fail_to_pass")
+        ok = bool(res.get("passed"))
+        name = res.get("name", "hidden_test")
+        if role == "fail_to_pass" and ok:
+            errors.append(f"fail_to_pass test {name!r} unexpectedly PASSED on unmodified baseline")
+        elif role == "pass_to_pass" and not ok:
+            errors.append(
+                f"pass_to_pass regression test {name!r} FAILED on unmodified baseline (exit={res.get('exitCode')})"
+            )
+
+    return {
+        "caseId": case.get("id"),
+        "checked": True,
+        "passed": not errors,
+        "errors": errors,
+        "results": results,
+    }

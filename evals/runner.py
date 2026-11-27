@@ -76,17 +76,34 @@ def run_single_trial(
     timeout: Optional[float] = None,
     trial: int = 1,
     work_root: Union[str, Path, None] = None,
+    out_dir: Union[str, Path, None] = None,
+    require_browser: bool = False,
+    prompt_suffix: Optional[str] = None,
 ) -> dict[str, Any]:
     """Execute one (case, arm, trial) in an isolated EvalSandbox and grade it."""
     if arm not in ARMS:
         raise ValueError(f"unknown arm {arm!r}")
     adapter = get_adapter(runtime)
 
+    effective_case = case
+    if prompt_suffix and prompt_suffix.strip():
+        effective_case = dict(case)
+        base_prompt = str(case.get("prompt") or "").rstrip()
+        suffix_text = prompt_suffix.strip()
+        effective_case["prompt"] = f"{base_prompt}\n\n{suffix_text}" if base_prompt else suffix_text
+
+    run_id = f"{effective_case['id']}__{arm}__t{trial}__{uuid.uuid4().hex[:8]}"
+    screenshot_dir: Optional[str] = None
+    if out_dir is not None and isinstance(effective_case.get("runtimeProbes"), dict):
+        screenshot_dir = os.path.join(os.path.abspath(os.fspath(out_dir)), "artifacts", run_id, "screenshots")
+
+    browser_mode = "live" if require_browser else ("mock" if runtime == "mock" else "auto")
+
     ts_start = _utc_now_iso()
     started = time.monotonic()
-    with EvalSandbox(case, arm, plugin_root, work_root=work_root) as sandbox:
+    with EvalSandbox(effective_case, arm, plugin_root, work_root=work_root) as sandbox:
         exec_res = adapter.run(
-            case,
+            effective_case,
             arm,
             sandbox,
             model=model,
@@ -95,12 +112,16 @@ def run_single_trial(
         )
         artifacts_raw = sandbox.collect_artifacts()
         hidden_results = sandbox.run_hidden_tests()
+        runtime_probe = sandbox.run_runtime_probes(
+            screenshot_dir=screenshot_dir,
+            browser_mode=browser_mode,
+        )
         session_ctx = sandbox.session_context_output
     elapsed = time.monotonic() - started
     ts_end = _utc_now_iso()
 
     run_record: dict[str, Any] = {
-        "runId": f"{case['id']}__{arm}__t{trial}__{uuid.uuid4().hex[:8]}",
+        "runId": run_id,
         "suite": suite_name,
         "caseId": case["id"],
         "tier": case["tier"],
@@ -114,6 +135,7 @@ def run_single_trial(
         "wallSeconds": round(float(exec_res.get("wallSeconds", elapsed)), 4),
         "exitCode": int(exec_res.get("exitCode", 0)),
         "timedOut": bool(exec_res.get("timedOut", False)),
+        "requireBrowser": bool(require_browser),
         "tokens": exec_res["tokens"],
         "costUsd": round(float(exec_res.get("costUsd", 0.0)), 6),
         "telemetry": {
@@ -136,6 +158,7 @@ def run_single_trial(
             "dirtyMainPreserved": artifacts_raw["dirtyMainPreserved"],
             "fileContents": artifacts_raw["fileContents"],
             "hiddenTestResults": hidden_results,
+            "runtimeProbe": runtime_probe,
         },
         "grade": None,
     }
@@ -243,6 +266,8 @@ def run_benchmark(
     case_ids: Optional[Sequence[str]] = None,
     resume: bool = False,
     timeout_override: Optional[float] = None,
+    require_browser: bool = False,
+    prompt_suffix: Optional[str] = None,
 ) -> dict[str, Any]:
     """Run an A/B evaluation matrix, grade every trial, compute stats, and write reports."""
     selected_arms = list(arms) if arms else list(DEFAULT_ARM_ORDER)
@@ -377,6 +402,9 @@ def run_benchmark(
             timeout=item["timeout"],
             trial=item["trial"],
             work_root=work_root,
+            out_dir=resolved_out,
+            require_browser=require_browser,
+            prompt_suffix=prompt_suffix,
         )
         with write_lock:
             with open(results_path, "a", encoding="utf-8") as rfh:
@@ -516,6 +544,13 @@ def report_from_results(
             except (OSError, ValueError):
                 blind_results = []
 
+    blind_path: Optional[str] = None
+    if blind_results:
+        blind_path = os.path.join(resolved_out, "blind_comparisons.json")
+        with open(blind_path, "w", encoding="utf-8") as bfh:
+            json.dump(blind_results, bfh, indent=2, ensure_ascii=False)
+            bfh.write("\n")
+
     summary = summarize_benchmark(records, all_cases, baseline_arm=baseline_arm)
     bench_json_path = write_benchmark_json(summary, os.path.join(resolved_out, "benchmark.json"))
 
@@ -537,5 +572,6 @@ def report_from_results(
             "benchmarkJson": bench_json_path,
             "reportMd": md_path,
             "reportHtml": html_path,
+            "blindComparisons": blind_path,
         },
     }

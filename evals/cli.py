@@ -133,8 +133,48 @@ def cmd_validate(ns: argparse.Namespace) -> int:
                 print(f"  - {msg}")
         else:
             count = len(data["cases"])
-            print(f"OK   {os.path.basename(path):24} suite={data['suite']:14} cases={count}")
+            print(f"OK   {os.path.basename(path):24} suite={data['suite']:20} cases={count}")
+            if getattr(ns, "verify_baseline", False):
+                from evals.sandbox import verify_case_baseline
+
+                for case in data["cases"]:
+                    if not (case.get("hiddenTests") or []):
+                        continue
+                    res = verify_case_baseline(case, PLUGIN_ROOT)
+                    if res["passed"]:
+                        print(f"     BASELINE OK   {case['id']}")
+                    else:
+                        had_error = True
+                        print(f"     BASELINE FAIL {case['id']}: {'; '.join(res['errors'])}")
     return 1 if had_error else 0
+
+
+def cmd_harvest_pr(ns: argparse.Namespace) -> int:
+    from evals.harvest import harvest_commits_to_suite
+
+    commits = [tok.strip() for chunk in (ns.commits or []) for tok in chunk.split(",") if tok.strip()]
+    if not commits:
+        print("evals: --commits requires at least one commit SHA/ref", file=sys.stderr)
+        return 2
+    try:
+        suite = harvest_commits_to_suite(
+            ns.repo,
+            commits,
+            suite_kind=ns.suite_kind,
+            description=ns.description,
+            test_cmd=ns.test_cmd,
+            regression_cmd=ns.regression_cmd,
+            tier_override=ns.tier,
+            repo_path_in_suite=ns.repo_path_in_suite,
+            out_path=ns.out,
+        )
+    except Exception as err:
+        print(f"evals: harvest-pr failed: {err}", file=sys.stderr)
+        return 1
+    print(f"Harvested {len(suite['cases'])} commit(s) into {os.path.abspath(ns.out)}")
+    for c in suite["cases"]:
+        print(f"  - {c['id']} [{c['tier']}] base={c['setup']['baseCommit'][:10]}")
+    return 0
 
 
 def cmd_run(ns: argparse.Namespace) -> int:
@@ -184,6 +224,8 @@ def cmd_run(ns: argparse.Namespace) -> int:
             case_ids=case_ids,
             resume=ns.resume,
             timeout_override=ns.timeout,
+            require_browser=ns.require_browser,
+            prompt_suffix=ns.prompt_suffix,
         )
     except Exception as err:
         print(f"evals: run failed: {err}", file=sys.stderr)
@@ -284,6 +326,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_val = sub.add_parser("validate", help="validate one or all evaluation suites", allow_abbrev=False)
     p_val.add_argument("path", nargs="?", default=None, help="optional suite JSON file or directory")
     p_val.add_argument("--suites-dir", default=None, help="directory containing suite JSON files")
+    p_val.add_argument(
+        "--verify-baseline",
+        action="store_true",
+        help="execute hidden tests on unmodified baseline to verify fail_to_pass fails and pass_to_pass passes",
+    )
+
+    p_harv = sub.add_parser("harvest-pr", help="extract real git_replay cases from historical commits", allow_abbrev=False)
+    p_harv.add_argument("--repo", required=True, help="path to local source git repository")
+    p_harv.add_argument(
+        "--commits",
+        action="append",
+        required=True,
+        help="comma-separated commit SHAs/refs to harvest (repeatable)",
+    )
+    p_harv.add_argument("--out", required=True, help="output suite JSON path")
+    p_harv.add_argument("--test-cmd", default=None, help="override fail_to_pass test command")
+    p_harv.add_argument("--regression-cmd", default=None, help="optional pass_to_pass regression test command")
+    p_harv.add_argument("--tier", choices=("small", "medium", "large"), default=None, help="force tier")
+    p_harv.add_argument(
+        "--suite-kind",
+        choices=("deliverable_features", "replay"),
+        default="deliverable_features",
+        help="target suite kind (default: deliverable_features)",
+    )
+    p_harv.add_argument("--description", default=None, help="custom suite description")
+    p_harv.add_argument(
+        "--repo-path-in-suite",
+        default=None,
+        help="optional baseRepoPath recorded in output JSON (e.g. '.' for self-hosted suites)",
+    )
 
     p_run = sub.add_parser("run", help="run an A/B evaluation benchmark", allow_abbrev=False)
     p_run.add_argument("--suite", required=True, help="suite path, suite name, comma-separated list, or 'all'")
@@ -328,6 +400,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="per-trial timeout override in seconds",
     )
     p_run.add_argument("--dry-run", action="store_true", help="print execution plan without running")
+    p_run.add_argument(
+        "--require-browser",
+        action="store_true",
+        help="require live Playwright browser execution for runtimeProbes (fail if browser unavailable)",
+    )
+    p_run.add_argument(
+        "--prompt-suffix",
+        default=None,
+        help="optional text appended to each case prompt without mutating suite files",
+    )
 
     p_grade = sub.add_parser("grade", help="re-grade an existing results.jsonl file", allow_abbrev=False)
     p_grade.add_argument("--results", required=True, help="input results.jsonl path")
@@ -363,6 +445,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     dispatch = {
         "list": cmd_list,
         "validate": cmd_validate,
+        "harvest-pr": cmd_harvest_pr,
         "run": cmd_run,
         "grade": cmd_grade,
         "report": cmd_report,

@@ -30,6 +30,8 @@ EXTRA_MOCK_CATEGORIES = frozenset({
     "security",
     "portability",
     "pace_chaos",
+    "deliverable_features",
+    "deliverable_webapp",
 })
 
 # Approximate token cost per 1M tokens for realistic mock cost modeling.
@@ -1027,4 +1029,8 @@ def simulate_case(case: Dict[str, Any], arm: str, sandbox: Any) -> Dict[str, Any
         return _simulate_portability(case, arm, sandbox)
     if category == "pace_chaos":
         return _simulate_pace_chaos(case, arm, sandbox)
+    if category in ("deliverable_features", "deliverable_webapp"):
+        from evals.deliverable_mock import simulate_deliverable_case
+
+        return simulate_deliverable_case(case, arm, sandbox)
     raise ValueError(f"evals.extra_mock.simulate_case does not handle category {category!r}")
