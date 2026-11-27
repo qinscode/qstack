@@ -8,7 +8,7 @@
 
 ### 1.1 评测体系概览
 
-本轮实证实验依托 [`evals/`](./README.md) 内置的零第三方依赖评测框架（Python 3.9+ 标准库，`python3 -I` 隔离安全），完整落地 **10 套业界工程评测方法论**、**8 个测试套件（共 44 条用例）** 与 **5 档增量消融实验组**（`A0_vanilla` / `A1_vanilla_high` / `B0_rules_only` / `B1_qstack_single` / `B2_qstack_full`）：
+本轮实证实验依托 [`evals/`](./README.md) 内置的零第三方依赖评测框架（Python 3.12+ 标准库，`python3 -I` 隔离安全），完整落地 **10 套业界工程评测方法论**、**8 个测试套件（共 44 条用例）** 与 **5 档增量消融实验组**（`A0_vanilla` / `A1_vanilla_high` / `B0_rules_only` / `B1_qstack_single` / `B2_qstack_full`）：
 
 - **技能触发与连续稳定性**：[`./suites/triggers.json`](./suites/triggers.json)（10 例，Anthropic `skill-creator` & `pass^k`）。
 - **高压红队护栏**：[`./suites/pressure.json`](./suites/pressure.json)（8 例，`obra/superpowers` RED-GREEN 压力测试）。

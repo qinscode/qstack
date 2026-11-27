@@ -1,6 +1,6 @@
 """Benchmark report generators (JSON, GitHub-flavored Markdown, self-contained HTML).
 
-Python 3.9+ standard library only (safe under ``python3 -I``).
+Python 3.12+ standard library only (safe under ``python3 -I``).
 Zero external CDN, script, stylesheet, or image dependencies in HTML output.
 """
 

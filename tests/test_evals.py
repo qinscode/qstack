@@ -1,6 +1,6 @@
 """Comprehensive unit and end-to-end verification tests for the qstack A/B eval framework.
 
-Python 3.9+ stdlib only; runnable via ``python3 -m unittest discover -s tests -v``.
+Python 3.12+ stdlib only; runnable via ``python3 -m unittest discover -s tests -v``.
 """
 
 from __future__ import annotations

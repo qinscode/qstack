@@ -1,6 +1,6 @@
 """Project-scoped data collection, parsing, and progress aggregation for `qstack dashboard`.
 
-Standard library only (Python 3.9+ safe). Every external or optional source degrades
+Standard library only (Python 3.12+ safe). Every external or optional source degrades
 cleanly with warnings so both GitHub-connected and offline/local-only projects render
 complete, accurate progress data.
 """
