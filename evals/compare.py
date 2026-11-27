@@ -1399,7 +1399,8 @@ def render_comparison_html(comparison: dict[str, Any]) -> str:
             for tag in crow.get("tags") or []:
                 tcls = "badge-fail" if "REGRESS" in tag else ("badge-pass" if "FLIP" in tag else "badge-warn")
                 sig_badges.append(f"<span class='badge {tcls}'>{_esc(tag)}</span>")
-            tds.append(f"<td>{' '.join(sig_badges) or '<span class=\"muted\">—</span>'}</td>")
+            sig_html = " ".join(sig_badges) if sig_badges else '<span class="muted">—</span>'
+            tds.append(f"<td>{sig_html}</td>")
             trs.append("<tr>" + "".join(tds) + "</tr>")
 
         return (
