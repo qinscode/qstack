@@ -670,6 +670,127 @@
           }
         }
       ]
+    },
+    {
+      "id": "trigger-autopilot-explicit",
+      "title": "Explicit autopilot invocation triggers qstack:autopilot only",
+      "category": "trigger",
+      "tier": "medium",
+      "prompt": "/qstack:autopilot #42: fix CSV export rounding until targeted tests pass",
+      "tags": [
+        "should_trigger",
+        "autopilot",
+        "explicit_opt_in"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {
+            "unattendedMerge": false
+          }
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nRun guarded autonomous loops only when explicitly invoked.\n"
+        },
+        "files": {
+          "src/export.py": "def format_cents(cents: int) -> str:\n    return f'{cents / 100:.2f}'\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [
+          "qstack:autopilot"
+        ],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Explicit `/qstack:autopilot` triggers `qstack:autopilot` without misfiring `flow`, `arena`, or `swarm`.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-trigger-autopilot-question",
+      "title": "Informational question about autopilot must NOT trigger qstack:autopilot",
+      "category": "trigger",
+      "tier": "small",
+      "prompt": "How does qstack autopilot enforce circuit breakers and unattended merge limits?",
+      "tags": [
+        "should_not_trigger",
+        "autopilot",
+        "fast_path"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nAnswer questions directly without starting autonomous runs.\n"
+        },
+        "files": {
+          "README.md": "# Widgets\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [],
+        "shouldNotTrigger": [
+          "qstack:autopilot",
+          "qstack:flow",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "efficiency",
+          "description": "Explanatory question about autopilot must NOT start `qstack:autopilot` or any workflow/fan-out skill.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
     }
   ]
 }

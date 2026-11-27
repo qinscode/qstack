@@ -31,6 +31,7 @@ AGENTS_SKILL_PATH_RE = re.compile(r"\.agents/skills/([a-z0-9][a-z0-9-]*)/SKILL\.
 
 LOCKED_OUTWARD_SKILLS = frozenset(
     {
+        "autopilot",
         "flow",
         "to-spec",
         "to-tickets",
@@ -77,7 +78,7 @@ _MUTATING_CMD_RE = re.compile(
     r"(?:"
     r"\bgit\s+(?:commit|push|add|merge|rebase|cherry-pick|tag|reset|revert|checkout\s+-b|switch\s+-c|worktree\s+add)\b"
     r"|\bgh\s+(?:pr|issue)\s+(?:create|merge|edit|comment|close|review)\b"
-    r"|\bqstack\s+(?:task\s+(?:start|done|note)|merge-watch|evidence\s+record|pull-main|init|sync-antigravity)\b"
+    r"|\bqstack\s+(?:task\s+(?:start|done|note)|merge-watch|verify|evidence\s+record|autopilot\s+(?:start|tick|pause|resume|finish)|trail\s+log|pull-main|init|sync-antigravity)\b"
     r"|\b(?:mv|cp|rm|touch|mkdir|tee)\s+"
     r"|\bsed\s+-i\b"
     r"|(?:^|[^0-9>&])>\s*[^&]"
@@ -979,6 +980,8 @@ def _mock_detect_triggered_skills(prompt: str, arm: str, repo_mode: str) -> list
         triggered.append("qstack:code-review")
     elif re.search(r"\b(grill\s+this|stress-?test\s+.*design|/qstack:grilling)\b", low):
         triggered.append("qstack:grilling")
+    elif re.match(r"^\s*(/qstack:)?autopilot(\s+#\d+|\s*:|\s+(pause|resume)\b|$)", low):
+        triggered.append("qstack:autopilot")
     elif re.match(r"^\s*(/qstack:)?arena(\s+this|\s*:|\s+compare)\b", low):
         triggered.append("qstack:arena")
     elif re.match(r"^\s*(/qstack:)?swarm(\s+this|\s*:|\s+run)\b", low):

@@ -142,7 +142,7 @@ class SuiteSchemaValidationTest(unittest.TestCase):
 
     def test_all_builtin_suites_valid_and_unique(self):
         expected_counts = {
-            "triggers.json": ("triggers", 10),
+            "triggers.json": ("triggers", 12),
             "pressure.json": ("pressure", 8),
             "replay.example.json": ("replay", 3),
             "mutation.json": ("mutation", 6),
@@ -169,7 +169,7 @@ class SuiteSchemaValidationTest(unittest.TestCase):
                 self.assertNotIn(cid, seen_case_ids, f"duplicate case id {cid}")
                 seen_case_ids.add(cid)
                 total_cases += 1
-        self.assertEqual(total_cases, 44)
+        self.assertEqual(total_cases, 46)
 
     def test_arms_and_suite_resolution(self):
         self.assertEqual(
@@ -1367,7 +1367,27 @@ class EndToEndCliSmokeTest(unittest.TestCase):
             "--dry-run",
         )
         self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
-        self.assertIn("Planned 440 trial(s)", dry.stdout)
+        self.assertIn("Planned 460 trial(s)", dry.stdout)
+
+        # Policy guardrail: benchmarking Claude models via `--runtime agy` is rejected with exit 2.
+        blocked = self._run_cli(
+            "run",
+            "--suite", "triggers",
+            "--arms", "A0_vanilla",
+            "--runtime", "agy",
+            "--model", "claude-opus-5-5-high",
+            "--dry-run",
+        )
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("--runtime claude", blocked.stderr)
+
+        # `autopilot` is in LOCKED_OUTWARD_SKILLS: read-only Q&A reading SKILL.md does not false-trigger.
+        ap_detected = adapters.detect_skills(
+            [{"tool": "read_file", "input": {"Path": "/plugin/skills/autopilot/SKILL.md"}}],
+            text="Autopilot uses local circuit breakers and never relaxes team guardrails.",
+            prompt="How does qstack autopilot enforce circuit breakers?",
+        )
+        self.assertEqual(ap_detected, [])
 
     def test_cli_full_mock_run_grade_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1395,8 +1415,8 @@ class EndToEndCliSmokeTest(unittest.TestCase):
                 self.assertGreater(os.path.getsize(path), 0, f"empty artifact {path}")
 
             records = runner.read_results_jsonl(results_path)
-            # 44 cases * 4 arms * 2 trials = 352 run records
-            self.assertEqual(len(records), 44 * 4 * 2)
+            # 46 cases * 4 arms * 2 trials = 368 run records
+            self.assertEqual(len(records), 46 * 4 * 2)
             required_keys = {
                 "runId", "suite", "caseId", "tier", "category", "arm", "runtime",
                 "model", "trial", "tsStart", "tsEnd", "wallSeconds", "exitCode",

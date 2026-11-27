@@ -156,6 +156,13 @@ def cmd_run(ns: argparse.Namespace) -> int:
     if ns.timeout is not None and ns.timeout <= 0:
         print("evals: --timeout must be > 0", file=sys.stderr)
         return 2
+    if ns.runtime == "agy" and ns.model and "claude" in ns.model.lower():
+        print(
+            "evals: benchmarking Claude models via `--runtime agy` is disallowed by AGENTS.md; "
+            "use the native Claude runtime/SDK (`--runtime claude --model ...`) instead.",
+            file=sys.stderr,
+        )
+        return 2
 
     case_ids = None
     if ns.case:
