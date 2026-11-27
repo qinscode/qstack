@@ -42,16 +42,25 @@
       navOverview: "Overview",
       navTimeline: "Timeline",
       navBoard: "Board",
-      navSpecs: "Specs",
+      navSpecs: "Requirements",
       navWorkspace: "Workspace",
       navMetrics: "Metrics",
       headOverview: "Overview",
       headTimeline: "Timeline & Analytics",
       headBoard: "Board & Issues",
-      headSpecs: "Specs & Roadmap",
+      headSpecs: "Requirements, ACs & Todos",
       headWorkspace: "Workspace",
       headMetrics: "Delivery Metrics",
       searchPlaceholder: "Search issues, specs... (⌘K)",
+      searchClear: "Clear search",
+      searchGroupIssues: "Issues ({n})",
+      searchGroupSpecs: "Requirement Specs ({n})",
+      searchGroupAdrs: "ADRs ({n})",
+      searchGroupWorktrees: "Worktrees ({n})",
+      searchEmpty: "No matching issues, specs, ADRs, or worktrees.",
+      searchJumpBoard: "Board ({n}) →",
+      searchJumpSpecs: "Specs ({n}) →",
+      searchNavHint: "↑↓ navigate · Enter open · Esc close",
       refresh: "Refresh",
       syncing: "Syncing",
       exportHtml: "Export HTML",
@@ -92,7 +101,8 @@
       kpiCode: "Code & Worktrees",
       kpiActiveTodo: "{a} active · {t} todo",
       kpiMergedDraft: "{m} merged · {d} draft",
-      kpiSpecsRm: "{s} specs · {r} roadmap",
+      kpiSpecsRm: "{u} unfinished · {v} verify pending",
+      kpiSpecsArchivedNote: "{s} active specs · {a} archived",
       kpiCommitsWt: "12w commits · {w} worktrees",
       burndownTitle: "Cycle Burndown",
       burnupTitle: "Cycle Burnup",
@@ -162,6 +172,7 @@
       labelsAreasEmpty: "No labels or domain areas yet",
       boardAll: "All {n}",
       boardOpen: "Open {n}",
+      boardVerify: "Verify {n}",
       boardDone: "Done {n}",
       allStatuses: "All statuses",
       allCycles: "All cycles",
@@ -187,16 +198,77 @@
       colAssignee: "Assignee",
       roadmapTitle: "Milestone Roadmap",
       roadmapItems: "{c}/{t} items",
-      specsTitle: "Requirement Specs ({n})",
+      specsTitle: "Requirements & Unfinished Work ({n})",
       specsNotCfg: "spec.large.requirementDir not configured",
+      specsUnfinished: "Unfinished",
+      specsVerifyPending: "Verify Pending",
+      specsInProgress: "In Progress",
+      specsPlanned: "Planned",
       specsOpen: "Open",
       specsDone: "Done",
-      specsCap: "Scanned {dir} — click a row to inspect",
-      colSpec: "Spec",
+      specsArchived: "Legacy / Archived",
+      specsCap: "{n} matching items — click a row to inspect details & ACs",
+      colSpec: "Requirement / Issue",
       colArea: "Area",
-      colAcProg: "AC Progress",
-      colSizeDesign: "Size / Design",
-      specsEmpty: "No requirement docs found. Configure spec.large.requirementDir or dashboard.roadmapFile in .claude/qstack.json.",
+      colAcProg: "AC & Progress",
+      colSizeDesign: "Links / Meta",
+      specsEmpty: "No requirements match the current filters.",
+      reqSubItems: "Unfinished & Specs",
+      reqSubAcQueue: "AC & Verify Queue ({n})",
+      reqSubTodos: "Todos & Roadmap ({n})",
+      reqSubDocs: "Wayfinder & ADRs ({n})",
+      kpiUnfinishedTitle: "Unfinished",
+      kpiUnfinishedSub: "{s} specs · {i} issues",
+      kpiVerifyTitle: "Verify Pending",
+      kpiVerifySub: "verify-later & post-ship checks",
+      kpiPendingAcTitle: "Unchecked ACs",
+      kpiPendingAcSub: "{i} issue · {l} local",
+      kpiLocalTodosTitle: "Todos & Roadmap",
+      kpiLocalTodosSub: "{t} local todos · {r} roadmap open",
+      srcAll: "All sources",
+      srcSpecs: "Spec Docs",
+      srcIssues: "GitHub Issues",
+      allAreas: "All areas",
+      onlyUncheckedAc: "Has unchecked AC",
+      sortUrgency: "Sort: Urgency",
+      sortPendingAc: "Sort: Pending ACs",
+      acLeft: "{n} left",
+      acHeadingsCount: "{n} ACs (spec)",
+      specAcHeadingsSec: "Defined Acceptance Criteria ({n})",
+      pendingFollowupsSec: "Open Verification Follow-ups ({n})",
+      acQueueAll: "All Pending",
+      acQueueVerify: "Verify Pending",
+      acQueueLocal: "Local Editable",
+      acQueueGithub: "GitHub Issues",
+      acQueueHeadings: "Spec AC Definitions",
+      showChecked: "Show checked",
+      acQueueEmpty: "No pending acceptance criteria match the current filter.",
+      acEditableTag: "Local Markdown",
+      acGithubTag: "GitHub Issue",
+      todosTitle: "Local Project Todos ({o} open · {t} total)",
+      todoPlaceholder: "Add a verification item, AC follow-up, or todo...",
+      todoRefPlaceholder: "Ref (#4352 / REQ-673)",
+      todoAddBtn: "Add Todo",
+      todoCatVerify: "Verify",
+      todoCatFollowup: "Follow-up",
+      todoCatTodo: "Todo",
+      todoOpenTab: "Open ({n})",
+      todoDoneTab: "Done ({n})",
+      todoAllTab: "All ({n})",
+      todoEmpty: "No local todos yet. Add items above to track pending verifications and follow-ups.",
+      todoStaticHint: "Run `qstack dashboard` locally to add/check local todos and toggle local Markdown ACs.",
+      addLocalTodoBtn: "+ Local Todo",
+      verifyPendingBtn: "Verify Pending ({n}) →",
+      propDelivery: "Delivery",
+      propPriority: "Priority",
+      deleteBtn: "Delete",
+      toastTodoAdded: "Added local todo",
+      toastTodoUpdated: "Updated local todo",
+      toastTodoDeleted: "Removed local todo",
+      toastTodoFail: "Todo update failed: {e}",
+      toastCbChecked: "Checked AC in {p}",
+      toastCbUnchecked: "Unchecked AC in {p}",
+      toastCbFail: "Checkbox update failed: {e}",
       wfTitle: "Wayfinder Frontier",
       wfDecided: "Decided",
       wfFog: "Fog of War",
@@ -246,7 +318,10 @@
       ticksBreakers: "{t} ticks · {b} breakers",
       noTrials: "No trials",
       dailyTitle: "Daily Workflow Activity (14d)",
-      dailySub: "Green = merged · Amber = held · Indigo = activity",
+      dailySub: "Stacked by merged, held, and other workflow events",
+      dailyLegendMerged: "Merged",
+      dailyLegendHeld: "Held",
+      dailyLegendOther: "Other activity",
       dailyEmpty: "No recent workflow events",
       mwHoldTitle: "Merge Watch & Hold Reasons",
       mwChecks: "Checks",
@@ -319,16 +394,25 @@
       navOverview: "总览",
       navTimeline: "排期甘特",
       navBoard: "任务看板",
-      navSpecs: "需求规划",
+      navSpecs: "需求与验收",
       navWorkspace: "本地工作区",
       navMetrics: "交付统计",
       headOverview: "项目总览",
       headTimeline: "排期甘特与分析",
       headBoard: "任务与看板",
-      headSpecs: "需求与里程碑",
+      headSpecs: "需求、验收 AC 与待办",
       headWorkspace: "本地工作区",
       headMetrics: "交付统计",
       searchPlaceholder: "搜索任务 / 需求 (⌘K)",
+      searchClear: "清空搜索",
+      searchGroupIssues: "任务 Issues ({n})",
+      searchGroupSpecs: "需求文档 Specs ({n})",
+      searchGroupAdrs: "架构决策 ADRs ({n})",
+      searchGroupWorktrees: "本地 Worktrees ({n})",
+      searchEmpty: "未找到匹配的任务、需求、ADR 或 Worktree。",
+      searchJumpBoard: "看板查看 ({n}) →",
+      searchJumpSpecs: "需求查看 ({n}) →",
+      searchNavHint: "↑↓ 选择 · Enter 打开 · Esc 关闭",
       refresh: "刷新",
       syncing: "同步中",
       exportHtml: "导出静态页",
@@ -369,7 +453,8 @@
       kpiCode: "代码与工作区",
       kpiActiveTodo: "进行中 {a} · 待开始 {t}",
       kpiMergedDraft: "已合并 {m} · Draft {d}",
-      kpiSpecsRm: "Specs {s} · Roadmap {r}",
+      kpiSpecsRm: "未完成 {u} · 待验收 {v}",
+      kpiSpecsArchivedNote: "活跃需求 {s} · 归档 {a}",
       kpiCommitsWt: "12 周提交 · Worktree {w}",
       burndownTitle: "周期燃尽曲线",
       burnupTitle: "周期燃起曲线",
@@ -439,6 +524,7 @@
       labelsAreasEmpty: "暂无模块领域或标签统计",
       boardAll: "全部 {n}",
       boardOpen: "未完成 {n}",
+      boardVerify: "待验收 {n}",
       boardDone: "已完成 {n}",
       allStatuses: "全部状态",
       allCycles: "全部周期",
@@ -464,16 +550,77 @@
       colAssignee: "负责人",
       roadmapTitle: "里程碑路线图",
       roadmapItems: "{c}/{t} 项",
-      specsTitle: "需求文档与规格 ({n})",
+      specsTitle: "需求与未完成事项 ({n})",
       specsNotCfg: "未配置 spec.large.requirementDir",
+      specsUnfinished: "未完成",
+      specsVerifyPending: "待验收",
+      specsInProgress: "进行中",
+      specsPlanned: "计划中",
       specsOpen: "未完成",
       specsDone: "已完成",
-      specsCap: "扫描目录 {dir} · 点击查看右侧详情",
-      colSpec: "需求文档",
+      specsArchived: "历史归档",
+      specsCap: "匹配 {n} 条记录 · 点击查看详情与 AC",
+      colSpec: "需求 / Issue",
       colArea: "领域",
-      colAcProg: "AC 进度",
-      colSizeDesign: "篇幅 / 设计稿",
-      specsEmpty: "未扫描到需求文档，可在 .claude/qstack.json 中配置 spec.large.requirementDir 或 dashboard.roadmapFile。",
+      colAcProg: "AC 与进度",
+      colSizeDesign: "关联 / 状态",
+      specsEmpty: "当前筛选条件下没有匹配的需求。",
+      reqSubItems: "未完成需求清单",
+      reqSubAcQueue: "待验收 AC 清单 ({n})",
+      reqSubTodos: "待办与路线图 ({n})",
+      reqSubDocs: "探索与 ADR ({n})",
+      kpiUnfinishedTitle: "未完成需求",
+      kpiUnfinishedSub: "需求文档 {s} · Issue {i}",
+      kpiVerifyTitle: "待验收项",
+      kpiVerifySub: "verify-later 与上线后待验收",
+      kpiPendingAcTitle: "待勾 AC 项",
+      kpiPendingAcSub: "Issue {i} · 本地 {l}",
+      kpiLocalTodosTitle: "本地待办与路线图",
+      kpiLocalTodosSub: "待办 {t} · 路线图未完成 {r}",
+      srcAll: "全部来源",
+      srcSpecs: "需求文档",
+      srcIssues: "GitHub Issues",
+      allAreas: "全部领域",
+      onlyUncheckedAc: "仅含未勾 AC",
+      sortUrgency: "按紧急度",
+      sortPendingAc: "按未勾 AC 数",
+      acLeft: "剩 {n} 项",
+      acHeadingsCount: "{n} 条 AC（文档定义）",
+      specAcHeadingsSec: "文档定义的验收标准 ({n})",
+      pendingFollowupsSec: "关联待验收跟进单 ({n})",
+      acQueueAll: "全部待验收",
+      acQueueVerify: "待验收优先",
+      acQueueLocal: "本地可勾选",
+      acQueueGithub: "GitHub Issues",
+      acQueueHeadings: "文档 AC 定义",
+      showChecked: "显示已勾选",
+      acQueueEmpty: "当前筛选下暂无待验收 AC 项。",
+      acEditableTag: "本地 Markdown",
+      acGithubTag: "GitHub Issue",
+      todosTitle: "项目本地待办（未完成 {o} / 总计 {t}）",
+      todoPlaceholder: "添加一条待验收事项、AC 跟进或待办...",
+      todoRefPlaceholder: "关联 (#4352 / REQ-673)",
+      todoAddBtn: "添加待办",
+      todoCatVerify: "待验收",
+      todoCatFollowup: "跟进",
+      todoCatTodo: "待办",
+      todoOpenTab: "未完成 ({n})",
+      todoDoneTab: "已完成 ({n})",
+      todoAllTab: "全部 ({n})",
+      todoEmpty: "暂无本地待办。可在上方快速记录需要人工验收或跟进的事项。",
+      todoStaticHint: "实时本地模式（`qstack dashboard`）下可直接增删本地待办并勾选本地 Markdown 里的 AC 框。",
+      addLocalTodoBtn: "+ 记为本地待办",
+      verifyPendingBtn: "待验收 ({n}) →",
+      propDelivery: "交付状态",
+      propPriority: "优先级",
+      deleteBtn: "删除",
+      toastTodoAdded: "已添加本地待办",
+      toastTodoUpdated: "已更新本地待办",
+      toastTodoDeleted: "已删除本地待办",
+      toastTodoFail: "待办更新失败: {e}",
+      toastCbChecked: "已勾选 {p} 中的 AC",
+      toastCbUnchecked: "已取消勾选 {p} 中的 AC",
+      toastCbFail: "勾选更新失败: {e}",
       wfTitle: "Wayfinder 探索前沿",
       wfDecided: "已决策",
       wfFog: "探索迷雾",
@@ -523,7 +670,10 @@
       ticksBreakers: "Ticks {t} · Breakers {b}",
       noTrials: "无记录",
       dailyTitle: "每日工作流活跃（近 14 天）",
-      dailySub: "绿=含合并 · 橙=含 Hold · 蓝=常规事件",
+      dailySub: "按已合并、Hold 阻断与常规工作流事件堆叠展示",
+      dailyLegendMerged: "已合并",
+      dailyLegendHeld: "Hold 阻断",
+      dailyLegendOther: "其他事件",
       dailyEmpty: "暂无近期工作流事件",
       mwHoldTitle: "Merge Watch 与 Hold 原因",
       mwChecks: "Merge 检测",
@@ -602,6 +752,7 @@
     "PRs & Review": "PR 评审 / 合并",
     Delivered: "已交付完成",
     Unassigned: "未分配",
+    "Not on the board": "未入看板",
     "No tracked tasks or specs": "暂无追踪任务或需求",
   };
 
@@ -610,6 +761,8 @@
     activeTab: "overview",
     sampleMode: false,
     search: "",
+    searchOpen: false,
+    searchActiveIdx: -1,
     burndownMode: "burndown",
     ganttFilter: "all",
     completionFilter: "all",
@@ -619,7 +772,16 @@
     labelFilter: "all",
     sortBy: "number",
     boardView: "kanban",
-    specFilter: "all",
+    specTab: "items",
+    specFilter: "unfinished",
+    specSourceFilter: "all",
+    specAreaFilter: "all",
+    specOnlyUncheckedAc: false,
+    specSortBy: "urgency",
+    acQueueFilter: "all",
+    acQueueShowChecked: false,
+    todoFilter: "open",
+    todoDraftRef: "",
     busy: false,
   };
 
@@ -716,6 +878,7 @@
       danger: "var(--danger)",
       violet: "var(--violet)",
       accent: "var(--accent)",
+      muted: "var(--neutral)",
     };
     return map[tone] || "var(--accent)";
   }
@@ -1216,8 +1379,10 @@
     return map[tabId] || "headOverview";
   }
 
-  function selectTab(tabId, focusTab) {
+  function selectTab(tabId, focusTab, opts) {
+    const prevTab = state.activeTab;
     hideChartTooltip();
+    closeSearchResults();
     state.activeTab = tabId;
     const heading = document.getElementById("view-heading");
     if (heading) heading.textContent = tr(tabHeadingKey(tabId));
@@ -1239,6 +1404,9 @@
     for (const panel of panels) {
       if (panel.dataset.panel === tabId) panel.removeAttribute("hidden");
       else panel.hidden = "until-found";
+    }
+    if (!(opts && opts.preserveScroll) && prevTab !== tabId) {
+      window.scrollTo(0, 0);
     }
   }
 
@@ -1269,7 +1437,7 @@
 
     for (const panel of document.querySelectorAll('#panels-host [role="tabpanel"]')) {
       panel.addEventListener("beforematch", () => {
-        if (panel.dataset.panel) selectTab(panel.dataset.panel, false);
+        if (panel.dataset.panel) selectTab(panel.dataset.panel, false, { preserveScroll: true });
       });
     }
   }
@@ -1374,6 +1542,71 @@
     }
   }
 
+  async function toggleLocalCheckbox(relPath, lineNo, expectedText, nextChecked, onSuccess) {
+    if (runtime.mode !== "live" || state.sampleMode) {
+      showToast(tr("todoStaticHint"), "warn");
+      return;
+    }
+    try {
+      const data = await apiPost("/api/checkbox/toggle", {
+        path: relPath,
+        line: lineNo,
+        expectedText,
+        checked: Boolean(nextChecked),
+      });
+      if (data.snapshot) {
+        liveSnapshot = data.snapshot;
+        snapshot = liveSnapshot;
+        renderAll();
+      }
+      showToast(tr(nextChecked ? "toastCbChecked" : "toastCbUnchecked", { p: relPath }), "ok");
+      if (typeof onSuccess === "function") onSuccess(data);
+    } catch (err) {
+      showToast(tr("toastCbFail", { e: err.message }), "danger");
+      renderAll();
+    }
+  }
+
+  async function mutateLocalTodoAction(payload, toastKey) {
+    if (runtime.mode !== "live" || state.sampleMode) {
+      showToast(tr("todoStaticHint"), "warn");
+      return null;
+    }
+    try {
+      const data = await apiPost("/api/todos", payload);
+      if (data.snapshot) {
+        liveSnapshot = data.snapshot;
+        snapshot = liveSnapshot;
+        renderAll();
+      }
+      if (toastKey) showToast(tr(toastKey), "ok");
+      return data;
+    } catch (err) {
+      showToast(tr("toastTodoFail", { e: err.message }), "danger");
+      return null;
+    }
+  }
+
+  function jumpToAddTodo(refId) {
+    const dlg = document.getElementById("detail-dialog");
+    if (dlg && dlg.open) dlg.close();
+    state.specTab = "todos";
+    state.todoDraftRef = refId || "";
+    selectTab("specs", false);
+    renderSpecs();
+    setTimeout(() => {
+      const inp = document.getElementById("todo-text-input");
+      if (inp) inp.focus();
+    }, 30);
+  }
+
+  function jumpToRequirementsFilter(statusFilter, subTab) {
+    state.specTab = subTab || "items";
+    if (statusFilter) state.specFilter = statusFilter;
+    selectTab("specs", false);
+    renderSpecs();
+  }
+
   /* ---- Right-Side Inspector Drawer ---- */
   function openInspector(titleText, subtitleNode, bodyNodes, footerNodes) {
     hideChartTooltip();
@@ -1392,6 +1625,7 @@
     for (const n of footerNodes || []) if (n) footEl.appendChild(n);
     footEl.appendChild(el("form", { method: "dialog" }, el("button", { type: "submit", className: "btn" }, tr("close"))));
     dialog.showModal();
+    if (titleEl && typeof titleEl.focus === "function") titleEl.focus({ preventScroll: true });
   }
 
   function openWarningsInspector() {
@@ -1413,7 +1647,12 @@
       "div",
       { className: "prop-grid" },
       el("span", { className: "prop-key" }, tr("propStatus")),
-      el("div", null, pillForStatus(task.boardStatus, task.completed)),
+      el(
+        "div",
+        { className: "task-card-meta" },
+        pillForStatus(task.boardStatus, task.completed),
+        task.verifyPending ? el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")) : null
+      ),
       el("span", { className: "prop-key" }, tr("propCycle")),
       el("div", null, task.sprint ? el("span", { className: "pill pill-accent" }, task.sprint) : el("span", { className: "card-sub" }, tr("unassigned"))),
       el("span", { className: "prop-key" }, tr("propAssignee")),
@@ -1510,28 +1749,68 @@
     );
 
     const footer = [];
+    if (runtime.mode === "live" && !state.sampleMode) {
+      footer.push(el("button", { type: "button", className: "btn", onClick: () => jumpToAddTodo(`#${task.number}`) }, tr("addLocalTodoBtn")));
+    }
     if (safeHref(task.url)) {
       footer.push(el("a", { href: safeHref(task.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-primary" }, tr("openGithub")));
     }
     openInspector(`#${task.number} ${task.title}`, el("div", { className: "card-sub mono", style: { marginBlockStart: "0.2rem" } }, `${tr("updated")} ${formatTime(task.updatedAt)}`), sections, footer);
   }
 
+  function pillForSpecStatus(req) {
+    if (req.status === "completed") return el("span", { className: "pill pill-ok" }, tr("specsDone"));
+    if (req.status === "verify_pending") return el("span", { className: "pill pill-warn" }, tr("specsVerifyPending"));
+    if (req.status === "in_progress") return el("span", { className: "pill pill-info" }, tr("inProgress"));
+    if (req.status === "archived") return el("span", { className: "pill pill-muted" }, req.archiveReason || tr("specsArchived"));
+    return el("span", { className: "pill" }, tr("planned"));
+  }
+
   function openSpecDetail(req) {
+    const canEditLocal = runtime.mode === "live" && !state.sampleMode;
     const props = el(
       "div",
       { className: "prop-grid" },
       el("span", { className: "prop-key" }, tr("propId")),
-      el("div", null, el("span", { className: "pill pill-violet" }, req.id)),
+      el("div", { className: "task-card-meta" }, el("span", { className: "pill pill-violet" }, req.id), req.priority ? el("span", { className: "pill" }, req.priority) : null),
       el("span", { className: "prop-key" }, tr("propStatus")),
-      el("div", null, req.status === "completed" ? el("span", { className: "pill pill-ok" }, tr("completed")) : req.status === "in_progress" ? el("span", { className: "pill pill-warn" }, tr("inProgress")) : el("span", { className: "pill" }, tr("planned"))),
+      el("div", { className: "task-card-meta" }, pillForSpecStatus(req), req.release ? el("span", { className: "pill mono" }, req.release) : null),
+      req.computedState ? el("span", { className: "prop-key" }, tr("propDelivery")) : null,
+      req.computedState ? el("div", null, req.computedState) : null,
       el("span", { className: "prop-key" }, tr("propLength")),
       el("div", { className: "mono num" }, tr("linesUnit", { n: req.lines, m: req.maxLines })),
       el("span", { className: "prop-key" }, tr("propFile")),
-      el("div", { className: "mono" }, req.path)
+      el("div", { className: "mono", style: { overflowWrap: "anywhere" } }, req.path)
     );
     const body = [props];
     if (req.design) {
       body.push(el("div", null, el("h2", { className: "detail-section-title" }, tr("linkedDesign")), el("div", { className: "check-item" }, el("span", { className: req.design.exists ? "pill pill-ok" : "pill pill-danger" }, req.design.exists ? tr("linked") : tr("missing")), el("span", { className: "mono" }, req.design.path))));
+    }
+    if (req.pendingFollowups && req.pendingFollowups.length) {
+      body.push(
+        el(
+          "div",
+          null,
+          el("h2", { className: "detail-section-title" }, tr("pendingFollowupsSec", { n: req.pendingFollowups.length })),
+          el(
+            "div",
+            { className: "stack" },
+            req.pendingFollowups.map((fu) =>
+              el(
+                "div",
+                { className: "check-item row-between" },
+                el("div", null, safeLink(`#${fu.number} ${fu.title}`, fu.url)),
+                el(
+                  "div",
+                  { className: "task-card-meta" },
+                  fu.verifyPending ? el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")) : null,
+                  fu.pendingAcCount > 0 ? el("span", { className: "pill num" }, tr("acLeft", { n: fu.pendingAcCount })) : null
+                )
+              )
+            )
+          )
+        )
+      );
     }
     if (req.acceptanceCriteria && req.acceptanceCriteria.total > 0) {
       body.push(
@@ -1539,11 +1818,59 @@
           "div",
           null,
           el("h2", { className: "detail-section-title" }, tr("specAcSec", { c: req.acceptanceCriteria.completed, t: req.acceptanceCriteria.total })),
-          el("ul", { className: "checklist" }, req.acceptanceCriteria.items.map((it) => el("li", { className: "check-item" }, el("span", { className: `check-box ${it.checked ? "done" : ""}`, "aria-hidden": "true" }, it.checked ? "✓" : ""), el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text))))
+          el(
+            "ul",
+            { className: "checklist" },
+            req.acceptanceCriteria.items.map((it) => {
+              if (canEditLocal && it.line) {
+                return el(
+                  "li",
+                  null,
+                  el(
+                    "label",
+                    { className: "check-item ac-check-row-interactive" },
+                    el("input", {
+                      type: "checkbox",
+                      className: "ac-native-cb",
+                      checked: Boolean(it.checked),
+                      onChange: (e) => {
+                        const checkedNow = Boolean(e.target.checked);
+                        toggleLocalCheckbox(req.path, it.line, it.text, checkedNow, () => {
+                          const refreshed = ((snapshot.specs && snapshot.specs.requirements) || []).find((x) => x.path === req.path);
+                          if (refreshed) openSpecDetail(refreshed);
+                        });
+                      },
+                    }),
+                    el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text)
+                  )
+                );
+              }
+              return el("li", { className: "check-item" }, el("span", { className: `check-box ${it.checked ? "done" : ""}`, "aria-hidden": "true" }, it.checked ? "✓" : ""), el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text));
+            })
+          )
+        )
+      );
+    }
+    if (req.acceptanceCriteria && req.acceptanceCriteria.headings && req.acceptanceCriteria.headings.length) {
+      body.push(
+        el(
+          "div",
+          null,
+          el("h2", { className: "detail-section-title" }, tr("specAcHeadingsSec", { n: req.acceptanceCriteria.headingsCount || req.acceptanceCriteria.headings.length })),
+          el(
+            "ul",
+            { className: "checklist" },
+            req.acceptanceCriteria.headings.map((hd) =>
+              el("li", { className: "check-item" }, el("span", { className: "pill pill-violet mono" }, hd.id), el("span", null, hd.title))
+            )
+          )
         )
       );
     }
     const foot = [];
+    if (canEditLocal) {
+      foot.push(el("button", { type: "button", className: "btn", onClick: () => jumpToAddTodo(req.id) }, tr("addLocalTodoBtn")));
+    }
     if (req.linkedIssue && safeHref(req.linkedIssue.url)) {
       foot.push(el("a", { href: safeHref(req.linkedIssue.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-primary" }, tr("openIssue", { n: req.linkedIssue.number })));
     }
@@ -1911,6 +2238,12 @@
           ? "gantt-bar-warn"
           : "gantt-bar-info";
 
+      const isNarrowBar = (it.widthPct || 0) < 9.5;
+      const placeBefore = isNarrowBar && ((it.startPct || 0) + (it.widthPct || 0) > 86);
+      const barTextCls = isNarrowBar
+        ? (placeBefore ? "gantt-bar-text gantt-bar-text-before" : "gantt-bar-text gantt-bar-text-after")
+        : "gantt-bar-text";
+
       const bar = el(
         "button",
         {
@@ -1924,8 +2257,8 @@
             else showToast(`${it.id} ${it.title}: ${it.startDate} → ${it.endDate} (${it.progressPct}%)`, "ok");
           },
         },
-        el("span", { className: "gantt-bar-fill", style: { inlineSize: `${it.progressPct}%` } }),
-        el("span", { className: "gantt-bar-text" }, `${it.progressPct}%`)
+        el("span", { className: "gantt-bar-clip", "aria-hidden": "true" }, el("span", { className: "gantt-bar-fill", style: { inlineSize: `${it.progressPct}%` } })),
+        el("span", { className: barTextCls }, `${it.progressPct}%`)
       );
 
       attachTooltip(bar, `${it.id} ${it.title}`, [
@@ -2059,8 +2392,8 @@
     if (!daily || !daily.length) return el("div", { className: "empty-state" }, tr("dailyEmpty"));
     const maxVal = Math.max(1, ...daily.map((d) => d.total || 0));
     const width = 600;
-    const height = 172;
-    const padL = 24;
+    const height = 176;
+    const padL = 32;
     const padB = 26;
     const padT = 14;
     const chartW = width - padL - 12;
@@ -2068,21 +2401,85 @@
     const step = chartW / daily.length;
     const barW = Math.max(9, step * 0.52);
 
-    const nodes = [];
+    const defs = svgEl("defs");
+    const nodes = [defs];
     for (let i = 0; i <= 2; i++) {
       const y = padT + (chartH * i) / 2;
-      nodes.push(svgEl("line", { x1: padL, y1: y, x2: width - 8, y2: y, stroke: "var(--border)", "stroke-dasharray": "2 4" }));
+      nodes.push(svgEl("line", { x1: String(padL), y1: y.toFixed(1), x2: String(width - 8), y2: y.toFixed(1), stroke: "var(--border)", "stroke-dasharray": i === 2 ? "" : "2 4" }));
+      const tickLbl = svgEl("text", { x: String(padL - 7), y: (y + 3.5).toFixed(1), "text-anchor": "end", "font-size": "10", fill: "var(--text-muted)" });
+      tickLbl.textContent = String(Math.round((maxVal * (2 - i)) / 2));
+      nodes.push(tickLbl);
     }
 
     daily.forEach((d, idx) => {
-      const val = d.total || 0;
-      const h = (val / maxVal) * chartH;
+      const val = Math.max(0, d.total || 0);
+      const merged = Math.max(0, d.merged || 0);
+      const held = Math.max(0, d.held || 0);
+      const other = Math.max(0, val - merged - held);
       const x = padL + idx * step + (step - barW) / 2;
-      const y = padT + chartH - h;
-      const fill = d.held > 0 ? "var(--warn)" : d.merged > 0 ? "var(--ok)" : "var(--accent)";
-      const rect = svgEl("rect", { class: "chart-hover-target", x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: Math.max(2, h).toFixed(1), rx: "3.5", fill: val > 0 ? fill : "var(--surface-subtle)" });
-      attachTooltip(rect, d.date, [`Total: ${val}`, `Tasks ${d.tasks} · Merged ${d.merged} · Held ${d.held}`]);
-      nodes.push(rect);
+      const baseY = padT + chartH;
+
+      if (val <= 0) {
+        const emptyBar = svgEl("rect", { className: "chart-hover-target", x: x.toFixed(1), y: (baseY - 2).toFixed(1), width: barW.toFixed(1), height: "2", rx: "1.5", fill: "var(--surface-subtle)" });
+        attachTooltip(emptyBar, d.date, [`Total: 0`, `${tr("dailyLegendMerged")} 0 · ${tr("dailyLegendHeld")} 0 · ${tr("dailyLegendOther")} 0`]);
+        nodes.push(emptyBar);
+      } else {
+        const barH = Math.max(4, (val / maxVal) * chartH);
+        const topY = baseY - barH;
+        const clipId = nextId("daybar");
+        defs.appendChild(
+          svgEl("clipPath", { id: clipId }, svgEl("rect", { x: x.toFixed(1), y: topY.toFixed(1), width: barW.toFixed(1), height: barH.toFixed(1), rx: "3.5" }))
+        );
+
+        const segs = [
+          { count: other, fill: "var(--accent)" },
+          { count: merged, fill: "var(--ok)" },
+          { count: held, fill: "var(--warn)" },
+        ].filter((s) => s.count > 0);
+
+        const minSeg = barH >= segs.length * 3 ? 3 : barH / segs.length;
+        const heights = segs.map((s) => (s.count / val) * barH);
+        let deficit = 0;
+        let surplusPool = 0;
+        for (let i = 0; i < heights.length; i++) {
+          if (heights[i] < minSeg) {
+            deficit += minSeg - heights[i];
+            heights[i] = minSeg;
+          } else {
+            surplusPool += heights[i] - minSeg;
+          }
+        }
+        if (deficit > 0 && surplusPool > 0) {
+          for (let i = 0; i < heights.length; i++) {
+            if (heights[i] > minSeg) {
+              heights[i] -= deficit * ((heights[i] - minSeg) / surplusPool);
+            }
+          }
+        }
+
+        const segNodes = [];
+        let cursorY = baseY;
+        for (let i = 0; i < segs.length; i++) {
+          const sh = i === segs.length - 1 ? Math.max(0, cursorY - topY) : heights[i];
+          cursorY -= sh;
+          segNodes.push(
+            svgEl("rect", {
+              x: x.toFixed(1),
+              y: cursorY.toFixed(1),
+              width: barW.toFixed(1),
+              height: Math.max(0.5, sh + 0.4).toFixed(1),
+              fill: segs[i].fill,
+            })
+          );
+        }
+        const group = svgEl("g", { class: "chart-hover-target", "clip-path": `url(#${clipId})` }, ...segNodes);
+        attachTooltip(group, d.date, [
+          `Total: ${val}`,
+          `${tr("dailyLegendMerged")} ${merged} · ${tr("dailyLegendHeld")} ${held} · ${tr("dailyLegendOther")} ${other}`,
+        ]);
+        nodes.push(group);
+      }
+
       if (idx % 2 === 0 || idx === daily.length - 1) {
         const lbl = svgEl("text", { x: (x + barW / 2).toFixed(1), y: String(height - 6), "text-anchor": "middle", "font-size": "10", fill: "var(--text-muted)" });
         lbl.textContent = d.date.slice(5);
@@ -2099,6 +2496,7 @@
     const filtered = tasks.filter((t) => {
       if (state.completionFilter === "completed" && !t.completed) return false;
       if (state.completionFilter === "incomplete" && t.completed) return false;
+      if (state.completionFilter === "verify_pending" && !t.verifyPending) return false;
       if (state.statusFilter !== "all" && t.boardStatus !== state.statusFilter) return false;
       if (state.sprintFilter !== "all") {
         if (state.sprintFilter === "__none__") { if (t.sprint) return false; }
@@ -2259,9 +2657,11 @@
     }
     if (!enabled.has(state.activeTab)) selectTab((p.sections || ["overview"])[0] || "overview", false);
 
+    const aq = s.actionQueue || {};
+    const specsBadge = aq.unfinished !== undefined ? aq.unfinished : (((s.specs && s.specs.unfinished) || 0) + ((s.roadmap && (s.roadmap.total - s.roadmap.completed)) || 0));
     setText("cnt-timeline", String(((charts.gantt && charts.gantt.items) || []).length));
     setText("cnt-board", String((s.tasks && s.tasks.total) || 0));
-    setText("cnt-specs", String(((s.specs && s.specs.total) || 0) + ((s.roadmap && s.roadmap.total) || 0)));
+    setText("cnt-specs", String(specsBadge));
     setText("cnt-workspace", String(((s.workspace && s.workspace.worktreesTotal) || 0) + ((s.workspace && s.workspace.autopilotTotal) || 0)));
     setText("cnt-metrics", String((snapshot.metrics && snapshot.metrics.stats && snapshot.metrics.stats.totalEvents) || 0));
     updateActionButtons();
@@ -2315,10 +2715,10 @@
           ),
           el(
             "div",
-            { className: "metric-cell" },
+            { className: "metric-cell", style: { cursor: "pointer" }, onClick: () => jumpToRequirementsFilter("unfinished", "items") },
             el("div", { className: "metric-label" }, tr("kpiSpecs")),
-            el("div", { className: "metric-value" }, `${(specs.completed || 0) + (rm.completed || 0)}/${(specs.total || 0) + (rm.total || 0)}`),
-            el("div", { className: "metric-sub" }, tr("kpiSpecsRm", { s: specs.total || 0, r: rm.total || 0 }))
+            el("div", { className: "metric-value" }, `${(specs.completed || 0) + (rm.completed || 0)}/${(specs.activeTotal !== undefined ? specs.activeTotal : (specs.total || 0)) + (rm.total || 0)}`),
+            el("div", { className: "metric-sub" }, tr("kpiSpecsRm", { u: (s.actionQueue && s.actionQueue.unfinished) !== undefined ? s.actionQueue.unfinished : (specs.unfinished || 0), v: (s.actionQueue && s.actionQueue.verifyPending) !== undefined ? s.actionQueue.verifyPending : (specs.verifyPending || 0) }))
           ),
           el(
             "div",
@@ -2429,6 +2829,7 @@
     host.appendChild(el("section", { className: "two-col-container" }, el("div", { className: "two-col two-col-even" }, funnelCard, heatmapCard)));
 
     const activeTasks = (snapshot.tasks || []).filter((x) => !x.completed).slice(0, 7);
+    const vpCount = (s.actionQueue && s.actionQueue.verifyPending) || 0;
     const activeCard = el(
       "div",
       { className: "card" },
@@ -2436,7 +2837,12 @@
         "div",
         { className: "card-header" },
         el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("activeIssuesTitle")), el("div", { className: "card-sub" }, tr("activeIssuesSub"))),
-        el("button", { type: "button", className: "btn btn-sm", onClick: () => selectTab("board", false) }, tr("viewBoard"))
+        el(
+          "div",
+          { className: "filter-group" },
+          vpCount > 0 ? el("button", { type: "button", className: "btn btn-sm warn-trigger", onClick: () => jumpToRequirementsFilter("verify_pending", "items") }, tr("verifyPendingBtn", { n: vpCount })) : null,
+          el("button", { type: "button", className: "btn btn-sm", onClick: () => selectTab("board", false) }, tr("viewBoard"))
+        )
       ),
       activeTasks.length
         ? el(
@@ -2449,6 +2855,7 @@
                 statusIcon(task.bucket),
                 el("span", { className: "issue-id" }, `#${task.number}`),
                 el("span", { className: "issue-title" }, task.title),
+                task.verifyPending ? el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")) : null,
                 task.linkedPrs && task.linkedPrs.length ? el("span", { className: "pill pill-info" }, `PR #${task.linkedPrs[0].number}`) : null,
                 el("span", { className: "mono num", style: { fontSize: "0.75rem", color: "var(--text-muted)", minInlineSize: "34px", textAlign: "end" } }, `${task.progressPct}%`),
                 task.assignees && task.assignees[0] ? el("span", { className: "avatar", title: `@${task.assignees[0]}` }, task.assignees[0].slice(0, 1)) : null
@@ -2575,6 +2982,7 @@
   /* ---- Task Card Builder ---- */
   function buildTaskCard(task) {
     const badges = [];
+    if (task.verifyPending) badges.push(el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")));
     if (task.sprint) badges.push(el("span", { className: "pill pill-accent" }, task.sprint));
     if (task.subIssues && task.subIssues.total > 0) badges.push(el("span", { className: "pill num" }, `Sub ${task.subIssues.completed}/${task.subIssues.total}`));
     if (task.acceptanceCriteria && task.acceptanceCriteria.total > 0) badges.push(el("span", { className: "pill num" }, `AC ${task.acceptanceCriteria.completed}/${task.acceptanceCriteria.total}`));
@@ -2593,7 +3001,17 @@
       el("div", { className: "task-card-title" }, task.title),
       barRow(progressSourceLabel(task.progressSource), `${task.progressPct}%`, task.progressPct, task.completed ? "bar-fill-ok" : "bar-fill"),
       badges.length ? el("div", { className: "task-card-meta" }, badges) : null,
-      task.latestStatusNote ? el("div", { className: "task-note-preview" }, String(task.latestStatusNote.body || "").replace(/\*\*([^*]+)\*\*/g, "$1")) : null
+      task.latestStatusNote
+        ? el(
+            "div",
+            { className: "task-note-preview" },
+            el(
+              "span",
+              { className: "task-note-preview-text" },
+              String(task.latestStatusNote.body || "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\n{2,}/g, "\n").trim()
+            )
+          )
+        : null
     );
   }
 
@@ -2629,6 +3047,7 @@
             [
               ["all", tr("boardAll", { n: (snapshot.tasks || []).length })],
               ["incomplete", tr("boardOpen", { n: (snapshot.summary && snapshot.summary.tasks && snapshot.summary.tasks.incomplete) || 0 })],
+              ["verify_pending", tr("boardVerify", { n: (snapshot.summary && snapshot.summary.tasks && snapshot.summary.tasks.verifyPending) || 0 })],
               ["completed", tr("boardDone", { n: (snapshot.summary && snapshot.summary.tasks && snapshot.summary.tasks.completed) || 0 })],
             ].map(([val, text]) => el("button", { type: "button", className: "seg-btn", "aria-pressed": state.completionFilter === val ? "true" : "false", onClick: () => { state.completionFilter = val; renderBoard(); } }, text))
           ),
@@ -2728,120 +3147,834 @@
     }
   }
 
-  /* ---- Tab 4: Specs, Roadmap & Wayfinder ---- */
+  /* ---- Tab 4: Requirements, ACs & Todos Workbench ---- */
+  function inferTaskArea(task) {
+    for (const lb of task.labels || []) {
+      const m = /^area:\s*(.+)$/i.exec(lb.name || "");
+      if (m) return m[1].trim().toLowerCase();
+    }
+    if ((task.labels || []).some((l) => /security/i.test(l.name || ""))) return "security";
+    return "issues";
+  }
+
+  function inferTaskPriority(task) {
+    for (const lb of task.labels || []) {
+      const m = /^(P[0-4])$/i.exec((lb.name || "").trim());
+      if (m) return m[1].toUpperCase();
+    }
+    return null;
+  }
+
+  function getUnifiedRequirements() {
+    const specs = snapshot.specs || {};
+    const reqs = specs.requirements || [];
+    const tasks = snapshot.tasks || [];
+    const taskByNum = new Map(tasks.map((t) => [t.number, t]));
+    const items = [];
+
+    for (const r of reqs) {
+      const linkedTask = r.linkedIssue ? taskByNum.get(r.linkedIssue.number) : null;
+      const specAc = r.acceptanceCriteria || { total: 0, completed: 0, pct: null, items: [], headingsCount: 0, headings: [] };
+      const effAc = specAc.total > 0 ? specAc : (linkedTask && linkedTask.acceptanceCriteria && linkedTask.acceptanceCriteria.total > 0 ? linkedTask.acceptanceCriteria : specAc);
+      const pendingAc = Math.max(0, (effAc.total || 0) - (effAc.completed || 0));
+      const followupPendingAc = (r.pendingFollowups || []).reduce((acc, f) => acc + (f.pendingAcCount || 0), 0);
+      items.push({
+        kind: "spec",
+        key: `spec:${r.path}`,
+        id: r.id,
+        title: r.title,
+        subtitle: r.path,
+        area: r.area || "general",
+        status: r.status || "planned",
+        archiveReason: r.archiveReason || null,
+        verifyPending: Boolean(r.verifyPending || r.status === "verify_pending"),
+        priority: r.priority || (linkedTask ? inferTaskPriority(linkedTask) : null),
+        release: r.release || null,
+        computedState: r.computedState || null,
+        ac: effAc,
+        acEditableLocal: specAc.total > 0,
+        headingsCount: specAc.headingsCount || 0,
+        pendingAcCount: pendingAc,
+        followupCount: (r.pendingFollowups || []).length,
+        followupPendingAc,
+        progressPct: effAc.total > 0 ? (effAc.pct || 0) : (linkedTask ? linkedTask.progressPct : (r.status === "completed" ? 100 : r.status === "verify_pending" ? 85 : r.status === "in_progress" ? 40 : 0)),
+        issueNumber: r.linkedIssue ? r.linkedIssue.number : r.issue,
+        issueUrl: r.linkedIssue ? r.linkedIssue.url : null,
+        updatedAt: (linkedTask && linkedTask.updatedAt) || r.updatedAt || "",
+        rawSpec: r,
+        rawTask: linkedTask,
+      });
+    }
+
+    for (const t of tasks) {
+      if (t.reqDoc) continue; // Already merged onto its Requirement Doc above.
+      const status = t.completed ? "completed" : t.verifyPending ? "verify_pending" : t.bucket === "in_progress" ? "in_progress" : "planned";
+      const ac = t.acceptanceCriteria || { total: 0, completed: 0, pct: null, items: [] };
+      items.push({
+        kind: "issue",
+        key: `issue:${t.number}`,
+        id: `#${t.number}`,
+        title: t.title,
+        subtitle: (t.labels || []).map((l) => l.name).slice(0, 4).join(" · "),
+        area: inferTaskArea(t),
+        status,
+        archiveReason: null,
+        verifyPending: Boolean(t.verifyPending),
+        priority: inferTaskPriority(t),
+        release: null,
+        computedState: t.boardStatus,
+        ac,
+        acEditableLocal: false,
+        headingsCount: 0,
+        pendingAcCount: Math.max(0, (ac.total || 0) - (ac.completed || 0)),
+        followupCount: 0,
+        followupPendingAc: 0,
+        progressPct: t.progressPct || 0,
+        issueNumber: t.number,
+        issueUrl: t.url,
+        updatedAt: t.updatedAt || "",
+        rawSpec: null,
+        rawTask: t,
+      });
+    }
+
+    return items;
+  }
+
+  function openTodoRefTarget(refText) {
+    const raw = String(refText || "").trim();
+    if (!raw) return;
+    const im = /^#?(\d+)$/.exec(raw);
+    if (im) {
+      const num = parseInt(im[1], 10);
+      const t = (snapshot.tasks || []).find((x) => x.number === num);
+      if (t) { openTaskDetail(t); return; }
+    }
+    const upper = raw.toUpperCase();
+    const r = ((snapshot.specs && snapshot.specs.requirements) || []).find((x) => String(x.id || "").toUpperCase() === upper);
+    if (r) { openSpecDetail(r); return; }
+    const searchInput = document.getElementById("global-search");
+    if (searchInput) {
+      searchInput.value = raw;
+      state.search = raw;
+      renderSearchResults(true);
+    }
+  }
+
+  function buildAcQueueGroups() {
+    const q = state.search.trim().toLowerCase();
+    const groups = [];
+    const tasks = snapshot.tasks || [];
+    const reqs = (snapshot.specs && snapshot.specs.requirements) || [];
+    const roadmap = snapshot.roadmap || {};
+
+    for (const t of tasks) {
+      if (t.completed && !state.acQueueShowChecked) continue;
+      const ac = t.acceptanceCriteria || { total: 0, completed: 0, items: [] };
+      if (!ac.items || !ac.items.length) continue;
+      const visibleItems = ac.items.filter((it) => {
+        if (!state.acQueueShowChecked && it.checked) return false;
+        if (q && !`${t.number} ${t.title} ${it.text}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (!visibleItems.length) continue;
+      groups.push({
+        source: "github",
+        editable: false,
+        verifyPending: Boolean(t.verifyPending),
+        id: `#${t.number}`,
+        title: t.title,
+        statusPill: t.verifyPending ? el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")) : pillForStatus(t.boardStatus, t.completed),
+        url: t.url,
+        cliCmd: `qstack task status --issue ${t.number}`,
+        filePath: null,
+        pendingCount: visibleItems.filter((x) => !x.checked).length,
+        items: visibleItems.map((it) => ({ checked: Boolean(it.checked), text: it.text, line: it.line || null })),
+        onInspect: () => openTaskDetail(t),
+      });
+    }
+
+    for (const r of reqs) {
+      if (r.status === "archived") continue;
+      if (r.status === "completed" && !state.acQueueShowChecked) continue;
+      const ac = r.acceptanceCriteria || { total: 0, completed: 0, items: [], headings: [] };
+      if (ac.items && ac.items.length) {
+        const visibleItems = ac.items.filter((it) => {
+          if (!state.acQueueShowChecked && it.checked) return false;
+          if (q && !`${r.id} ${r.title} ${r.path} ${it.text}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+        if (visibleItems.length) {
+          groups.push({
+            source: "local",
+            editable: true,
+            verifyPending: Boolean(r.verifyPending || r.status === "verify_pending"),
+            id: r.id,
+            title: r.title,
+            statusPill: pillForSpecStatus(r),
+            url: r.linkedIssue ? r.linkedIssue.url : null,
+            cliCmd: r.linkedIssue ? `qstack task status --issue ${r.linkedIssue.number}` : null,
+            filePath: r.path,
+            pendingCount: visibleItems.filter((x) => !x.checked).length,
+            items: visibleItems.map((it) => ({ checked: Boolean(it.checked), text: it.text, line: it.line || null })),
+            onInspect: () => openSpecDetail(r),
+          });
+        }
+      } else if (ac.headings && ac.headings.length && r.status !== "completed") {
+        const visibleHeadings = ac.headings.filter((hd) => !q || `${r.id} ${r.title} ${hd.id} ${hd.title}`.toLowerCase().includes(q));
+        if (visibleHeadings.length) {
+          groups.push({
+            source: "headings",
+            editable: false,
+            verifyPending: Boolean(r.verifyPending || r.status === "verify_pending"),
+            id: r.id,
+            title: r.title,
+            statusPill: pillForSpecStatus(r),
+            url: r.linkedIssue ? r.linkedIssue.url : null,
+            cliCmd: r.linkedIssue ? `qstack task status --issue ${r.linkedIssue.number}` : null,
+            filePath: r.path,
+            pendingCount: visibleHeadings.length,
+            items: visibleHeadings.map((hd) => ({ checked: false, text: `${hd.id} — ${hd.title}`, line: hd.line || null, isHeading: true })),
+            onInspect: () => openSpecDetail(r),
+          });
+        }
+      }
+    }
+
+    if (roadmap.phases && roadmap.phases.length) {
+      for (const ph of roadmap.phases) {
+        const visibleItems = (ph.items || []).filter((it) => {
+          if (!state.acQueueShowChecked && it.done) return false;
+          if (q && !`${ph.name} ${it.title}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+        if (!visibleItems.length) continue;
+        groups.push({
+          source: "local",
+          editable: Boolean(roadmap.editable),
+          verifyPending: false,
+          id: "ROADMAP",
+          title: ph.name,
+          statusPill: el("span", { className: "pill pill-violet" }, tr("roadmapTitle")),
+          url: null,
+          cliCmd: null,
+          filePath: roadmap.file,
+          pendingCount: visibleItems.filter((x) => !x.done).length,
+          items: visibleItems.map((it) => ({ checked: Boolean(it.done), text: it.title, line: it.line || null })),
+          onInspect: null,
+        });
+      }
+    }
+
+    groups.sort((a, b) => {
+      if (a.verifyPending !== b.verifyPending) return a.verifyPending ? -1 : 1;
+      const srcRank = (s) => (s === "local" ? 0 : s === "github" ? 1 : 2);
+      if (srcRank(a.source) !== srcRank(b.source)) return srcRank(a.source) - srcRank(b.source);
+      return b.pendingCount - a.pendingCount;
+    });
+    return groups;
+  }
+
   function renderSpecs() {
     const host = document.getElementById("panel-specs-inner");
     if (!host) return;
     clearNode(host);
 
     const specs = snapshot.specs || {};
-    const reqs = specs.requirements || [];
     const roadmap = snapshot.roadmap || {};
+    const todos = snapshot.todos || { file: ".work/dashboard-todos.json", items: [], total: 0, completed: 0, open: 0 };
     const wf = snapshot.wayfinder || { maps: [], tickets: [] };
+    const s = snapshot.summary || {};
+    const spSum = s.specs || {};
+    const aq = s.actionQueue || {};
     const q = state.search.trim().toLowerCase();
+    const canEditLocal = runtime.mode === "live" && !state.sampleMode;
 
-    if (roadmap.phases && roadmap.phases.length) {
+    const unifiedAll = getUnifiedRequirements();
+    const unlinkedOpenIssues = unifiedAll.filter((it) => it.kind === "issue" && it.status !== "completed" && it.status !== "archived").length;
+    const unfinishedSpecsCnt = spSum.unfinished !== undefined ? spSum.unfinished : unifiedAll.filter((it) => it.kind === "spec" && it.status !== "completed" && it.status !== "archived").length;
+    const unfinishedTotal = aq.unfinished !== undefined ? aq.unfinished : (unfinishedSpecsCnt + unlinkedOpenIssues);
+    const verifyPendingTotal = aq.verifyPending !== undefined ? aq.verifyPending : unifiedAll.filter((it) => it.status === "verify_pending").length;
+    const pendingIssueAcs = (snapshot.tasks || []).filter((t) => !t.completed).reduce((acc, t) => acc + (t.pendingAcCount || 0), 0);
+    const pendingLocalAcs = (specs.requirements || []).filter((r) => r.status !== "completed" && r.status !== "archived" && !r.linkedIssue).reduce((acc, r) => acc + Math.max(0, (r.acceptanceCriteria.total || 0) - (r.acceptanceCriteria.completed || 0)), 0) + Math.max(0, (roadmap.total || 0) - (roadmap.completed || 0));
+    const pendingAcsTotal = aq.pendingAcs !== undefined ? aq.pendingAcs : (pendingIssueAcs + pendingLocalAcs);
+    const roadmapOpen = Math.max(0, (roadmap.total || 0) - (roadmap.completed || 0));
+    const todosAndRoadmapOpen = (todos.open || 0) + roadmapOpen;
+
+    // 1. Action KPI Strip (4 interactive focus tiles).
+    host.appendChild(
+      el(
+        "section",
+        { className: "action-kpi-strip" },
+        el(
+          "button",
+          {
+            type: "button",
+            className: "action-kpi-tile",
+            "aria-pressed": state.specTab === "items" && state.specFilter === "unfinished" ? "true" : "false",
+            onClick: () => { state.specTab = "items"; state.specFilter = "unfinished"; renderSpecs(); },
+          },
+          el("div", { className: "metric-label" }, tr("kpiUnfinishedTitle")),
+          el("div", { className: "metric-value" }, String(unfinishedTotal)),
+          el("div", { className: "metric-sub" }, tr("kpiUnfinishedSub", { s: unfinishedSpecsCnt, i: unlinkedOpenIssues }))
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: `action-kpi-tile ${verifyPendingTotal > 0 ? "action-kpi-tile-warn" : ""}`,
+            "aria-pressed": state.specTab === "items" && state.specFilter === "verify_pending" ? "true" : "false",
+            onClick: () => { state.specTab = "items"; state.specFilter = "verify_pending"; renderSpecs(); },
+          },
+          el("div", { className: "metric-label" }, tr("kpiVerifyTitle")),
+          el("div", { className: "metric-value" }, String(verifyPendingTotal)),
+          el("div", { className: "metric-sub" }, tr("kpiVerifySub"))
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "action-kpi-tile",
+            "aria-pressed": state.specTab === "ac_queue" ? "true" : "false",
+            onClick: () => { state.specTab = "ac_queue"; renderSpecs(); },
+          },
+          el("div", { className: "metric-label" }, tr("kpiPendingAcTitle")),
+          el("div", { className: "metric-value" }, String(pendingAcsTotal)),
+          el("div", { className: "metric-sub" }, tr("kpiPendingAcSub", { i: pendingIssueAcs, l: pendingLocalAcs }))
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "action-kpi-tile",
+            "aria-pressed": state.specTab === "todos" ? "true" : "false",
+            onClick: () => { state.specTab = "todos"; renderSpecs(); },
+          },
+          el("div", { className: "metric-label" }, tr("kpiLocalTodosTitle")),
+          el("div", { className: "metric-value" }, String(todosAndRoadmapOpen)),
+          el("div", { className: "metric-sub" }, tr("kpiLocalTodosSub", { t: todos.open || 0, r: roadmapOpen }))
+        )
+      )
+    );
+
+    // 2. Sub-view switcher.
+    const docsCnt = (specs.adrs || []).length + (wf.maps || []).length;
+    host.appendChild(
+      el(
+        "div",
+        { className: "row-between" },
+        el(
+          "div",
+          { className: "seg-group", role: "group", "aria-label": tr("headSpecs") },
+          [
+            ["items", tr("reqSubItems")],
+            ["ac_queue", tr("reqSubAcQueue", { n: pendingAcsTotal })],
+            ["todos", tr("reqSubTodos", { n: todosAndRoadmapOpen })],
+            ["docs", tr("reqSubDocs", { n: docsCnt })],
+          ].map(([val, lbl]) =>
+            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.specTab === val ? "true" : "false", onClick: () => { state.specTab = val; renderSpecs(); } }, lbl)
+          )
+        ),
+        spSum.archived ? el("span", { className: "card-sub mono" }, tr("kpiSpecsArchivedNote", { s: spSum.activeTotal || 0, a: spSum.archived || 0 })) : null
+      )
+    );
+
+    // 3A. Sub-view: Unfinished Requirements & Specs Table.
+    if (state.specTab === "items") {
+      const areasSeen = sortedUnique(unifiedAll.filter((it) => it.status !== "archived").map((it) => it.area));
+      const mkSel = (label, value, options, onChange) =>
+        el("select", { className: "select", "aria-label": label, onChange: (e) => { onChange(e.target.value); renderSpecs(); } }, options.map((opt) => el("option", { value: opt.value, selected: opt.value === value }, opt.label)));
+
+      const filtered = unifiedAll.filter((it) => {
+        if (state.specFilter === "unfinished" && (it.status === "completed" || it.status === "archived")) return false;
+        if (state.specFilter === "verify_pending" && it.status !== "verify_pending") return false;
+        if (state.specFilter === "in_progress" && it.status !== "in_progress") return false;
+        if (state.specFilter === "planned" && it.status !== "planned") return false;
+        if (state.specFilter === "completed" && it.status !== "completed") return false;
+        if (state.specFilter === "archived" && it.status !== "archived") return false;
+        if (state.specSourceFilter !== "all" && it.kind !== state.specSourceFilter) return false;
+        if (state.specAreaFilter !== "all" && it.area !== state.specAreaFilter) return false;
+        if (state.specOnlyUncheckedAc && it.pendingAcCount <= 0) return false;
+        if (q && !`${it.id} ${it.title} ${it.subtitle} ${it.area} ${it.status} ${it.computedState || ""}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const statusRank = { verify_pending: 0, in_progress: 1, planned: 2, completed: 3, archived: 4 };
+      const prioRank = { P0: 0, P1: 1, P2: 2, P3: 3, P4: 4 };
+      filtered.sort((a, b) => {
+        if (state.specSortBy === "pending_ac") {
+          return (b.pendingAcCount - a.pendingAcCount) || ((statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9)) || String(b.updatedAt).localeCompare(String(a.updatedAt));
+        }
+        if (state.specSortBy === "updated") {
+          return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+        }
+        if (state.specSortBy === "id") {
+          return String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
+        }
+        return (
+          ((statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9)) ||
+          (b.pendingAcCount - a.pendingAcCount) ||
+          ((prioRank[a.priority] ?? 9) - (prioRank[b.priority] ?? 9)) ||
+          String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
+        );
+      });
+
       host.appendChild(
         el(
           "div",
-          { className: "card" },
-          el("div", { className: "card-header" }, el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("roadmapTitle")), el("div", { className: "card-sub mono" }, roadmap.file || "")), el("span", { className: "pill pill-ok num" }, `${roadmap.completed}/${roadmap.total} (${formatPct(roadmap.pct)})`)),
+          { className: "filter-bar" },
           el(
             "div",
-            { className: "milestone-track" },
-            roadmap.phases.map((ph, idx) =>
-              el(
-                "div",
-                { className: `milestone-node ${(ph.pct || 0) >= 100 ? "milestone-node-done" : ""}` },
-                el("div", { className: "row-between" }, el("span", { className: (ph.pct || 0) >= 100 ? "pill pill-ok" : "pill pill-accent" }, `M${idx + 1}`), el("strong", { className: "mono num" }, formatPct(ph.pct || 0))),
-                el("div", { style: { fontWeight: "600", fontSize: "0.84rem" } }, ph.name),
-                barRow(tr("roadmapItems", { c: ph.completed, t: ph.total }), formatPct(ph.pct || 0), ph.pct || 0, (ph.pct || 0) >= 100 ? "bar-fill-ok" : "bar-fill")
+            { className: "filter-group" },
+            el(
+              "div",
+              { className: "seg-group", role: "group", "aria-label": tr("colStatus") },
+              [
+                ["unfinished", tr("specsUnfinished")],
+                ["verify_pending", tr("specsVerifyPending")],
+                ["in_progress", tr("specsInProgress")],
+                ["planned", tr("specsPlanned")],
+                ["completed", tr("specsDone")],
+                ["archived", tr("specsArchived")],
+                ["all", tr("filterAll")],
+              ].map(([val, lbl]) =>
+                el("button", { type: "button", className: "seg-btn", "aria-pressed": state.specFilter === val ? "true" : "false", onClick: () => { state.specFilter = val; renderSpecs(); } }, lbl)
               )
             )
           ),
           el(
             "div",
-            { className: "stack" },
-            roadmap.phases.map((ph) =>
-              el(
-                "details",
-                { open: (ph.pct || 0) < 100 },
-                el("summary", { style: { cursor: "pointer", fontSize: "0.82rem", fontWeight: "600", paddingBlock: "0.25rem" } }, `${ph.name} (${ph.completed}/${ph.total})`),
+            { className: "filter-group" },
+            mkSel(tr("srcAll"), state.specSourceFilter, [{ value: "all", label: tr("srcAll") }, { value: "spec", label: tr("srcSpecs") }, { value: "issue", label: tr("srcIssues") }], (v) => { state.specSourceFilter = v; }),
+            mkSel(tr("allAreas"), state.specAreaFilter, [{ value: "all", label: tr("allAreas") }].concat(areasSeen.map((a) => ({ value: a, label: a }))), (v) => { state.specAreaFilter = v; }),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-sm",
+                "aria-pressed": state.specOnlyUncheckedAc ? "true" : "false",
+                style: state.specOnlyUncheckedAc ? { borderColor: "var(--accent)", background: "var(--accent-soft)", color: "var(--accent)" } : null,
+                onClick: () => { state.specOnlyUncheckedAc = !state.specOnlyUncheckedAc; renderSpecs(); },
+              },
+              tr("onlyUncheckedAc")
+            ),
+            mkSel(
+              tr("sortUrgency"),
+              state.specSortBy,
+              [
+                { value: "urgency", label: tr("sortUrgency") },
+                { value: "pending_ac", label: tr("sortPendingAc") },
+                { value: "updated", label: tr("sortUpd") },
+                { value: "id", label: tr("sortNum") },
+              ],
+              (v) => { state.specSortBy = v; }
+            )
+          )
+        )
+      );
+
+      host.appendChild(
+        el(
+          "div",
+          { className: "card stack" },
+          filtered.length
+            ? el(
+                "div",
+                { className: "table-wrapper", tabindex: "0", role: "region", "aria-labelledby": "specs-table-cap" },
                 el(
-                  "ul",
-                  { className: "checklist", style: { marginBlockStart: "0.4rem" } },
-                  ph.items.filter((it) => !q || it.title.toLowerCase().includes(q)).map((it) =>
-                    el("li", { className: "check-item" }, el("span", { className: `check-box ${it.done ? "done" : ""}`, "aria-hidden": "true" }, it.done ? "✓" : ""), el("span", { className: `check-text ${it.done ? "done" : ""}`, style: { flex: "1" } }, it.title), it.tag ? el("span", { className: "pill pill-warn" }, it.tag) : null)
+                  "table",
+                  {
+                    className: "data-table",
+                    style: {
+                      "--label-2": JSON.stringify(tr("colArea")),
+                      "--label-3": JSON.stringify(tr("colStatus")),
+                      "--label-4": JSON.stringify(tr("colAcProg")),
+                      "--label-5": JSON.stringify(tr("colSizeDesign")),
+                    },
+                  },
+                  el("caption", { id: "specs-table-cap" }, tr("specsCap", { n: filtered.length })),
+                  el("thead", null, el("tr", null, el("th", { scope: "col" }, tr("colSpec")), el("th", { scope: "col" }, tr("colArea")), el("th", { scope: "col" }, tr("colStatus")), el("th", { scope: "col" }, tr("colAcProg")), el("th", { scope: "col" }, tr("colSizeDesign")))),
+                  el(
+                    "tbody",
+                    null,
+                    filtered.map((it) => {
+                      const statusBadge = it.kind === "spec"
+                        ? pillForSpecStatus(it.rawSpec)
+                        : it.status === "verify_pending"
+                        ? el("span", { className: "pill pill-warn" }, tr("specsVerifyPending"))
+                        : pillForStatus(it.rawTask.boardStatus, it.rawTask.completed);
+
+                      const acCell = it.ac && it.ac.total > 0
+                        ? el(
+                            "div",
+                            { className: "stack", style: { gap: "0.28rem" } },
+                            barRow(`${it.ac.completed}/${it.ac.total}`, formatPct(it.ac.pct), it.ac.pct || 0, it.pendingAcCount === 0 ? "bar-fill-ok" : it.verifyPending ? "bar-fill-warn" : "bar-fill-violet"),
+                            it.pendingAcCount > 0 ? el("span", { className: "pill pill-warn num", style: { alignSelf: "flex-start" } }, tr("acLeft", { n: it.pendingAcCount })) : null
+                          )
+                        : it.headingsCount > 0
+                        ? el(
+                            "div",
+                            { className: "stack", style: { gap: "0.25rem" } },
+                            el("span", { className: "pill pill-violet num", style: { alignSelf: "flex-start" } }, tr("acHeadingsCount", { n: it.headingsCount })),
+                            it.rawTask ? barRow(`${it.rawTask.progressPct}%`, progressSourceLabel(it.rawTask.progressSource), it.rawTask.progressPct, it.rawTask.completed ? "bar-fill-ok" : "bar-fill") : null
+                          )
+                        : it.rawTask
+                        ? barRow(progressSourceLabel(it.rawTask.progressSource), `${it.rawTask.progressPct}%`, it.rawTask.progressPct, it.rawTask.completed ? "bar-fill-ok" : "bar-fill")
+                        : "—";
+
+                      return el(
+                        "tr",
+                        {
+                          className: "clickable",
+                          onClick: () => {
+                            if (it.rawSpec) openSpecDetail(it.rawSpec);
+                            else if (it.rawTask) openTaskDetail(it.rawTask);
+                          },
+                        },
+                        el(
+                          "th",
+                          { scope: "row" },
+                          el(
+                            "div",
+                            { className: "spec-cell-main" },
+                            el(
+                              "div",
+                              null,
+                              el("span", { className: it.kind === "spec" ? "pill pill-violet" : "pill", style: { marginInlineEnd: "0.4rem" } }, it.id),
+                              it.priority ? el("span", { className: "pill", style: { marginInlineEnd: "0.35rem" } }, it.priority) : null,
+                              it.title
+                            ),
+                            it.subtitle ? el("div", { className: "card-sub mono" }, it.subtitle) : null
+                          )
+                        ),
+                        el("td", null, it.area),
+                        el(
+                          "td",
+                          null,
+                          el(
+                            "div",
+                            { className: "task-card-meta" },
+                            statusBadge,
+                            it.release ? el("span", { className: "pill mono" }, it.release) : null,
+                            it.followupCount > 0 ? el("span", { className: "pill pill-warn num" }, `+${it.followupCount} follow-up`) : null
+                          )
+                        ),
+                        el("td", { style: { minInlineSize: "145px" } }, acCell),
+                        el(
+                          "td",
+                          null,
+                          el(
+                            "div",
+                            { className: "task-card-meta" },
+                            it.issueUrl
+                              ? el("a", { href: safeHref(it.issueUrl), target: "_blank", rel: "noopener noreferrer", className: "pill pill-info", onClick: (e) => e.stopPropagation() }, `#${it.issueNumber}`)
+                              : it.issueNumber
+                              ? el("span", { className: "mono" }, `#${it.issueNumber}`)
+                              : null,
+                            it.rawSpec && it.rawSpec.design ? el("span", { className: it.rawSpec.design.exists ? "pill pill-ok" : "pill pill-danger" }, it.rawSpec.design.exists ? "Design" : tr("missing")) : null,
+                            canEditLocal
+                              ? el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: (e) => { e.stopPropagation(); jumpToAddTodo(it.id); } }, "+ Todo")
+                              : null
+                          )
+                        )
+                      );
+                    })
                   )
                 )
+              )
+            : el("div", { className: "empty-state" }, el("div", null, tr("specsEmpty")))
+        )
+      );
+      return;
+    }
+
+    // 3B. Sub-view: Flat Pending AC & Verification Queue.
+    if (state.specTab === "ac_queue") {
+      const allGroups = buildAcQueueGroups();
+      const visibleGroups = allGroups.filter((g) => {
+        if (state.acQueueFilter === "verify_pending" && !g.verifyPending) return false;
+        if (state.acQueueFilter === "local" && g.source !== "local") return false;
+        if (state.acQueueFilter === "github" && g.source !== "github") return false;
+        if (state.acQueueFilter === "headings" && g.source !== "headings") return false;
+        if (state.acQueueFilter === "all" && g.source === "headings" && !g.verifyPending) return false;
+        return true;
+      });
+
+      host.appendChild(
+        el(
+          "div",
+          { className: "filter-bar" },
+          el(
+            "div",
+            { className: "seg-group", role: "group", "aria-label": tr("kpiPendingAcTitle") },
+            [
+              ["all", tr("acQueueAll")],
+              ["verify_pending", tr("acQueueVerify")],
+              ["local", tr("acQueueLocal")],
+              ["github", tr("acQueueGithub")],
+              ["headings", tr("acQueueHeadings")],
+            ].map(([val, lbl]) =>
+              el("button", { type: "button", className: "seg-btn", "aria-pressed": state.acQueueFilter === val ? "true" : "false", onClick: () => { state.acQueueFilter = val; renderSpecs(); } }, lbl)
+            )
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-sm",
+              "aria-pressed": state.acQueueShowChecked ? "true" : "false",
+              style: state.acQueueShowChecked ? { borderColor: "var(--accent)", background: "var(--accent-soft)", color: "var(--accent)" } : null,
+              onClick: () => { state.acQueueShowChecked = !state.acQueueShowChecked; renderSpecs(); },
+            },
+            tr("showChecked")
+          )
+        )
+      );
+
+      if (!visibleGroups.length) {
+        host.appendChild(el("div", { className: "empty-state" }, tr("acQueueEmpty")));
+        return;
+      }
+
+      host.appendChild(
+        el(
+          "div",
+          { className: "stack" },
+          visibleGroups.map((g) =>
+            el(
+              "section",
+              { className: "ac-group-card" },
+              el(
+                "div",
+                { className: "ac-group-head" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ac-group-title-btn",
+                    onClick: () => { if (g.onInspect) g.onInspect(); },
+                  },
+                  g.statusPill,
+                  el("span", { className: "mono", style: { color: "var(--text-muted)", flex: "none" } }, g.id),
+                  el("span", { className: "ac-group-title-text", title: g.title }, g.title)
+                ),
+                el(
+                  "div",
+                  { className: "task-card-meta" },
+                  el("span", { className: g.editable ? "pill pill-ok" : "pill" }, g.editable ? tr("acEditableTag") : tr("acGithubTag")),
+                  el("span", { className: "pill pill-warn num" }, tr("acLeft", { n: g.pendingCount })),
+                  g.cliCmd ? el("button", { type: "button", className: "btn btn-sm", onClick: () => copyCommand(g.cliCmd, "CLI") }, "CLI") : null,
+                  g.url ? el("a", { href: safeHref(g.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-sm" }, "GitHub") : null,
+                  canEditLocal ? el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => jumpToAddTodo(g.id) }, "+ Todo") : null
+                )
+              ),
+              el(
+                "div",
+                { className: "ac-group-list" },
+                g.items.map((it) => {
+                  if (g.editable && canEditLocal && g.filePath && it.line) {
+                    return el(
+                      "label",
+                      { className: "ac-check-row ac-check-row-interactive" },
+                      el("input", {
+                        type: "checkbox",
+                        className: "ac-native-cb",
+                        checked: Boolean(it.checked),
+                        onChange: (e) => toggleLocalCheckbox(g.filePath, it.line, it.text, Boolean(e.target.checked)),
+                      }),
+                      el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text)
+                    );
+                  }
+                  return el(
+                    "div",
+                    { className: "ac-check-row" },
+                    el("span", { className: `check-box ${it.checked ? "done" : ""}`, "aria-hidden": "true" }, it.checked ? "✓" : ""),
+                    el("span", { className: `check-text ${it.checked ? "done" : ""}` }, it.text)
+                  );
+                })
               )
             )
           )
         )
       );
+      return;
     }
 
-    const filteredReqs = reqs.filter((r) => {
-      if (state.specFilter === "completed" && r.status !== "completed") return false;
-      if (state.specFilter === "incomplete" && r.status === "completed") return false;
-      if (q && !`${r.id} ${r.title} ${r.path} ${r.area}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    // 3C. Sub-view: Local Todos & Milestone Roadmap.
+    if (state.specTab === "todos") {
+      const allTodoItems = todos.items || [];
+      const filteredTodos = allTodoItems.filter((it) => {
+        if (state.todoFilter === "open" && it.done) return false;
+        if (state.todoFilter === "done" && !it.done) return false;
+        if (q && !`${it.text} ${it.ref || ""} ${it.category || ""} ${it.priority || ""}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
 
-    host.appendChild(
-      el(
-        "div",
-        { className: "card stack" },
+      let formNode = null;
+      if (canEditLocal) {
+        const textInp = el("input", { type: "text", id: "todo-text-input", className: "todo-input", placeholder: tr("todoPlaceholder"), maxlength: "400", required: true });
+        const refInp = el("input", { type: "text", id: "todo-ref-input", className: "todo-ref-input", placeholder: tr("todoRefPlaceholder"), value: state.todoDraftRef || "", maxlength: "60" });
+        const catSel = el(
+          "select",
+          { className: "select", "aria-label": tr("todoCatTodo") },
+          el("option", { value: "verify", selected: true }, tr("todoCatVerify")),
+          el("option", { value: "followup" }, tr("todoCatFollowup")),
+          el("option", { value: "todo" }, tr("todoCatTodo"))
+        );
+        const prioSel = el(
+          "select",
+          { className: "select", "aria-label": tr("propPriority") },
+          el("option", { value: "" }, tr("propPriority")),
+          el("option", { value: "P0" }, "P0"),
+          el("option", { value: "P1" }, "P1"),
+          el("option", { value: "P2" }, "P2"),
+          el("option", { value: "P3" }, "P3")
+        );
+        formNode = el(
+          "form",
+          {
+            className: "todo-form",
+            onSubmit: async (e) => {
+              e.preventDefault();
+              const textVal = (textInp.value || "").trim();
+              if (!textVal) return;
+              state.todoDraftRef = "";
+              await mutateLocalTodoAction(
+                { action: "add", text: textVal, ref: (refInp.value || "").trim(), category: catSel.value, priority: prioSel.value },
+                "toastTodoAdded"
+              );
+            },
+          },
+          el("div", { className: "todo-form-row" }, textInp, refInp, catSel, prioSel, el("button", { type: "submit", className: "btn btn-primary btn-sm" }, tr("todoAddBtn")))
+        );
+      } else {
+        formNode = el("div", { className: "card-sub" }, tr("todoStaticHint"));
+      }
+
+      const catPill = (cat) => {
+        if (cat === "verify") return el("span", { className: "pill pill-warn" }, tr("todoCatVerify"));
+        if (cat === "followup") return el("span", { className: "pill pill-violet" }, tr("todoCatFollowup"));
+        return el("span", { className: "pill" }, tr("todoCatTodo"));
+      };
+
+      host.appendChild(
         el(
           "div",
-          { className: "card-header" },
-          el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("specsTitle", { n: reqs.length })), el("div", { className: "card-sub mono" }, specs.requirementDir || tr("specsNotCfg"))),
+          { className: "card stack" },
           el(
             "div",
-            { className: "seg-group", role: "group", "aria-label": tr("colStatus") },
-            [["all", tr("filterAll")], ["incomplete", tr("specsOpen")], ["completed", tr("specsDone")]].map(([val, lbl]) => el("button", { type: "button", className: "seg-btn", "aria-pressed": state.specFilter === val ? "true" : "false", onClick: () => { state.specFilter = val; renderSpecs(); } }, lbl))
-          )
-        ),
-        filteredReqs.length
-          ? el(
+            { className: "card-header" },
+            el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("todosTitle", { o: todos.open || 0, t: todos.total || 0 })), el("div", { className: "card-sub mono" }, todos.file || ".work/dashboard-todos.json")),
+            el(
               "div",
-              { className: "table-wrapper", tabindex: "0", role: "region", "aria-labelledby": "specs-table-cap" },
-              el(
-                "table",
-                {
-                  className: "data-table",
-                  style: {
-                    "--label-2": JSON.stringify(tr("colArea")),
-                    "--label-3": JSON.stringify(tr("colStatus")),
-                    "--label-4": JSON.stringify(tr("colAcProg")),
-                    "--label-5": JSON.stringify(tr("colIssue")),
-                    "--label-6": JSON.stringify(tr("colSizeDesign")),
-                  },
-                },
-                el("caption", { id: "specs-table-cap" }, tr("specsCap", { dir: specs.requirementDir || "" })),
-                el("thead", null, el("tr", null, el("th", { scope: "col" }, tr("colSpec")), el("th", { scope: "col" }, tr("colArea")), el("th", { scope: "col" }, tr("colStatus")), el("th", { scope: "col" }, tr("colAcProg")), el("th", { scope: "col" }, tr("colIssue")), el("th", { scope: "col" }, tr("colSizeDesign")))),
-                el(
-                  "tbody",
-                  null,
-                  filteredReqs.map((r) =>
+              { className: "seg-group", role: "group", "aria-label": tr("kpiLocalTodosTitle") },
+              [
+                ["open", tr("todoOpenTab", { n: todos.open || 0 })],
+                ["done", tr("todoDoneTab", { n: todos.completed || 0 })],
+                ["all", tr("todoAllTab", { n: todos.total || 0 })],
+              ].map(([val, lbl]) =>
+                el("button", { type: "button", className: "seg-btn", "aria-pressed": state.todoFilter === val ? "true" : "false", onClick: () => { state.todoFilter = val; renderSpecs(); } }, lbl)
+              )
+            )
+          ),
+          formNode,
+          filteredTodos.length
+            ? el(
+                "div",
+                { className: "stack" },
+                filteredTodos.map((it) =>
+                  el(
+                    "div",
+                    { className: "todo-row" },
+                    canEditLocal
+                      ? el("input", {
+                          type: "checkbox",
+                          className: "ac-native-cb",
+                          checked: Boolean(it.done),
+                          "aria-label": it.text,
+                          onChange: (e) => mutateLocalTodoAction({ action: "toggle", id: it.id, done: Boolean(e.target.checked) }, "toastTodoUpdated"),
+                        })
+                      : el("span", { className: `check-box ${it.done ? "done" : ""}`, "aria-hidden": "true" }, it.done ? "✓" : ""),
                     el(
-                      "tr",
-                      { className: "clickable", onClick: () => openSpecDetail(r) },
-                      el("th", { scope: "row" }, el("div", null, el("span", { className: "pill pill-violet", style: { marginInlineEnd: "0.4rem" } }, r.id), r.title), el("div", { className: "card-sub mono" }, r.path)),
-                      el("td", null, r.area),
-                      el("td", null, r.status === "completed" ? el("span", { className: "pill pill-ok" }, tr("specsDone")) : r.status === "in_progress" ? el("span", { className: "pill pill-warn" }, tr("inProgress")) : el("span", { className: "pill" }, tr("planned"))),
-                      el("td", { style: { minInlineSize: "125px" } }, r.acceptanceCriteria.total > 0 ? barRow(`${r.acceptanceCriteria.completed}/${r.acceptanceCriteria.total}`, formatPct(r.acceptanceCriteria.pct), r.acceptanceCriteria.pct, "bar-fill-violet") : "—"),
-                      el("td", null, r.linkedIssue ? el("span", null, safeLink(`#${r.linkedIssue.number}`, r.linkedIssue.url)) : r.issue ? el("span", { className: "mono" }, `#${r.issue}`) : "—"),
-                      el("td", null, el("div", { className: "task-card-meta" }, el("span", { className: r.overMaxLines ? "pill pill-danger" : "pill" }, `${r.lines}/${r.maxLines}L`), r.design ? el("span", { className: r.design.exists ? "pill pill-ok" : "pill pill-danger" }, r.design.exists ? "Design" : tr("missing")) : null))
-                    )
+                      "div",
+                      { className: "todo-row-main" },
+                      catPill(it.category),
+                      it.priority ? el("span", { className: "pill" }, it.priority) : null,
+                      it.ref ? el("button", { type: "button", className: "todo-ref-chip", onClick: () => openTodoRefTarget(it.ref) }, it.ref) : null,
+                      el("span", { className: `check-text ${it.done ? "done" : ""}` }, it.text)
+                    ),
+                    canEditLocal
+                      ? el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => mutateLocalTodoAction({ action: "delete", id: it.id }, "toastTodoDeleted") }, tr("deleteBtn"))
+                      : null
+                  )
+                )
+              )
+            : el("div", { className: "empty-state" }, tr("todoEmpty"))
+        )
+      );
+
+      if (roadmap.phases && roadmap.phases.length) {
+        host.appendChild(
+          el(
+            "div",
+            { className: "card" },
+            el("div", { className: "card-header" }, el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("roadmapTitle")), el("div", { className: "card-sub mono" }, roadmap.file || "")), el("span", { className: "pill pill-ok num" }, `${roadmap.completed}/${roadmap.total} (${formatPct(roadmap.pct)})`)),
+            el(
+              "div",
+              { className: "milestone-track" },
+              roadmap.phases.map((ph, idx) =>
+                el(
+                  "div",
+                  { className: `milestone-node ${(ph.pct || 0) >= 100 ? "milestone-node-done" : ""}` },
+                  el("div", { className: "row-between" }, el("span", { className: (ph.pct || 0) >= 100 ? "pill pill-ok" : "pill pill-accent" }, `M${idx + 1}`), el("strong", { className: "mono num" }, formatPct(ph.pct || 0))),
+                  el("div", { style: { fontWeight: "600", fontSize: "0.84rem" } }, ph.name),
+                  barRow(tr("roadmapItems", { c: ph.completed, t: ph.total }), formatPct(ph.pct || 0), ph.pct || 0, (ph.pct || 0) >= 100 ? "bar-fill-ok" : "bar-fill")
+                )
+              )
+            ),
+            el(
+              "div",
+              { className: "stack" },
+              roadmap.phases.map((ph) =>
+                el(
+                  "details",
+                  { open: (ph.pct || 0) < 100 },
+                  el("summary", { style: { cursor: "pointer", fontSize: "0.82rem", fontWeight: "600", paddingBlock: "0.25rem" } }, `${ph.name} (${ph.completed}/${ph.total})`),
+                  el(
+                    "ul",
+                    { className: "checklist", style: { marginBlockStart: "0.4rem" } },
+                    ph.items.filter((it) => !q || it.title.toLowerCase().includes(q)).map((it) => {
+                      if (canEditLocal && roadmap.editable && roadmap.file && it.line) {
+                        return el(
+                          "li",
+                          null,
+                          el(
+                            "label",
+                            { className: "check-item ac-check-row-interactive" },
+                            el("input", {
+                              type: "checkbox",
+                              className: "ac-native-cb",
+                              checked: Boolean(it.done),
+                              onChange: (e) => toggleLocalCheckbox(roadmap.file, it.line, it.title, Boolean(e.target.checked)),
+                            }),
+                            el("span", { className: `check-text ${it.done ? "done" : ""}`, style: { flex: "1" } }, it.title),
+                            it.tag ? el("span", { className: "pill pill-warn" }, it.tag) : null
+                          )
+                        );
+                      }
+                      return el("li", { className: "check-item" }, el("span", { className: `check-box ${it.done ? "done" : ""}`, "aria-hidden": "true" }, it.done ? "✓" : ""), el("span", { className: `check-text ${it.done ? "done" : ""}`, style: { flex: "1" } }, it.title), it.tag ? el("span", { className: "pill pill-warn" }, it.tag) : null);
+                    })
                   )
                 )
               )
             )
-          : el("div", { className: "empty-state" }, el("div", null, tr("specsEmpty")))
-      )
-    );
+          )
+        );
+      }
+      return;
+    }
 
+    // 3D. Sub-view: Wayfinder & ADRs.
     const wfTotal = wf.maps.reduce((a, m) => a + m.decisionsCount + m.fogCount + m.outOfScopeCount, 0);
     const wfSlices = wfTotal > 0
       ? [
@@ -2859,14 +3992,35 @@
       wf.maps.length ? el("div", { className: "stack" }, wf.maps.map((m) => el("div", { className: "note-box" }, el("div", { className: "row-between" }, safeLink(`#${m.number} ${m.title}`, m.url), el("span", { className: "pill pill-violet" }, `${m.decisionsCount} ${tr("wfDecided")} · ${m.fogCount} ${tr("wfFog")}`)), m.destination ? el("div", { className: "card-sub", style: { marginBlockStart: "0.3rem" } }, m.destination) : null))) : el("div", { className: "card-sub" }, tr("wfEmpty"))
     );
 
+    const allAdrs = specs.adrs || [];
+    const filteredAdrs = q
+      ? allAdrs.filter((adr) => `${adr.title} ${adr.path} ${adr.status}`.toLowerCase().includes(q))
+      : allAdrs;
     const adrCard = el(
       "div",
       { className: "card stack" },
-      el("div", { className: "card-header" }, el("h2", { className: "card-title" }, tr("adrTitle", { n: (specs.adrs || []).length }))),
-      (specs.adrs || []).length ? el("div", { className: "stack" }, specs.adrs.map((adr) => el("div", { className: "check-item row-between" }, el("div", null, el("div", null, adr.title), el("div", { className: "card-sub mono" }, adr.path)), el("span", { className: "pill pill-ok" }, adr.status)))) : el("div", { className: "card-sub" }, tr("adrEmpty"))
+      el("div", { className: "card-header" }, el("h2", { className: "card-title" }, tr("adrTitle", { n: filteredAdrs.length }))),
+      filteredAdrs.length
+        ? el(
+            "div",
+            { className: "stack adr-list" },
+            filteredAdrs.map((adr) =>
+              el(
+                "div",
+                { className: "check-item row-between" },
+                el("div", { style: { flex: "1", minInlineSize: "0" } }, el("div", null, adr.title), el("div", { className: "card-sub mono" }, adr.path)),
+                el("span", { className: "pill pill-ok" }, adr.status)
+              )
+            )
+          )
+        : el("div", { className: "card-sub" }, tr("adrEmpty"))
     );
 
     host.appendChild(el("section", { className: "two-col-container" }, el("div", { className: "two-col two-col-even" }, wfCard, adrCard)));
+  }
+
+  function sortedUnique(arr) {
+    return Array.from(new Set((arr || []).filter(Boolean))).sort((a, b) => String(a).localeCompare(String(b)));
   }
 
   /* ---- Tab 5: Workspace, Autopilot, Trails & Evidence ---- */
@@ -3021,7 +4175,16 @@
       "div",
       { className: "card" },
       el("div", { className: "card-header" }, el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("dailyTitle")), el("div", { className: "card-sub" }, tr("dailySub")))),
-      buildDailyChart(m.dailyActivity)
+      buildDailyChart(m.dailyActivity),
+      (m.dailyActivity || []).length
+        ? el(
+            "div",
+            { className: "legend-row", style: { marginBlockStart: "0.55rem" } },
+            el("span", { className: "legend-item" }, el("span", { className: "legend-dot", style: { background: "var(--ok)" } }), tr("dailyLegendMerged")),
+            el("span", { className: "legend-item" }, el("span", { className: "legend-dot", style: { background: "var(--warn)" } }), tr("dailyLegendHeld")),
+            el("span", { className: "legend-item" }, el("span", { className: "legend-dot", style: { background: "var(--accent)" } }), tr("dailyLegendOther"))
+          )
+        : null
     );
 
     const mwTot = (mw.merged || 0) + (mw.held || 0) + (mw.failed || 0);
@@ -3060,6 +4223,218 @@
     );
   }
 
+  /* ---- Global Search Results Dropdown ---- */
+  let searchFlatActions = [];
+  let suppressNextSearchFocus = false;
+
+  function syncSearchClearButton() {
+    const clearBtn = document.getElementById("search-clear-btn");
+    if (!clearBtn) return;
+    clearBtn.hidden = !state.search.trim();
+    clearBtn.setAttribute("aria-label", tr("searchClear"));
+  }
+
+  function closeSearchResults() {
+    state.searchOpen = false;
+    state.searchActiveIdx = -1;
+    searchFlatActions = [];
+    const box = document.getElementById("search-results");
+    const input = document.getElementById("global-search");
+    if (box) {
+      box.hidden = true;
+      clearNode(box);
+    }
+    if (input) {
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function collectGlobalSearchMatches(rawQuery) {
+    const q = String(rawQuery || "").trim().toLowerCase();
+    if (!q) return { issues: [], specs: [], adrs: [], worktrees: [] };
+
+    const issues = (snapshot.tasks || []).filter((t) => {
+      const hay = [`#${t.number}`, t.title, t.boardStatus, t.sprint || "", (t.assignees || []).join(" "), (t.labels || []).map((l) => l.name).join(" "), t.reqDoc ? `${t.reqDoc.id} ${t.reqDoc.path}` : ""].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    const specs = ((snapshot.specs && snapshot.specs.requirements) || []).filter((r) =>
+      `${r.id} ${r.title} ${r.path} ${r.area} ${r.status}`.toLowerCase().includes(q)
+    );
+    const adrs = ((snapshot.specs && snapshot.specs.adrs) || []).filter((a) =>
+      `${a.title} ${a.path} ${a.status}`.toLowerCase().includes(q)
+    );
+    const worktrees = ((snapshot.workspace && snapshot.workspace.worktrees) || []).filter((w) =>
+      `${w.label} ${w.branch || ""} ${w.path} ${w.status} ${w.issueNumber ? `#${w.issueNumber}` : ""}`.toLowerCase().includes(q)
+    );
+    return { issues, specs, adrs, worktrees };
+  }
+
+  function updateSearchActiveOption() {
+    const box = document.getElementById("search-results");
+    const input = document.getElementById("global-search");
+    if (!box) return;
+    const opts = Array.from(box.querySelectorAll('[role="option"]'));
+    opts.forEach((opt, idx) => {
+      const active = idx === state.searchActiveIdx;
+      opt.classList.toggle("is-active", active);
+      opt.setAttribute("aria-selected", active ? "true" : "false");
+      if (active) {
+        opt.scrollIntoView({ block: "nearest" });
+        if (input && opt.id) input.setAttribute("aria-activedescendant", opt.id);
+      }
+    });
+    if (input && (state.searchActiveIdx < 0 || state.searchActiveIdx >= opts.length)) {
+      input.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function renderSearchResults(forceOpen) {
+    const box = document.getElementById("search-results");
+    const input = document.getElementById("global-search");
+    if (!box || !input) return;
+    syncSearchClearButton();
+
+    const q = state.search.trim();
+    if (!q) {
+      closeSearchResults();
+      return;
+    }
+    if (!forceOpen && !state.searchOpen) return;
+
+    state.searchOpen = true;
+    clearNode(box);
+    searchFlatActions = [];
+
+    const matches = collectGlobalSearchMatches(q);
+    const addOption = (idPrefix, contentNodes, onSelect) => {
+      const idx = searchFlatActions.length;
+      const optId = `search-opt-${idPrefix}-${idx}`;
+      searchFlatActions.push(onSelect);
+      return el(
+        "button",
+        {
+          type: "button",
+          id: optId,
+          role: "option",
+          "aria-selected": "false",
+          className: "search-result-item",
+          onMouseEnter: () => {
+            state.searchActiveIdx = idx;
+            updateSearchActiveOption();
+          },
+          onClick: () => {
+            suppressNextSearchFocus = true;
+            closeSearchResults();
+            onSelect();
+          },
+        },
+        ...contentNodes
+      );
+    };
+
+    if (matches.issues.length) {
+      box.appendChild(el("div", { className: "search-group-label" }, el("span", null, tr("searchGroupIssues", { n: matches.issues.length }))));
+      for (const task of matches.issues.slice(0, 6)) {
+        box.appendChild(
+          addOption(
+            "issue",
+            [
+              statusIcon(task.bucket),
+              el("span", { className: "mono", style: { color: "var(--text-muted)", flex: "none" } }, `#${task.number}`),
+              el("div", { className: "search-result-main" }, el("span", { className: "search-result-title" }, task.title), task.sprint ? el("span", { className: "search-result-sub" }, task.sprint) : null),
+              pillForStatus(task.boardStatus, task.completed),
+            ],
+            () => openTaskDetail(task)
+          )
+        );
+      }
+    }
+
+    if (matches.specs.length) {
+      box.appendChild(el("div", { className: "search-group-label" }, el("span", null, tr("searchGroupSpecs", { n: matches.specs.length }))));
+      for (const req of matches.specs.slice(0, 6)) {
+        box.appendChild(
+          addOption(
+            "spec",
+            [
+              el("span", { className: "pill pill-violet" }, req.id),
+              el("div", { className: "search-result-main" }, el("span", { className: "search-result-title" }, req.title), el("span", { className: "search-result-sub mono" }, req.path)),
+              req.status === "completed" ? el("span", { className: "pill pill-ok" }, tr("specsDone")) : req.status === "in_progress" ? el("span", { className: "pill pill-warn" }, tr("inProgress")) : el("span", { className: "pill" }, tr("planned")),
+            ],
+            () => openSpecDetail(req)
+          )
+        );
+      }
+    }
+
+    if (matches.adrs.length) {
+      box.appendChild(el("div", { className: "search-group-label" }, el("span", null, tr("searchGroupAdrs", { n: matches.adrs.length }))));
+      for (const adr of matches.adrs.slice(0, 4)) {
+        box.appendChild(
+          addOption(
+            "adr",
+            [
+              el("span", { className: "pill" }, "ADR"),
+              el("div", { className: "search-result-main" }, el("span", { className: "search-result-title" }, adr.title), el("span", { className: "search-result-sub mono" }, adr.path)),
+              el("span", { className: "pill pill-ok" }, adr.status),
+            ],
+            () => {
+              selectTab("specs", false);
+            }
+          )
+        );
+      }
+    }
+
+    if (matches.worktrees.length) {
+      box.appendChild(el("div", { className: "search-group-label" }, el("span", null, tr("searchGroupWorktrees", { n: matches.worktrees.length }))));
+      for (const wt of matches.worktrees.slice(0, 4)) {
+        box.appendChild(
+          addOption(
+            "wt",
+            [
+              pillForWorktreeStatus(wt.status),
+              el("div", { className: "search-result-main" }, el("span", { className: "search-result-title mono" }, wt.label), el("span", { className: "search-result-sub mono" }, wt.path)),
+            ],
+            () => {
+              selectTab("workspace", false);
+            }
+          )
+        );
+      }
+    }
+
+    if (!searchFlatActions.length) {
+      box.appendChild(el("div", { className: "search-empty" }, tr("searchEmpty")));
+    } else {
+      const jumpButtons = [];
+      if (matches.issues.length) {
+        jumpButtons.push(
+          el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => selectTab("board", false) }, tr("searchJumpBoard", { n: matches.issues.length }))
+        );
+      }
+      if (matches.specs.length || matches.adrs.length) {
+        jumpButtons.push(
+          el("button", { type: "button", className: "btn btn-sm btn-ghost", onClick: () => selectTab("specs", false) }, tr("searchJumpSpecs", { n: matches.specs.length + matches.adrs.length }))
+        );
+      }
+      box.appendChild(
+        el(
+          "div",
+          { className: "search-results-foot" },
+          el("span", null, tr("searchNavHint")),
+          jumpButtons.length ? el("div", { className: "filter-group" }, ...jumpButtons) : null
+        )
+      );
+    }
+
+    state.searchActiveIdx = searchFlatActions.length ? 0 : -1;
+    box.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    updateSearchActiveOption();
+  }
+
   function renderAll() {
     renderChrome();
     renderOverview();
@@ -3068,24 +4443,104 @@
     renderSpecs();
     renderWorkspace();
     renderMetrics();
+    syncSearchClearButton();
+    if (state.searchOpen && state.search.trim()) renderSearchResults(true);
   }
 
   function initControls() {
+    const searchWrap = document.getElementById("search-wrap");
     const searchInput = document.getElementById("global-search");
+    const searchClearBtn = document.getElementById("search-clear-btn");
     if (searchInput) {
-      searchInput.addEventListener("input", (e) => {
-        state.search = e.target.value || "";
+      const applySearch = (openDropdown) => {
+        state.search = searchInput.value || "";
         renderTimeline();
         renderBoard();
         renderSpecs();
+        if (openDropdown && state.search.trim()) renderSearchResults(true);
+        else {
+          syncSearchClearButton();
+          if (!state.search.trim()) closeSearchResults();
+        }
+      };
+      searchInput.addEventListener("input", () => {
+        suppressNextSearchFocus = false;
+        applySearch(true);
+      });
+      searchInput.addEventListener("pointerdown", () => {
+        suppressNextSearchFocus = false;
+      });
+      searchInput.addEventListener("focus", () => {
+        if (suppressNextSearchFocus) {
+          suppressNextSearchFocus = false;
+          return;
+        }
+        if (state.search.trim()) renderSearchResults(true);
+      });
+      searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" && state.search.trim()) {
+          e.preventDefault();
+          if (!state.searchOpen) renderSearchResults(true);
+          else if (searchFlatActions.length) {
+            state.searchActiveIdx = (state.searchActiveIdx + 1) % searchFlatActions.length;
+            updateSearchActiveOption();
+          }
+          return;
+        }
+        if (e.key === "ArrowUp" && state.search.trim()) {
+          e.preventDefault();
+          if (!state.searchOpen) renderSearchResults(true);
+          else if (searchFlatActions.length) {
+            state.searchActiveIdx = (state.searchActiveIdx - 1 + searchFlatActions.length) % searchFlatActions.length;
+            updateSearchActiveOption();
+          }
+          return;
+        }
+        if (e.key === "Enter" && state.search.trim()) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!state.searchOpen) renderSearchResults(true);
+          if (searchFlatActions.length) {
+            const idx = state.searchActiveIdx >= 0 ? state.searchActiveIdx : 0;
+            const action = searchFlatActions[idx];
+            suppressNextSearchFocus = true;
+            closeSearchResults();
+            if (action) setTimeout(action, 0);
+          }
+          return;
+        }
+        if (e.key === "Escape") {
+          if (state.searchOpen) {
+            e.preventDefault();
+            closeSearchResults();
+          } else if (state.search) {
+            e.preventDefault();
+            searchInput.value = "";
+            applySearch(false);
+          }
+        }
+      });
+      if (searchClearBtn) {
+        searchClearBtn.addEventListener("click", () => {
+          searchInput.value = "";
+          applySearch(false);
+          searchInput.focus();
+        });
+      }
+      document.addEventListener("pointerdown", (e) => {
+        if (state.searchOpen && searchWrap && !searchWrap.contains(e.target)) {
+          closeSearchResults();
+        }
       });
       document.addEventListener("keydown", (e) => {
         const isMetaK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
         const isSlash = e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "");
         if ((isMetaK || isSlash) && !document.querySelector("dialog[open]")) {
           e.preventDefault();
+          suppressNextSearchFocus = false;
           searchInput.focus();
           searchInput.select();
+          if (state.search.trim()) renderSearchResults(true);
         }
       });
     }

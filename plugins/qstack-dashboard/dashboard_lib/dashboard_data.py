@@ -10,6 +10,7 @@ import datetime
 import json
 import os
 import re
+import secrets
 
 from lib.adapters import parse_frontmatter
 from lib.autopilot import _list_runs, resolve_autopilot_dir
@@ -19,7 +20,7 @@ from lib.board import (
     resolve_repo_slug,
     sprint_name,
 )
-from lib.common import git, on_path, read_json, run_cmd, utc_now_iso
+from lib.common import git, on_path, read_json, run_cmd, utc_now_iso, write_atomic
 from lib.events import _read_events, compute_stats, parse_iso_utc, resolve_event_log_path
 from lib.evidence import check_evidence, read_evidence_records
 from lib.task import (
@@ -31,13 +32,34 @@ from lib.task import (
 from lib.trail import audit_trail, read_trail_rows
 from lib.worktree import parse_worktree_list_porcelain, scan_worktrees
 
-CHECKBOX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+(.*)$")
+CHECKBOX_RE = re.compile(r"^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+)(.*)$")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 REQ_ID_RE = re.compile(r"\b((?:REQ|BUG|SPEC|RFC|EPIC)-\d+[A-Za-z0-9_-]*)\b")
+REQ_ISSUE_NUM_RE = re.compile(r"^(?:REQ|BUG)-(\d+)$", re.I)
+AC_HEADING_RE = re.compile(r"^#{3,4}\s+((?:(?:REQ|BUG|SPEC)-\d+\s+)?AC-\d+[A-Za-z0-9_-]*)(?:\s*[—–:\-]\s*(.*))?$", re.I)
 ISSUE_REF_RE = re.compile(r"#(\d+)\b")
 LINK_TARGET_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)|`([^`\s]+\.md)`")
 DONE_STATUS_NAMES = {"done", "completed", "closed", "shipped", "released", "merged"}
 IN_PROGRESS_STATUS_NAMES = {"in progress", "in review", "review", "active", "doing", "wip", "verifying"}
+ARCHIVED_STATUS_KEYWORDS = ("legacy", "abandoned", "superseded", "deprecated", "withdrawn", "obsolete", "not planned")
+VERIFY_PENDING_LABEL_RE = re.compile(
+    r"(?:verify[-_ ]?later|verify[-_ ]?pending|needs[-_ ]?verif|pending[-_ ]?verif|awaiting[-_ ]?verif|\buat\b|acceptance[-_ ]?pending)",
+    re.I,
+)
+NEEDS_HUMAN_LABEL_RE = re.compile(r"(?:ready[-_ ]?for[-_ ]?human|needs[-_ ]?human|needs[-_ ]?triage|\bblocked\b)", re.I)
+AC_SECTION_HEADINGS = {
+    "acceptance criteria",
+    "cross-child acceptance criteria",
+    "verification",
+    "verification checklist",
+    "acceptance checklist",
+}
+NON_AC_SECTION_HEADINGS = {
+    "affected components",
+    "out of scope",
+    "non-goals",
+    "compatibility",
+}
 WAYFINDER_TYPES = ("research", "prototype", "grilling", "task")
 
 
@@ -47,38 +69,114 @@ def _safe_pct(done, total):
     return round((done / total) * 100)
 
 
-def _strip_code_fences(text):
-    """Yield non-fenced lines from markdown text."""
+def _iter_non_fenced_lines(text):
+    """Yield `(line_no_1based, line_text)` for lines outside fenced code blocks."""
     in_fence = False
-    for line in str(text or "").replace("\r", "").split("\n"):
+    for idx, line in enumerate(str(text or "").replace("\r", "").split("\n"), start=1):
         if FENCE_RE.match(line):
             in_fence = not in_fence
             continue
         if not in_fence:
-            yield line
+            yield idx, line
+
+
+def _strip_code_fences(text):
+    """Yield non-fenced lines from markdown text."""
+    for _idx, line in _iter_non_fenced_lines(text):
+        yield line
 
 
 def parse_markdown_checkboxes(text, max_items=80):
-    """Extract markdown checkboxes outside fenced code blocks."""
+    """Extract markdown checkboxes outside fenced code blocks with 1-based line numbers."""
     total = 0
     completed = 0
     items = []
-    for line in _strip_code_fences(text):
+    for line_no, line in _iter_non_fenced_lines(text):
         m = CHECKBOX_RE.match(line)
         if not m:
             continue
-        checked = m.group(1).lower() == "x"
-        label = m.group(2).strip()
+        checked = m.group(2).lower() == "x"
+        label = m.group(4).strip()
         total += 1
         if checked:
             completed += 1
         if len(items) < max_items:
-            items.append({"checked": checked, "text": label})
+            items.append({"checked": checked, "text": label, "line": line_no})
     return {
         "total": total,
         "completed": completed,
         "pct": _safe_pct(completed, total),
         "items": items,
+    }
+
+
+def parse_spec_acceptance_criteria(text, max_items=80):
+    """Extract acceptance criteria from a requirement doc without counting Affected Components checkboxes.
+
+    Prefers `- [ ]` / `- [x]` checkboxes inside `## Acceptance Criteria` (and related verification
+    sections). Also extracts `### AC-nn` Given/When/Then headings when specs define criteria as
+    subheadings rather than checkboxes. Falls back to document checkboxes outside non-AC sections
+    (`## Affected Components`, `## Out of Scope`) for compact specs that omit an AC heading.
+    """
+    ac_section_cbs = []
+    ac_headings = []
+    fallback_cbs = []
+    current_h2 = ""
+    in_ac_section = False
+    in_non_ac_section = False
+
+    for line_no, line in _iter_non_fenced_lines(text):
+        hm = re.match(r"^(#{2,4})[ \t]+(.*)$", line.strip())
+        if hm:
+            lvl = len(hm.group(1))
+            heading_text = hm.group(2).strip()
+            heading_norm = heading_text.lower()
+            if lvl == 2:
+                current_h2 = heading_norm
+                in_ac_section = heading_norm in AC_SECTION_HEADINGS or "acceptance criteria" in heading_norm
+                in_non_ac_section = heading_norm in NON_AC_SECTION_HEADINGS
+                continue
+            if in_ac_section:
+                acm = AC_HEADING_RE.match(line.strip())
+                if acm:
+                    ac_headings.append({
+                        "id": acm.group(1).strip(),
+                        "title": (acm.group(2) or "").strip() or acm.group(1).strip(),
+                        "line": line_no,
+                    })
+                continue
+
+        cm = CHECKBOX_RE.match(line)
+        if not cm:
+            continue
+        checked = cm.group(2).lower() == "x"
+        label = cm.group(4).strip()
+        entry = {"checked": checked, "text": label, "line": line_no, "section": current_h2 or None}
+        if in_ac_section:
+            ac_section_cbs.append(entry)
+        elif not in_non_ac_section:
+            fallback_cbs.append(entry)
+
+    if ac_section_cbs:
+        chosen = ac_section_cbs
+        ac_format = "checkboxes"
+    elif ac_headings:
+        chosen = []
+        ac_format = "headings"
+    else:
+        chosen = fallback_cbs
+        ac_format = "checkboxes" if chosen else "none"
+
+    total = len(chosen)
+    completed = sum(1 for item in chosen if item["checked"])
+    return {
+        "total": total,
+        "completed": completed,
+        "pct": _safe_pct(completed, total),
+        "items": chosen[:max_items],
+        "format": ac_format,
+        "headingsCount": len(ac_headings),
+        "headings": ac_headings[:max_items],
     }
 
 
@@ -540,23 +638,70 @@ def collect_github(cfg, offline=False, project_override=None, warnings=None):
     }
 
 
-def _scan_markdown_files(root_dir, base_checkout):
+def _scan_markdown_files(root_dir, base_checkout, skip_dirs=None, skip_files=None):
     """Return sorted relative paths of markdown docs (skipping README/templates/hidden)."""
     if not root_dir or not os.path.isdir(root_dir):
         return []
+    skip_d = {d.lower() for d in (skip_dirs or ())}
+    skip_f = {f.lower() for f in (skip_files or ())}
     found = []
     for cur_root, dirnames, filenames in os.walk(root_dir):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not d.startswith("_"))
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not d.startswith(".") and not d.startswith("_") and d.lower() not in skip_d
+        )
         for fname in sorted(filenames):
-            if not fname.lower().endswith(".md"):
+            low_name = fname.lower()
+            if not low_name.endswith(".md"):
                 continue
-            if fname.lower() == "readme.md" or fname.startswith("_") or fname.startswith("."):
+            if low_name == "readme.md" or low_name in skip_f or fname.startswith("_") or fname.startswith("."):
                 continue
             full = os.path.join(cur_root, fname)
             if os.path.islink(full):
                 continue
             found.append((full, os.path.relpath(full, base_checkout).replace(os.sep, "/")))
     return found
+
+
+def _parse_requirements_index(req_dir, checkout_root):
+    """Parse optional `<requirementDir>/index.md` delivery-state table if present."""
+    by_path = {}
+    by_id = {}
+    if not req_dir:
+        return by_path, by_id
+    idx_file = os.path.join(req_dir, "index.md")
+    if not os.path.isfile(idx_file) or os.path.islink(idx_file):
+        return by_path, by_id
+    try:
+        with open(idx_file, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return by_path, by_id
+
+    for line in _strip_code_fences(text):
+        stripped = line.strip()
+        if not stripped.startswith("|") or stripped.startswith("|---") or stripped.startswith("| ---"):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        lm = re.search(r"\[([^\]]+)\]\(([^)\s]+)\)", cells[0])
+        if not lm:
+            continue
+        req_id = lm.group(1).strip()
+        rel_link = lm.group(2).strip().split("#", 1)[0]
+        state_val = cells[3].strip()
+        if not state_val or state_val.lower() in ("status", "state", "delivery"):
+            continue
+        release_val = cells[4].strip() if len(cells) >= 5 else ""
+        if release_val in ("—", "-", "–", ""):
+            release_val = None
+        entry = {"computedState": state_val, "release": release_val}
+        resolved = os.path.normpath(os.path.join(req_dir, rel_link))
+        rel_repo = os.path.relpath(resolved, checkout_root).replace(os.sep, "/")
+        by_path[rel_repo] = entry
+        by_id[req_id.upper()] = entry
+    return by_path, by_id
 
 
 def _resolve_design_link(raw_line, doc_dir, checkout_root):
@@ -605,10 +750,11 @@ def collect_specs(cfg):
 
     req_dir_rel = large.get("requirementDir")
     req_dir = os.path.join(root, req_dir_rel) if req_dir_rel else None
+    index_by_path, index_by_id = _parse_requirements_index(req_dir, root)
     requirements = []
     linked_design_paths = set()
 
-    for full, rel in _scan_markdown_files(req_dir, root):
+    for full, rel in _scan_markdown_files(req_dir, root, skip_dirs=("evidence",), skip_files=("index.md",)):
         try:
             with open(full, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
@@ -624,6 +770,7 @@ def collect_specs(cfg):
         issue_num = None
         design_info = None
         explicit_status = fm.get("status") or None
+        priority = fm.get("priority") or None
 
         if fm.get("issue") and str(fm["issue"]).lstrip("#").isdigit():
             issue_num = int(str(fm["issue"]).lstrip("#"))
@@ -639,7 +786,17 @@ def collect_specs(cfg):
             if not explicit_status:
                 sm = re.match(r"^\*\*Status:\*\*\s*(.+)$", stripped, re.I)
                 if sm:
-                    explicit_status = sm.group(1).strip()
+                    raw_status_line = sm.group(1).strip()
+                    # Split metadata fields joined by `·` or `|` on the same header line.
+                    first_seg = re.split(r"\s*[·|]\s*", raw_status_line, maxsplit=1)[0].strip()
+                    explicit_status = first_seg.strip("* ") or raw_status_line
+                    pm = re.search(r"\*\*Priority:\*\*\s*(P[0-4]|high|medium|low)\b", raw_status_line, re.I)
+                    if pm and not priority:
+                        priority = pm.group(1).upper()
+            if not priority:
+                pm2 = re.match(r"^\*\*Priority:\*\*\s*(P[0-4]|high|medium|low)\b", stripped, re.I)
+                if pm2:
+                    priority = pm2.group(1).upper()
             if design_info is None and design_prefix and stripped.startswith(design_prefix):
                 design_info = _resolve_design_link(stripped[len(design_prefix):], os.path.dirname(full), root)
                 if design_info and design_info.get("exists") and not design_info.get("external"):
@@ -650,14 +807,51 @@ def collect_specs(cfg):
         id_match = REQ_ID_RE.search(title) or REQ_ID_RE.search(str(fm.get("id") or ""))
         req_id = id_match.group(1) if id_match else (fm.get("id") or os.path.splitext(os.path.basename(full))[0])
 
+        # Issue-numbered requirement documents (e.g. REQ-3798, BUG-3911) imply issue #N when no explicit Issue line is given.
+        if issue_num is None:
+            rm_num = REQ_ISSUE_NUM_RE.match(req_id)
+            if rm_num:
+                cand_num = int(rm_num.group(1))
+                if cand_num >= 1000:
+                    issue_num = cand_num
+
         rel_under_req = os.path.relpath(full, req_dir).replace(os.sep, "/")
         area = rel_under_req.split("/", 1)[0] if "/" in rel_under_req else "general"
-        cbs = parse_markdown_checkboxes(text)
+        cbs = parse_spec_acceptance_criteria(text)
 
-        # Initial status before cross-linking with GitHub issues.
+        idx_meta = index_by_path.get(rel) or index_by_id.get(req_id.upper()) or {}
+        computed_state = idx_meta.get("computedState")
+        release_tag = idx_meta.get("release")
+
+        # Derive lifecycle status before cross-linking with live GitHub issues.
         st_lower = str(explicit_status or "").lower()
-        if any(k in st_lower for k in ("done", "complete", "shipped", "merged", "delivered", "closed")):
+        comp_lower = str(computed_state or "").lower()
+        archive_reason = None
+        verify_pending = False
+
+        if any(k in st_lower for k in ARCHIVED_STATUS_KEYWORDS) or any(k in comp_lower for k in ("legacy", "abandoned", "superseded", "not planned")):
+            derived_status = "archived"
+            if "abandoned" in st_lower or "not planned" in comp_lower:
+                archive_reason = "Abandoned"
+            elif "superseded" in st_lower or "superseded" in comp_lower:
+                archive_reason = "Superseded"
+            elif "legacy" in st_lower or "legacy" in comp_lower:
+                archive_reason = "Legacy"
+            else:
+                archive_reason = explicit_status or "Archived"
+        elif "verify pending" in comp_lower or "verify-later" in comp_lower or "verify pending" in st_lower:
+            derived_status = "verify_pending"
+            verify_pending = True
+        elif "partly shipped" in comp_lower:
+            derived_status = "in_progress"
+        elif any(k in comp_lower for k in ("shipped", "merged", "done", "complete", "released")):
             derived_status = "completed"
+        elif any(k in st_lower for k in ("done", "complete", "shipped", "merged", "delivered", "closed", "released")):
+            derived_status = "completed"
+        elif "in progress" in comp_lower or "in review" in comp_lower:
+            derived_status = "in_progress"
+        elif "planned" in comp_lower:
+            derived_status = "planned"
         elif cbs["total"] > 0 and cbs["completed"] == cbs["total"]:
             derived_status = "completed"
         elif any(k in st_lower for k in ("progress", "active", "review", "implement", "wip")) or cbs["completed"] > 0:
@@ -671,8 +865,14 @@ def collect_specs(cfg):
             "path": rel,
             "area": area,
             "issue": issue_num,
+            "priority": priority,
             "explicitStatus": explicit_status,
+            "computedState": computed_state,
+            "release": release_tag,
             "status": derived_status,
+            "archiveReason": archive_reason,
+            "verifyPending": verify_pending,
+            "pendingFollowups": [],
             "lines": line_count,
             "maxLines": max_req_lines,
             "overMaxLines": line_count > max_req_lines,
@@ -813,7 +1013,7 @@ def collect_roadmap(cfg, warnings=None):
                 text = fh.read()
             current_name = "General"
             current_items = []
-            for line in _strip_code_fences(text):
+            for line_no, line in _iter_non_fenced_lines(text):
                 hm = re.match(r"^#{2,3}\s+(.+)$", line.strip())
                 if hm:
                     if current_items:
@@ -830,13 +1030,14 @@ def collect_roadmap(cfg, warnings=None):
                     continue
                 cm = CHECKBOX_RE.match(line)
                 if cm:
-                    checked = cm.group(1).lower() == "x"
-                    label = cm.group(2).strip()
+                    checked = cm.group(2).lower() == "x"
+                    label = cm.group(4).strip()
                     issue_m = ISSUE_REF_RE.search(label)
                     tag_m = re.search(r"\[(P[0-3]|high|medium|low|milestone)\]", label, re.I)
                     current_items.append({
                         "title": label,
                         "done": checked,
+                        "line": line_no,
                         "owner": None,
                         "due": None,
                         "issue": int(issue_m.group(1)) if issue_m else None,
@@ -859,10 +1060,215 @@ def collect_roadmap(cfg, warnings=None):
     return {
         "configured": True,
         "file": rel,
+        "editable": not full.lower().endswith(".json"),
         "phases": phases,
         "total": total,
         "completed": completed,
         "pct": _safe_pct(completed, total),
+    }
+
+
+def resolve_local_todos_path(cfg):
+    """Return `(abs_path, rel_path)` for the gitignored project-local todos store."""
+    base_root = cfg.main_checkout or cfg.checkout or cfg.cwd
+    work_dir_rel = str((cfg.data.get("task") or {}).get("workDir") or ".work").strip() or ".work"
+    if os.path.isabs(work_dir_rel):
+        raise ValueError("task.workDir must be a relative path inside the repository")
+    dest = os.path.normpath(os.path.join(base_root, work_dir_rel, "dashboard-todos.json"))
+    real_root = os.path.realpath(base_root)
+    real_parent = os.path.realpath(os.path.dirname(dest))
+    if not (real_parent == real_root or real_parent.startswith(real_root + os.sep)):
+        raise ValueError("dashboard todos path escapes repository root")
+    if os.path.islink(dest):
+        raise ValueError("refusing to read/write symlink todos file")
+    rel = os.path.relpath(dest, base_root).replace(os.sep, "/")
+    return dest, rel
+
+
+def collect_local_todos(cfg):
+    """Read project-local todos stored under `<workDir>/dashboard-todos.json`."""
+    try:
+        path, rel = resolve_local_todos_path(cfg)
+    except ValueError:
+        return {"file": None, "items": [], "total": 0, "completed": 0, "open": 0}
+    raw_items = []
+    if os.path.isfile(path):
+        try:
+            data = read_json(path)
+            if isinstance(data, dict) and isinstance(data.get("items"), list):
+                raw_items = data["items"]
+        except (OSError, ValueError):
+            raw_items = []
+    items = []
+    for it in raw_items:
+        if not isinstance(it, dict) or not str(it.get("text") or "").strip():
+            continue
+        items.append({
+            "id": str(it.get("id") or f"todo-{secrets.token_hex(4)}"),
+            "text": str(it["text"]).strip()[:400],
+            "done": bool(it.get("done")),
+            "ref": (str(it.get("ref") or "").strip()[:60] or None),
+            "priority": (str(it.get("priority") or "").strip().upper()[:12] or None),
+            "category": (str(it.get("category") or "todo").strip().lower()[:24] or "todo"),
+            "createdAt": str(it.get("createdAt") or ""),
+            "updatedAt": str(it.get("updatedAt") or ""),
+        })
+    completed = sum(1 for x in items if x["done"])
+    return {
+        "file": rel,
+        "items": items,
+        "total": len(items),
+        "completed": completed,
+        "open": len(items) - completed,
+    }
+
+
+def mutate_local_todo(cfg, action, payload=None):
+    """Add, toggle, update, or delete an item in `<workDir>/dashboard-todos.json`."""
+    payload = payload if isinstance(payload, dict) else {}
+    path, rel = resolve_local_todos_path(cfg)
+    cur = collect_local_todos(cfg)
+    items = list(cur["items"])
+    now = utc_now_iso()
+    changed_item = None
+
+    if action == "add":
+        text = str(payload.get("text") or "").strip()
+        if not text:
+            raise ValueError("todo text cannot be empty")
+        if len(text) > 400:
+            text = text[:400]
+        ref = str(payload.get("ref") or "").strip()[:60] or None
+        priority = str(payload.get("priority") or "").strip().upper()[:12] or None
+        if priority and priority not in ("P0", "P1", "P2", "P3"):
+            priority = None
+        category = str(payload.get("category") or "todo").strip().lower()[:24] or "todo"
+        if category not in ("todo", "verify", "followup"):
+            category = "todo"
+        changed_item = {
+            "id": f"todo-{secrets.token_hex(5)}",
+            "text": text,
+            "done": False,
+            "ref": ref,
+            "priority": priority,
+            "category": category,
+            "createdAt": now,
+            "updatedAt": now,
+        }
+        items.insert(0, changed_item)
+    elif action == "toggle":
+        tid = str(payload.get("id") or "").strip()
+        target = next((x for x in items if x["id"] == tid), None)
+        if target is None:
+            raise KeyError(f"todo not found: {tid}")
+        target["done"] = bool(payload["done"]) if "done" in payload else (not target["done"])
+        target["updatedAt"] = now
+        changed_item = target
+    elif action == "delete":
+        tid = str(payload.get("id") or "").strip()
+        before = len(items)
+        items = [x for x in items if x["id"] != tid]
+        if len(items) == before:
+            raise KeyError(f"todo not found: {tid}")
+    else:
+        raise ValueError(f"unsupported todo action: {action!r}")
+
+    write_atomic(path, json.dumps({"version": 1, "items": items}, indent=2, ensure_ascii=False) + "\n")
+    completed = sum(1 for x in items if x["done"])
+    return changed_item, {
+        "file": rel,
+        "items": items,
+        "total": len(items),
+        "completed": completed,
+        "open": len(items) - completed,
+    }
+
+
+def toggle_local_markdown_checkbox(cfg, rel_path, line_no, expected_text, checked):
+    """Safely toggle a `- [ ]` / `- [x]` checkbox inside configured local spec or roadmap markdown."""
+    if not isinstance(rel_path, str) or not rel_path.strip():
+        raise ValueError("path is required")
+    rel_clean = rel_path.strip().replace("\\", "/")
+    if os.path.isabs(rel_clean) or not rel_clean.lower().endswith(".md"):
+        raise ValueError("path must be a relative .md file inside the repository")
+
+    root = cfg.checkout or cfg.main_checkout or cfg.cwd
+    if not root:
+        raise ValueError("repository checkout root unavailable")
+    real_root = os.path.realpath(root)
+    abs_path = os.path.normpath(os.path.join(root, rel_clean))
+    if os.path.islink(abs_path) or not os.path.isfile(abs_path):
+        raise ValueError(f"target markdown file not found or is symlink: {rel_clean}")
+    real_target = os.path.realpath(abs_path)
+    if not (real_target == real_root or real_target.startswith(real_root + os.sep)):
+        raise ValueError("target file escapes repository root")
+
+    # Confine strictly to configured spec.large.requirementDir or dashboard.roadmapFile.
+    allowed = False
+    req_dir_rel = ((cfg.data.get("spec") or {}).get("large") or {}).get("requirementDir")
+    if req_dir_rel:
+        real_req_dir = os.path.realpath(os.path.join(root, req_dir_rel))
+        if real_target.startswith(real_req_dir + os.sep):
+            allowed = True
+    rm_rel = (cfg.data.get("dashboard") or {}).get("roadmapFile")
+    if rm_rel and not os.path.isabs(rm_rel):
+        real_rm = os.path.realpath(os.path.join(root, rm_rel))
+        if real_target == real_rm:
+            allowed = True
+    if not allowed:
+        raise PermissionError("checkbox editing is restricted to configured requirementDir or roadmapFile")
+
+    with open(abs_path, encoding="utf-8", errors="replace") as fh:
+        raw_text = fh.read()
+
+    has_crlf = "\r\n" in raw_text
+    ends_nl = raw_text.endswith("\n")
+    lines = raw_text.replace("\r\n", "\n").split("\n")
+    if ends_nl and lines and lines[-1] == "":
+        lines = lines[:-1]
+
+    # Collect non-fenced checkbox lines so code fences are never edited.
+    cb_lines = {}
+    in_fence = False
+    for idx, ln in enumerate(lines, start=1):
+        if FENCE_RE.match(ln):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = CHECKBOX_RE.match(ln)
+        if m:
+            cb_lines[idx] = m
+
+    want_text = str(expected_text or "").strip()
+    target_idx = None
+    try:
+        req_line = int(line_no) if line_no is not None else None
+    except (TypeError, ValueError):
+        req_line = None
+
+    if req_line in cb_lines:
+        m = cb_lines[req_line]
+        if not want_text or m.group(4).strip() == want_text:
+            target_idx = req_line
+    if target_idx is None and want_text:
+        matches = [idx for idx, m in cb_lines.items() if m.group(4).strip() == want_text]
+        if len(matches) == 1:
+            target_idx = matches[0]
+    if target_idx is None:
+        raise LookupError("checkbox line moved or no longer matches expected text")
+
+    m = cb_lines[target_idx]
+    mark = "x" if bool(checked) else " "
+    lines[target_idx - 1] = f"{m.group(1)}{mark}{m.group(3)}{m.group(4)}"
+    sep = "\r\n" if has_crlf else "\n"
+    new_text = sep.join(lines) + (sep if ends_nl else "")
+    write_atomic(abs_path, new_text)
+    return {
+        "path": os.path.relpath(abs_path, root).replace(os.sep, "/"),
+        "line": target_idx,
+        "checked": bool(checked),
+        "text": m.group(4).strip(),
     }
 
 
@@ -1287,7 +1693,9 @@ def _build_gantt(tasks, specs_data, roadmap_data, win_start, win_end, today):
             "url": t.get("url"),
         })
 
-    for req in (specs_data.get("requirements") or [])[:16]:
+    for req in (specs_data.get("requirements") or []):
+        if req.get("status") == "archived":
+            continue
         if req.get("linkedIssue"):
             continue  # Already represented as a linked task with richer timeline
         upd = _parse_iso_date(req.get("updatedAt")) or today
@@ -1297,21 +1705,27 @@ def _build_gantt(tasks, specs_data, roadmap_data, win_start, win_end, today):
             end_d = start_d + datetime.timedelta(days=2)
         pct = req["acceptanceCriteria"]["pct"]
         if pct is None:
-            pct = 100 if req["status"] == "completed" else (45 if req["status"] == "in_progress" else 10)
+            pct = 100 if req["status"] == "completed" else (85 if req["status"] == "verify_pending" else (45 if req["status"] == "in_progress" else 10))
         raw_entries.append({
             "kind": "spec",
             "id": req["id"],
             "issueNumber": req.get("issue"),
             "title": req["title"],
             "group": req.get("area") or "spec",
-            "status": "Done" if req["status"] == "completed" else ("In Progress" if req["status"] == "in_progress" else "Planned"),
-            "bucket": "completed" if req["status"] == "completed" else ("in_progress" if req["status"] == "in_progress" else "todo"),
+            "status": (
+                "Done" if req["status"] == "completed"
+                else "Verify Pending" if req["status"] == "verify_pending"
+                else ("In Progress" if req["status"] == "in_progress" else "Planned")
+            ),
+            "bucket": "completed" if req["status"] == "completed" else ("in_progress" if req["status"] in ("in_progress", "verify_pending") else "todo"),
             "startDate": start_d,
             "endDate": end_d,
             "progressPct": pct,
             "assignees": [],
             "url": None,
         })
+        if len([e for e in raw_entries if e["kind"] == "spec"]) >= 16:
+            break
 
     phases = (roadmap_data.get("phases") or [])[:10]
     if phases:
@@ -1563,22 +1977,33 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
     gantt = _build_gantt(tasks, specs_data, roadmap_data, win_start, win_end, today)
     velocity, heatmap = _build_velocity_and_heatmap(cfg, tasks, prs, today)
 
-    # Status Donut slices.
+    # Status Donut slices (assign distinct semantic tones so Todo vs off-board/custom statuses never collide).
     t_total = len(tasks)
     status_donut = []
+    used_tones = set()
+    off_board_names = {"not on the board", "unassigned", "none", "no status", "backlog", "triage"}
+    fallback_tone_order = ("info", "muted", "violet", "accent", "warn", "ok", "danger")
     for st in seen_statuses:
         cnt = status_counts.get(st, 0)
         if cnt <= 0:
             continue
-        low = st.lower()
+        low = st.strip().lower()
         if low in DONE_STATUS_NAMES:
             tone = "ok"
         elif low in IN_PROGRESS_STATUS_NAMES or "progress" in low or "review" in low:
             tone = "warn"
         elif "block" in low or "fail" in low:
             tone = "danger"
+        elif low in off_board_names or "not on" in low:
+            tone = "muted"
         else:
             tone = "info"
+        if tone in used_tones:
+            for cand in fallback_tone_order:
+                if cand not in used_tones:
+                    tone = cand
+                    break
+        used_tones.add(tone)
         status_donut.append({
             "name": st,
             "count": cnt,
@@ -1593,8 +2018,9 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
         if rm_rem:
             status_donut.append({"name": "Remaining (Roadmap)", "count": rm_rem, "pct": _safe_pct(rm_rem, roadmap_data["total"]) or 0, "tone": "info"})
 
-    # Delivery Pipeline Funnel.
-    req_total = len(specs_data.get("requirements") or [])
+    # Delivery Pipeline Funnel (count active non-archived specs).
+    active_reqs = [r for r in (specs_data.get("requirements") or []) if r.get("status") != "archived"]
+    req_total = len(active_reqs)
     rm_total = roadmap_data.get("total") or 0
     planned_pool = max(t_total, req_total + rm_total, 1)
     in_prog_cnt = sum(1 for t in tasks if t["bucket"] == "in_progress")
@@ -1602,7 +2028,7 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
     open_pr_cnt = sum(1 for p in prs if p["state"] == "OPEN")
     merged_pr_cnt = sum(1 for p in prs if p["state"] == "MERGED")
     funnel_stages = [
-        {"stage": "Planned Scope", "count": max(t_total, req_total + rm_total), "tone": "violet", "hint": f"{t_total} tasks · {req_total} specs · {rm_total} roadmap"},
+        {"stage": "Planned Scope", "count": max(t_total, req_total + rm_total), "tone": "violet", "hint": f"{t_total} tasks · {req_total} active specs · {rm_total} roadmap"},
         {"stage": "In Execution", "count": in_prog_cnt + done_cnt, "tone": "info", "hint": f"{in_prog_cnt} in progress · {done_cnt} done"},
         {"stage": "PRs & Review", "count": open_pr_cnt + merged_pr_cnt, "tone": "warn", "hint": f"{open_pr_cnt} open · {merged_pr_cnt} merged"},
         {"stage": "Delivered", "count": done_cnt if t_total > 0 else (roadmap_data.get("completed") or 0), "tone": "ok", "hint": f"{(_safe_pct(done_cnt, t_total) or 0) if t_total else (roadmap_data.get('pct') or 0)}% completion rate"},
@@ -1645,15 +2071,17 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
     for row in by_label:
         row["completionPct"] = _safe_pct(row["completed"], row["total"]) or 0
 
-    # Breakdown by spec area (or roadmap phase if no specs).
+    # Breakdown by spec area (active non-archived specs, or roadmap phases if no specs).
     area_map = {}
     for req in (specs_data.get("requirements") or []):
+        if req.get("status") == "archived":
+            continue
         area = req.get("area") or "general"
         a = area_map.setdefault(area, {"name": area, "total": 0, "completed": 0, "inProgress": 0, "planned": 0})
         a["total"] += 1
         if req["status"] == "completed":
             a["completed"] += 1
-        elif req["status"] == "in_progress":
+        elif req["status"] in ("in_progress", "verify_pending"):
             a["inProgress"] += 1
         else:
             a["planned"] += 1
@@ -1685,12 +2113,19 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
     }
 
 
-def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project_override=None):
+def collect_project_snapshot(
+    cfg,
+    offline=False,
+    fetch=False,
+    days=None,
+    project_override=None,
+    cached_gh_data=None,
+    gh_out=None,
+):
     """Collect the complete, project-scoped progress snapshot for `qstack dashboard`."""
     warnings = list(cfg.warnings)
     dash_cfg = cfg.data.get("dashboard") or {}
     board_cfg = cfg.data.get("board") or {}
-    repo_cfg = cfg.data.get("repo") or {}
     stats_days = int(days if days is not None else (dash_cfg.get("statsDays") or 30))
 
     sprint_cfg = board_cfg.get("sprint")
@@ -1701,14 +2136,61 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
         except (KeyError, ValueError, IndexError) as err:
             warnings.append(f"board.sprint formatting failed: {err}")
 
-    gh_data = collect_github(cfg, offline=offline, project_override=project_override, warnings=warnings)
+    if cached_gh_data is not None:
+        gh_data = cached_gh_data
+    else:
+        gh_data = collect_github(cfg, offline=offline, project_override=project_override, warnings=warnings)
+    if isinstance(gh_out, dict):
+        gh_out["data"] = gh_data
     specs_data = collect_specs(cfg)
     roadmap_data = collect_roadmap(cfg, warnings=warnings)
+    todos_data = collect_local_todos(cfg)
     worktrees = _collect_worktrees(cfg, fetch=fetch, warnings=warnings)
     work_folders = _collect_work_folders(cfg)
     autopilot_runs, standalone_trails = _collect_autopilot_and_trails(cfg, work_folders)
     evidence_data = _collect_evidence(cfg)
     metrics_data = collect_metrics(cfg, days=stats_days)
+
+    return _assemble_project_snapshot(
+        cfg,
+        gh_data=gh_data,
+        specs_data=specs_data,
+        roadmap_data=roadmap_data,
+        todos_data=todos_data,
+        worktrees=worktrees,
+        work_folders=work_folders,
+        autopilot_runs=autopilot_runs,
+        standalone_trails=standalone_trails,
+        evidence_data=evidence_data,
+        metrics_data=metrics_data,
+        sprint_cfg=sprint_cfg,
+        current_sprint=current_sprint,
+        offline=offline,
+        warnings=warnings,
+    )
+
+
+def _assemble_project_snapshot(
+    cfg,
+    *,
+    gh_data,
+    specs_data,
+    roadmap_data,
+    todos_data,
+    worktrees,
+    work_folders,
+    autopilot_runs,
+    standalone_trails,
+    evidence_data,
+    metrics_data,
+    sprint_cfg,
+    current_sprint,
+    offline,
+    warnings,
+):
+    dash_cfg = cfg.data.get("dashboard") or {}
+    board_cfg = cfg.data.get("board") or {}
+    repo_cfg = cfg.data.get("repo") or {}
 
     # Index local artifacts for cross-linking.
     wt_by_issue = {}
@@ -1717,7 +2199,9 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
         if inum and inum not in wt_by_issue:
             wt_by_issue[inum] = wt
     req_by_issue = {}
+    req_by_id = {}
     for req in specs_data["requirements"]:
+        req_by_id[str(req["id"]).upper()] = req
         if req.get("issue") and req["issue"] not in req_by_issue:
             req_by_issue[req["issue"]] = req
 
@@ -1751,10 +2235,20 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
         wf = work_folders.get(num)
         wt = wt_by_issue.get(num)
         req_doc = req_by_issue.get(num)
+        if req_doc is None:
+            # Also match `REQ-<num>` / `BUG-<num>` for issue numbers below 1000.
+            req_doc = req_by_id.get(f"REQ-{num}") or req_by_id.get(f"BUG-{num}")
+            if req_doc is not None and req_doc.get("issue") is None:
+                req_doc["issue"] = num
 
         # If linked requirement doc has checkboxes and issue body has none, surface spec ACs too.
         if ac["total"] == 0 and req_doc and req_doc["acceptanceCriteria"]["total"] > 0:
             ac = req_doc["acceptanceCriteria"]
+
+        label_names = [lb["name"] for lb in (raw["labels"] or []) if lb.get("name")]
+        has_verify_label = any(VERIFY_PENDING_LABEL_RE.search(lb) for lb in label_names)
+        needs_human = any(NEEDS_HUMAN_LABEL_RE.search(lb) for lb in label_names)
+        title_spec_refs = sorted({m.group(1).upper() for m in REQ_ID_RE.finditer(raw["title"] or "")})
 
         task_item = {
             "number": num,
@@ -1774,6 +2268,7 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
                 "pct": _safe_pct(sub_completed, sub_total),
             },
             "acceptanceCriteria": ac,
+            "pendingAcCount": max(0, ac["total"] - ac["completed"]),
             "latestStatusNote": latest_note,
             "milestones": milestones,
             "linkedPrs": matched_prs,
@@ -1797,14 +2292,21 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
                 "path": req_doc["path"],
                 "title": req_doc["title"],
             } if req_doc else None,
+            "specRefs": title_spec_refs,
             "tier": "large" if req_doc else ("medium" if ac["total"] > 0 else "small"),
         }
         pct, source = _compute_task_progress(task_item, in_progress_name)
         bucket = _classify_task_bucket(task_item, in_progress_name)
+        completed = (bucket == "completed")
+        has_merged_pr = any(p["state"] == "MERGED" for p in matched_prs)
+        verify_pending = (not completed) and (has_verify_label or has_merged_pr)
+
         task_item["progressPct"] = pct
         task_item["progressSource"] = source
         task_item["bucket"] = bucket
-        task_item["completed"] = (bucket == "completed")
+        task_item["completed"] = completed
+        task_item["verifyPending"] = verify_pending
+        task_item["needsHuman"] = (not completed) and needs_human
         tasks.append(task_item)
 
         # Back-link issue info onto the matching requirement doc.
@@ -1816,11 +2318,32 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
                 "url": task_item["url"],
                 "progressPct": pct,
                 "prCount": len(matched_prs),
+                "verifyPending": verify_pending,
+                "acTotal": ac["total"],
+                "acCompleted": ac["completed"],
             }
-            if task_item["completed"]:
-                req_doc["status"] = "completed"
-            elif bucket == "in_progress" and req_doc["status"] == "planned":
-                req_doc["status"] = "in_progress"
+            if req_doc["status"] != "archived":
+                if verify_pending:
+                    req_doc["status"] = "verify_pending"
+                    req_doc["verifyPending"] = True
+                elif task_item["completed"]:
+                    req_doc["status"] = "completed"
+                    req_doc["verifyPending"] = False
+                elif bucket == "in_progress" and req_doc["status"] == "planned":
+                    req_doc["status"] = "in_progress"
+
+        # Surface open verification/follow-up issues on any referenced spec doc.
+        if not completed:
+            for ref_id in title_spec_refs:
+                ref_req = req_by_id.get(ref_id)
+                if ref_req is not None and (req_doc is None or ref_req["path"] != req_doc["path"]):
+                    ref_req["pendingFollowups"].append({
+                        "number": num,
+                        "title": task_item["title"],
+                        "url": task_item["url"],
+                        "verifyPending": verify_pending,
+                        "pendingAcCount": task_item["pendingAcCount"],
+                    })
 
     # Build status ordering & counts.
     configured_order = list(board_cfg.get("statusOrder") or ["In Progress", "Todo", "Done"])
@@ -1845,6 +2368,9 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
     t_completed = sum(1 for t in tasks if t["bucket"] == "completed")
     t_in_progress = sum(1 for t in tasks if t["bucket"] == "in_progress")
     t_todo = sum(1 for t in tasks if t["bucket"] == "todo")
+    t_verify_pending = sum(1 for t in tasks if t.get("verifyPending"))
+    t_with_unchecked_ac = sum(1 for t in tasks if (not t["completed"]) and t.get("pendingAcCount", 0) > 0)
+    t_needs_human = sum(1 for t in tasks if t.get("needsHuman"))
 
     sprint_tasks = [t for t in tasks if current_sprint and t.get("sprint") == current_sprint]
     sp_total = len(sprint_tasks)
@@ -1852,21 +2378,41 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
     sp_in_progress = sum(1 for t in sprint_tasks if t["bucket"] == "in_progress")
     sp_todo = sum(1 for t in sprint_tasks if t["bucket"] == "todo")
 
-    # Avoid double-counting ACs when a task inherited its req_doc's checkboxes.
+    # Avoid double-counting ACs when a task inherited its req_doc's checkboxes, and exclude archived docs.
     ac_total = sum(t["acceptanceCriteria"]["total"] for t in tasks)
     ac_completed = sum(t["acceptanceCriteria"]["completed"] for t in tasks)
     for req in specs_data["requirements"]:
+        if req.get("status") == "archived":
+            continue
         if not req.get("linkedIssue"):
             ac_total += req["acceptanceCriteria"]["total"]
             ac_completed += req["acceptanceCriteria"]["completed"]
 
     req_list = specs_data["requirements"]
     req_total = len(req_list)
+    req_archived = sum(1 for r in req_list if r["status"] == "archived")
+    req_active_total = req_total - req_archived
     req_completed = sum(1 for r in req_list if r["status"] == "completed")
+    req_verify_pending = sum(1 for r in req_list if r["status"] == "verify_pending")
     req_in_progress = sum(1 for r in req_list if r["status"] == "in_progress")
     req_planned = sum(1 for r in req_list if r["status"] == "planned")
-    req_ac_total = sum(r["acceptanceCriteria"]["total"] for r in req_list)
-    req_ac_completed = sum(r["acceptanceCriteria"]["completed"] for r in req_list)
+    req_unfinished = req_verify_pending + req_in_progress + req_planned
+    req_ac_total = sum(r["acceptanceCriteria"]["total"] for r in req_list if r["status"] != "archived")
+    req_ac_completed = sum(r["acceptanceCriteria"]["completed"] for r in req_list if r["status"] != "archived")
+
+    # Unified Action Queue counts (deduplicated across linked specs & open issues).
+    unlinked_open_tasks = [t for t in tasks if (not t["completed"]) and not t.get("reqDoc")]
+    aq_unfinished = req_unfinished + len(unlinked_open_tasks)
+    aq_verify_pending = req_verify_pending + sum(1 for t in unlinked_open_tasks if t.get("verifyPending"))
+    aq_pending_acs = (
+        sum(t.get("pendingAcCount", 0) for t in tasks if not t["completed"])
+        + sum(
+            max(0, r["acceptanceCriteria"]["total"] - r["acceptanceCriteria"]["completed"])
+            for r in req_list
+            if r["status"] not in ("completed", "archived") and not r.get("linkedIssue")
+        )
+        + max(0, (roadmap_data.get("total") or 0) - (roadmap_data.get("completed") or 0))
+    )
 
     pr_open = [p for p in prs if p["state"] == "OPEN"]
     pr_merged = [p for p in prs if p["state"] == "MERGED"]
@@ -1885,9 +2431,9 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
     elif roadmap_data["total"] > 0:
         overall_pct = roadmap_data["pct"]
         overall_basis = f"{roadmap_data['completed']}/{roadmap_data['total']} roadmap items completed"
-    elif req_total > 0:
-        overall_pct = _safe_pct(req_completed, req_total)
-        overall_basis = f"{req_completed}/{req_total} requirement specs completed"
+    elif req_active_total > 0:
+        overall_pct = _safe_pct(req_completed, req_active_total)
+        overall_basis = f"{req_completed}/{req_active_total} requirement specs completed"
     else:
         overall_pct = None
         overall_basis = "No tracked tasks or specs"
@@ -1948,6 +2494,9 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
                 "incomplete": t_total - t_completed,
                 "inProgress": t_in_progress,
                 "todo": t_todo,
+                "verifyPending": t_verify_pending,
+                "withUncheckedAc": t_with_unchecked_ac,
+                "needsHuman": t_needs_human,
                 "completionPct": _safe_pct(t_completed, t_total),
                 "byStatus": dict(status_counts),
             },
@@ -1963,14 +2512,19 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
             "acceptanceCriteria": {
                 "total": ac_total,
                 "completed": ac_completed,
+                "pending": max(0, ac_total - ac_completed),
                 "completionPct": _safe_pct(ac_completed, ac_total),
             },
             "specs": {
                 "total": req_total,
+                "activeTotal": req_active_total,
+                "archived": req_archived,
                 "completed": req_completed,
+                "verifyPending": req_verify_pending,
                 "inProgress": req_in_progress,
                 "planned": req_planned,
-                "completionPct": _safe_pct(req_completed, req_total),
+                "unfinished": req_unfinished,
+                "completionPct": _safe_pct(req_completed, req_active_total if req_active_total > 0 else req_total),
                 "designCount": len(specs_data["designs"]),
                 "adrCount": len(specs_data["adrs"]),
                 "acTotal": req_ac_total,
@@ -1984,6 +2538,17 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
                 "total": roadmap_data["total"],
                 "completed": roadmap_data["completed"],
                 "completionPct": roadmap_data["pct"],
+            },
+            "todos": {
+                "total": todos_data["total"],
+                "completed": todos_data["completed"],
+                "open": todos_data["open"],
+            },
+            "actionQueue": {
+                "unfinished": aq_unfinished,
+                "verifyPending": aq_verify_pending,
+                "pendingAcs": aq_pending_acs,
+                "openTodos": todos_data["open"],
             },
             "prs": {
                 "open": len(pr_open),
@@ -2013,11 +2578,13 @@ def collect_project_snapshot(cfg, offline=False, fetch=False, days=None, project
             "sprints": sprints_seen,
             "assignees": assignees_seen,
             "labels": labels_seen,
+            "areas": sorted({r.get("area") or "general" for r in req_list if r.get("status") != "archived"}),
         },
         "tasks": tasks,
         "prs": prs,
         "specs": specs_data,
         "roadmap": roadmap_data,
+        "todos": todos_data,
         "wayfinder": gh_data["wayfinder"],
         "workspace": {
             "worktrees": worktrees,

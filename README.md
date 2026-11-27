@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.10.0` (2026-11-27) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.10.1` (2026-11-27) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -621,6 +621,11 @@ claude plugin validate .
 
 ## Release history
 
+- **`v0.10.1` (2026-11-27)** — `qstack-dashboard` Requirements, AC & Todos Workbench and UI polish:
+  - **Requirements, ACs & Todos workbench:** upgraded the `Requirements` (`specs`) view to default to truly unfinished work across active specs and open GitHub Issues with 4 clickable focus KPIs (`Unfinished`, `Verify Pending`, `Unchecked ACs`, `Todos & Roadmap`), source/area/unchecked-AC filters, urgency & remaining-AC sorting, a flat `AC & Verify Queue` sub-view, and a `Todos & Roadmap` sub-view backed by gitignored `.work/dashboard-todos.json`.
+  - **Accurate requirement & AC parsing:** excluded `index.md` and `evidence/` from spec scans, separated `Legacy`/`Abandoned`/`Superseded` docs into `archived`, parsed optional `index.md` delivery states (`Shipped · verify pending`), linked issue-numbered `REQ-<n>`/`BUG-<n>` docs, isolated `## Acceptance Criteria` checkboxes & `### AC-nn` headings from `## Affected Components`, and elevated `verify-later`/`verify pending` to a first-class `Verify Pending` status.
+  - **Guarded local writes & fast refresh:** added CSRF/Origin/path-confined `POST /api/todos` and `POST /api/checkbox/toggle` (restricted to configured `requirementDir` and `roadmapFile`, skipping code fences with `409` drift protection) with cached-GitHub local-only snapshot refresh, preserving zero remote writes.
+  - **UI & chart fixes:** added live cross-entity `⌘K` global search dropdown with keyboard navigation, outside-bar percentage labels for narrow Gantt bars, clean 2-line clipping on Board card status notes, wrapped long spec/ADR paths without horizontal overflow, scroll-to-top on tab switches, distinct `Status Breakdown` neutral tones for off-board items, and true 3-segment stacked bars for `Daily Workflow Activity (14d)`.
 - **`v0.10.0` (2026-11-27)** — Guarded `autopilot`, optional `qstack-dashboard@qstack`, A/B `evals/` framework, Python 3.12+ standardization, and deterministic trust-chain hardening:
   - **Optional companion plugin (`qstack-dashboard@qstack`):** split the visual progress dashboard out of core `lib/` and `skills/` into `plugins/qstack-dashboard/` (with standalone `bin/qstack-dashboard`, separated `assets/dashboard.css` & `assets/dashboard.js`, lazy `qstack dashboard` proxy, opt-in `sync-antigravity --with-dashboard`, automatic `qstack upgrade` tracking when installed, and lean `qstack init` / `doctor`).
   - **Guarded `autopilot` & `trail` (`poteto-mode`):** added `qstack:autopilot`, `qstack autopilot`, `qstack trail` (`decisions.tsv`), `patch-id` clean-rebase review carry-over, and `merge-watch --unattended`; hardened with real `--predicate-cmd` execution, pause-aware wall-clock budgets, per-worktree concurrent active runs (`active-by-worktree.json`), trusted baseline checks in `start`/`status`, and tracked-file exclusions in `tree-snapshot`.

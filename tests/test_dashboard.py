@@ -617,6 +617,203 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
         self.assertNotIn("dashboard.outputPath", doc.stdout)
 
+    def test_status_donut_distinct_tones_for_todo_and_off_board(self):
+        from dashboard_lib.dashboard_data import _build_charts_payload
+
+        cfg = Config(cwd=self.repo)
+        tasks = [
+            {"number": 1, "title": "A", "boardStatus": "In Progress", "bucket": "in_progress", "completed": False, "progressPct": 35, "createdAt": "2026-11-20T00:00:00Z", "updatedAt": "2026-11-26T00:00:00Z", "closedAt": None, "assignees": [], "labels": [], "linkedPrs": []},
+            {"number": 2, "title": "B", "boardStatus": "Todo", "bucket": "todo", "completed": False, "progressPct": 0, "createdAt": "2026-11-20T00:00:00Z", "updatedAt": "2026-11-26T00:00:00Z", "closedAt": None, "assignees": [], "labels": [], "linkedPrs": []},
+            {"number": 3, "title": "C", "boardStatus": "Done", "bucket": "completed", "completed": True, "progressPct": 100, "createdAt": "2026-11-20T00:00:00Z", "updatedAt": "2026-11-26T00:00:00Z", "closedAt": "2026-11-26T00:00:00Z", "assignees": [], "labels": [], "linkedPrs": []},
+            {"number": 4, "title": "D", "boardStatus": "Not on the board", "bucket": "todo", "completed": False, "progressPct": 0, "createdAt": "2026-11-20T00:00:00Z", "updatedAt": "2026-11-26T00:00:00Z", "closedAt": None, "assignees": [], "labels": [], "linkedPrs": []},
+            {"number": 5, "title": "E", "boardStatus": "Ready", "bucket": "todo", "completed": False, "progressPct": 0, "createdAt": "2026-11-20T00:00:00Z", "updatedAt": "2026-11-26T00:00:00Z", "closedAt": None, "assignees": [], "labels": [], "linkedPrs": []},
+        ]
+        charts = _build_charts_payload(
+            cfg,
+            tasks,
+            [],
+            {"requirements": []},
+            {"phases": [], "total": 0, "completed": 0, "pct": 0},
+            None,
+            None,
+            ["In Progress", "Todo", "Done", "Not on the board", "Ready"],
+            {"In Progress": 1, "Todo": 1, "Done": 1, "Not on the board": 1, "Ready": 1},
+        )
+        tones = {sl["name"]: sl["tone"] for sl in charts["statusDonut"]}
+        self.assertEqual(tones["Done"], "ok")
+        self.assertEqual(tones["In Progress"], "warn")
+        self.assertEqual(tones["Todo"], "info")
+        self.assertEqual(tones["Not on the board"], "muted")
+        self.assertNotEqual(tones["Todo"], tones["Not on the board"])
+        self.assertEqual(len(set(tones.values())), len(tones))
+
+    def test_ui_assets_include_search_dropdown_gantt_labels_clamp_and_stacked_daily(self):
+        from dashboard_lib.dashboard_ui import DASHBOARD_CSS, render_dashboard_html
+
+        html_out = render_dashboard_html({"project": {"title": "Demo"}}, live=False)
+        self.assertIn('id="search-results"', html_out)
+        self.assertIn('id="search-clear-btn"', html_out)
+        self.assertIn('role="combobox"', html_out)
+        self.assertIn("gantt-bar-text-after", DASHBOARD_CSS)
+        self.assertIn("gantt-bar-text-before", DASHBOARD_CSS)
+        self.assertIn(".task-note-preview-text", DASHBOARD_CSS)
+        self.assertIn(".spec-cell-main", DASHBOARD_CSS)
+        self.assertIn(".adr-list", DASHBOARD_CSS)
+        self.assertIn("preserveScroll", DASHBOARD_JS)
+        self.assertIn("collectGlobalSearchMatches", DASHBOARD_JS)
+        self.assertIn("dailyLegendMerged", DASHBOARD_JS)
+        self.assertIn("buildAcQueueGroups", DASHBOARD_JS)
+        self.assertIn("toggleLocalCheckbox", DASHBOARD_JS)
+        self.assertIn("mutateLocalTodoAction", DASHBOARD_JS)
+        self.assertNotIn("innerHTML", DASHBOARD_JS)
+        self.assertNotIn("outerHTML", DASHBOARD_JS)
+
+    def test_spec_parser_filters_legacy_affected_components_and_reads_index_verify_pending(self):
+        # Add Legacy, Abandoned, index.md, evidence/, and Active heading-AC spec with Affected Components checkboxes.
+        self._write_text("docs/requirements/evidence/bench.md", "# Benchmark\n- [ ] Ignore me\n")
+        self._write_text("docs/requirements/backend/legacy-doc.md", (
+            "# REQ-001 Old Legacy\n\n"
+            "**Status:** Legacy · **Priority:** P3\n\n"
+            "## Affected Components\n"
+            "- [ ] Backend\n- [ ] Frontend\n"
+        ))
+        self._write_text("docs/requirements/backend/abandoned-doc.md", (
+            "# REQ-002 Dropped\n\n"
+            "**Status:** Abandoned\n"
+        ))
+        self._write_text("docs/requirements/backend/3798-handover.md", (
+            "# REQ-3798 — Weekly Handover Report\n\n"
+            "**Status:** Active · **Priority:** P1\n\n"
+            "## Acceptance Criteria\n"
+            "### AC-01 — covers REQ-3798-01\nGiven data\n\n"
+            "### AC-02 — covers REQ-3798-02\nGiven email\n\n"
+            "## Affected Components\n"
+            "- [ ] Backend\n- [ ] Frontend\n- [ ] Worker\n"
+        ))
+        self._write_text("docs/requirements/index.md", (
+            "# Requirements Index\n\n"
+            "| ID | Title | Area | Status | Release |\n"
+            "|---|---|---|---|---|\n"
+            "| [REQ-3798](./backend/3798-handover.md) | Weekly Handover Report | backend | Shipped · verify pending | v3.295.1 |\n"
+        ))
+
+        out = run_cli(["dashboard", "data", "--offline"], self.repo, self.home)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        snap = json.loads(out.stdout)
+        by_id = {r["id"]: r for r in snap["specs"]["requirements"]}
+
+        # index.md and evidence/ must be excluded.
+        self.assertNotIn("index", by_id)
+        self.assertNotIn("bench", by_id)
+
+        # Legacy & Abandoned classified as archived, excluded from active/unfinished counts.
+        self.assertEqual(by_id["REQ-001"]["status"], "archived")
+        self.assertEqual(by_id["REQ-001"]["archiveReason"], "Legacy")
+        self.assertEqual(by_id["REQ-001"]["acceptanceCriteria"]["total"], 0)
+        self.assertEqual(by_id["REQ-002"]["status"], "archived")
+        self.assertEqual(by_id["REQ-002"]["archiveReason"], "Abandoned")
+
+        # REQ-3798 parses index.md verify_pending, extracts issue=3798, extracts 2 AC headings, ignores Affected Components checkboxes.
+        r3798 = by_id["REQ-3798"]
+        self.assertEqual(r3798["status"], "verify_pending")
+        self.assertTrue(r3798["verifyPending"])
+        self.assertEqual(r3798["issue"], 3798)
+        self.assertEqual(r3798["release"], "v3.295.1")
+        self.assertEqual(r3798["priority"], "P1")
+        self.assertEqual(r3798["acceptanceCriteria"]["total"], 0)
+        self.assertEqual(r3798["acceptanceCriteria"]["headingsCount"], 2)
+        self.assertEqual(snap["summary"]["specs"]["archived"], 2)
+        self.assertEqual(snap["summary"]["specs"]["verifyPending"], 1)
+
+    def test_live_server_local_todos_and_guarded_markdown_checkbox_toggle(self):
+        os.environ["QSTACK_EVENT_LOG"] = self.event_log
+        self.addCleanup(lambda: os.environ.pop("QSTACK_EVENT_LOG", None))
+
+        cfg = Config(cwd=self.repo)
+        server, url = start_dashboard_server(cfg, port=0, offline=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(timeout=2)))
+
+        with urllib.request.urlopen(url) as resp:
+            body = resp.read().decode("utf-8")
+        m = re.search(r'<script type="application/json" id="qstack-runtime-config">(.*?)</script>', body)
+        token = json.loads(m.group(1))["token"]
+
+        def post_json(route, payload):
+            req = urllib.request.Request(
+                url + route.lstrip("/"),
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Qstack-Token": token},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        # 1. Local todos CRUD: add -> toggle -> delete.
+        added = post_json("/api/todos", {"action": "add", "text": "Verify CSV UTF-8 in prod", "ref": "REQ-42", "priority": "P1", "category": "verify"})
+        self.assertTrue(added["ok"])
+        todo_id = added["item"]["id"]
+        self.assertEqual(added["snapshot"]["summary"]["todos"]["open"], 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.repo, ".work", "dashboard-todos.json")))
+
+        toggled = post_json("/api/todos", {"action": "toggle", "id": todo_id, "done": True})
+        self.assertEqual(toggled["snapshot"]["summary"]["todos"]["open"], 0)
+        self.assertEqual(toggled["snapshot"]["summary"]["todos"]["completed"], 1)
+
+        deleted = post_json("/api/todos", {"action": "delete", "id": todo_id})
+        self.assertEqual(deleted["snapshot"]["summary"]["todos"]["total"], 0)
+
+        # 2. Local Markdown checkbox toggle inside requirementDir works and ignores code fences.
+        spec_rel = "docs/requirements/reports/export.md"
+        cb_res = post_json("/api/checkbox/toggle", {
+            "path": spec_rel,
+            "line": 9,
+            "expectedText": "Download streams UTF-8 CSV",
+            "checked": True,
+        })
+        self.assertTrue(cb_res["ok"])
+        self.assertTrue(cb_res["result"]["checked"])
+        with open(os.path.join(self.repo, spec_rel), encoding="utf-8") as fh:
+            spec_text = fh.read()
+        self.assertIn("- [x] Download streams UTF-8 CSV", spec_text)
+        self.assertIn("- [ ] Code fence checkbox must be ignored", spec_text)
+        req42 = next(r for r in cb_res["snapshot"]["specs"]["requirements"] if r["id"] == "REQ-42")
+        self.assertEqual(req42["acceptanceCriteria"]["completed"], 2)
+
+        # 3. Roadmap checkbox toggle works too.
+        rm_res = post_json("/api/checkbox/toggle", {
+            "path": "docs/ROADMAP.md",
+            "line": 5,
+            "expectedText": "Ship CSV export #42 [P1]",
+            "checked": True,
+        })
+        self.assertTrue(rm_res["ok"])
+        self.assertEqual(rm_res["snapshot"]["summary"]["roadmap"]["completed"], 2)
+
+        # 4. Path outside requirementDir/roadmapFile (e.g. README.md) is forbidden with 403.
+        self._write_text("README.md", "# Demo\n- [ ] Not allowed\n")
+        req_bad = urllib.request.Request(
+            url + "api/checkbox/toggle",
+            data=json.dumps({"path": "README.md", "line": 2, "expectedText": "Not allowed", "checked": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Qstack-Token": token},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req_bad)
+        self.assertEqual(ctx.exception.code, 403)
+
+        # 5. Stale/mismatched expectedText returns 409 Conflict without corrupting file.
+        req_stale = urllib.request.Request(
+            url + "api/checkbox/toggle",
+            data=json.dumps({"path": spec_rel, "line": 9, "expectedText": "Nonexistent AC", "checked": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Qstack-Token": token},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx2:
+            urllib.request.urlopen(req_stale)
+        self.assertEqual(ctx2.exception.code, 409)
+
 
 if __name__ == "__main__":
     unittest.main()

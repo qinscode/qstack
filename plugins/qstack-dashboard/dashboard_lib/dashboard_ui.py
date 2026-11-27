@@ -133,7 +133,7 @@ def render_dashboard_html(snapshot, live=False, csrf_token=None, csp_nonce=None)
         ("overview", "Overview", None),
         ("timeline", "Timeline", "cnt-timeline"),
         ("board", "Board", "cnt-board"),
-        ("specs", "Specs", "cnt-specs"),
+        ("specs", "Requirements", "cnt-specs"),
         ("workspace", "Workspace", "cnt-workspace"),
         ("metrics", "Metrics", "cnt-metrics"),
     ]
@@ -213,9 +213,11 @@ def render_dashboard_html(snapshot, live=False, csrf_token=None, csp_nonce=None)
         '          <span class="pill pill-accent" id="sprint-pill" hidden></span>\n'
         '        </div>\n'
         '        <div class="topbar-right">\n'
-        '          <div class="search-wrap">\n'
+        '          <div class="search-wrap" id="search-wrap">\n'
         f'            {icon_search}\n'
-        '            <input type="search" id="global-search" class="search-input" placeholder="Search issues, specs... (⌘K)" aria-label="Global search">\n'
+        '            <input type="search" id="global-search" class="search-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" autocomplete="off" placeholder="Search issues, specs... (⌘K)" aria-label="Global search">\n'
+        f'            <button type="button" id="search-clear-btn" class="search-clear-btn" aria-label="Clear search" hidden>{icon_close}</button>\n'
+        '            <div id="search-results" class="search-results" role="listbox" aria-label="Search results" hidden></div>\n'
         '          </div>\n'
         f'          <button type="button" id="warnings-btn" class="btn btn-sm warn-trigger" hidden>{icon_warn}<span class="btn-lbl">Notices</span></button>\n'
         f'          <button type="button" id="refresh-btn" class="btn btn-sm">{icon_refresh}<span class="btn-lbl">Refresh</span></button>\n'
@@ -234,7 +236,7 @@ def render_dashboard_html(snapshot, live=False, csrf_token=None, csp_nonce=None)
         '  <dialog id="detail-dialog" class="inspector-drawer" closedby="any" aria-labelledby="detail-title">\n'
         '    <div class="dialog-head">\n'
         '      <div>\n'
-        '        <h1 id="detail-title"></h1>\n'
+        '        <h1 id="detail-title" tabindex="-1"></h1>\n'
         '        <div id="detail-subtitle"></div>\n'
         '      </div>\n'
         f'      <form method="dialog"><button type="submit" class="btn btn-ghost btn-sm" aria-label="Close inspector">{icon_close}</button></form>\n'

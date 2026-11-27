@@ -12,7 +12,7 @@ allowed-tools: Bash(python3 *), Bash(git *), Bash(gh *)
 
 ### 1. Live local dashboard (`serve`, default)
 
-Starts a loopback-only (`127.0.0.1`) HTTP server scoped to the current repository with live refresh, static HTML export, and guarded `REMOVABLE` worktree sweep:
+Starts a loopback-only (`127.0.0.1`) HTTP server scoped to the current repository with live refresh, static HTML export, guarded `REMOVABLE` worktree sweep, local project todos (`.work/dashboard-todos.json`), and guarded local Markdown AC/roadmap checkbox toggles:
 
 ```bash
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack-dashboard"                 # default port from cfg.dashboard.defaultPort (4173)
@@ -69,4 +69,5 @@ Each repository controls how its dashboard looks and where snapshots are exporte
 
 - Live server binds strictly to `127.0.0.1` and enforces per-request CSP nonces, `X-Frame-Options: DENY`, Fetch Metadata / `Origin` / `Host` checks, and a per-session CSRF token on `POST` actions.
 - Zero remote writes: the dashboard never mutates GitHub Issues, PRs, or Projects v2 boards.
+- Guarded local writes: `/api/todos` writes only to gitignored `<workDir>/dashboard-todos.json`, and `/api/checkbox/toggle` is strictly confined to configured `spec.large.requirementDir` or `dashboard.roadmapFile` `.md` files (rejecting symlinks, path escapes, code fences, and drifted lines with `403`/`409`).
 - Worktree sweep from the UI executes the same guarded `apply_worktree_sweep` logic as `qstack worktree sweep --apply` (only `REMOVABLE` non-desktop worktrees; never `--force`, never `.claude/worktrees/*`).

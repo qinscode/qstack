@@ -19,7 +19,11 @@ import urllib.parse
 import webbrowser
 
 from lib.common import write_atomic
-from dashboard_lib.dashboard_data import collect_project_snapshot
+from dashboard_lib.dashboard_data import (
+    collect_project_snapshot,
+    mutate_local_todo,
+    toggle_local_markdown_checkbox,
+)
 from dashboard_lib.dashboard_ui import build_csp_header, render_dashboard_html
 from lib.events import emit_event
 from lib.worktree import apply_worktree_sweep, scan_worktrees
@@ -92,7 +96,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, server_address, cfg, initial_snapshot, offline=False, fetch=False, days=None, project_override=None):
+    def __init__(self, server_address, cfg, initial_snapshot, offline=False, fetch=False, days=None, project_override=None, cached_gh_data=None):
         self.cfg = cfg
         self.offline = bool(offline)
         self.fetch = bool(fetch)
@@ -101,6 +105,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         self.csrf_token = secrets.token_urlsafe(32)
         self.state_lock = threading.Lock()
         self.snapshot = initial_snapshot
+        self.cached_gh_data = cached_gh_data
         super().__init__(server_address, DashboardRequestHandler)
 
     def allowed_hosts(self):
@@ -114,12 +119,31 @@ class DashboardHTTPServer(ThreadingHTTPServer):
     def refresh_snapshot(self, offline=None, fetch=None):
         use_offline = self.offline if offline is None else bool(offline)
         use_fetch = self.fetch if fetch is None else bool(fetch)
+        gh_box = {}
         fresh = collect_project_snapshot(
             self.cfg,
             offline=use_offline,
             fetch=use_fetch,
             days=self.days,
             project_override=self.project_override,
+            gh_out=gh_box,
+        )
+        with self.state_lock:
+            self.snapshot = fresh
+            self.cached_gh_data = gh_box.get("data")
+        return fresh
+
+    def refresh_local_snapshot(self):
+        """Fast refresh of local specs, roadmap, and todos while reusing cached GitHub data."""
+        with self.state_lock:
+            cached = self.cached_gh_data
+        fresh = collect_project_snapshot(
+            self.cfg,
+            offline=self.offline,
+            fetch=False,
+            days=self.days,
+            project_override=self.project_override,
+            cached_gh_data=cached,
         )
         with self.state_lock:
             self.snapshot = fresh
@@ -309,6 +333,53 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": str(err)})
             return
 
+        if route == "/api/todos":
+            try:
+                action = str(body.get("action") or "").strip().lower()
+                with self.server.state_lock:
+                    item, todos_data = mutate_local_todo(self.server.cfg, action, body)
+                snap = self.server.refresh_local_snapshot()
+                emit_event(self.server.cfg, "dashboard.todo", {
+                    "action": action,
+                    "open": todos_data.get("open", 0),
+                    "total": todos_data.get("total", 0),
+                })
+                self._send_json(200, {"ok": True, "item": item, "todos": todos_data, "snapshot": snap})
+            except KeyError as err:
+                self._send_json(404, {"error": str(err)})
+            except (ValueError, RuntimeError, OSError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if route == "/api/checkbox/toggle":
+            try:
+                rel_path = body.get("path")
+                line_no = body.get("line")
+                expected_text = body.get("expectedText")
+                checked = bool(body.get("checked"))
+                with self.server.state_lock:
+                    result = toggle_local_markdown_checkbox(
+                        self.server.cfg,
+                        rel_path=rel_path,
+                        line_no=line_no,
+                        expected_text=expected_text,
+                        checked=checked,
+                    )
+                snap = self.server.refresh_local_snapshot()
+                emit_event(self.server.cfg, "dashboard.checkbox", {
+                    "path": result["path"],
+                    "line": result["line"],
+                    "checked": result["checked"],
+                })
+                self._send_json(200, {"ok": True, "result": result, "snapshot": snap})
+            except PermissionError as err:
+                self._send_json(403, {"error": str(err)})
+            except LookupError as err:
+                self._send_json(409, {"error": str(err)})
+            except (ValueError, RuntimeError, OSError) as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
         self._send_json(404, {"error": "not found"})
 
 
@@ -319,13 +390,16 @@ def start_dashboard_server(cfg, port=None, strict_port=False, offline=False, fet
     if want_port != 0 and not (1024 <= want_port <= 65535):
         raise ValueError(f"invalid --port {want_port}: must be 0 or between 1024 and 65535")
 
+    gh_box = {}
     initial = collect_project_snapshot(
         cfg,
         offline=offline,
         fetch=fetch,
         days=days,
         project_override=project_override,
+        gh_out=gh_box,
     )
+    cached_gh = gh_box.get("data")
     try:
         server = DashboardHTTPServer(
             ("127.0.0.1", want_port),
@@ -335,6 +409,7 @@ def start_dashboard_server(cfg, port=None, strict_port=False, offline=False, fet
             fetch=fetch,
             days=days,
             project_override=project_override,
+            cached_gh_data=cached_gh,
         )
     except OSError as err:
         if err.errno == errno.EADDRINUSE and not strict_port and want_port != 0:
@@ -346,6 +421,7 @@ def start_dashboard_server(cfg, port=None, strict_port=False, offline=False, fet
                 fetch=fetch,
                 days=days,
                 project_override=project_override,
+                cached_gh_data=cached_gh,
             )
         else:
             raise
