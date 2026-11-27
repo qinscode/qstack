@@ -287,5 +287,11 @@
       "Shared test DB (`localhost:5435`): ordinary reads and writes are fine. Never apply an EF migration from an unmerged branch to it, and never run `pnpm test:db:reset`, `test:db:sync` or `test:db:migrate`.",
       "Production (`localhost:5436`, Azure) is read-only."
     ]
+  },
+  "dashboard": {
+    "enabled": true,
+    "title": "DustIQ Delivery Dashboard",
+    "outputPath": ".work/dashboard.html",
+    "statsDays": 30
   }
 }

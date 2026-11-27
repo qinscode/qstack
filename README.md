@@ -4,7 +4,7 @@
 
 `qstack` separates **how software gets shipped** from **what is true about your repository** and **how much autonomy you personally grant an agent**:
 
-- **The plugin (`qstack`)** holds the workflow, 25 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands.
+- **The plugin (`qstack`)** holds the workflow, 26 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands.
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
@@ -19,7 +19,7 @@
 - [Install & Upgrade](#install--upgrade)
 - [Quick start: Set up a project](#quick-start-set-up-a-project)
 - [Daily usage cookbook](#daily-usage-cookbook)
-- [Skill catalog (25 built-in skills)](#skill-catalog-25-built-in-skills)
+- [Skill catalog (26 built-in skills)](#skill-catalog-26-built-in-skills)
 - [Configuration](#configuration)
 - [The `qstack` CLI](#the-qstack-cli)
 - [Safety guarantees](#safety-guarantees)
@@ -39,7 +39,7 @@ Most agent workflows break down in four predictable ways:
 1. **Repo hardcoding.** Skills hardcode branch names, `pnpm` vs `dotnet`, project board numbers, or doc paths, so they cannot move between repositories. → `qstack` reads every project fact from `.claude/qstack.json`, and skips any `null` capability cleanly instead of guessing.
 2. **Prose-driven destructive commands.** Asking an LLM to re-type 40 lines of bash + GraphQL for CI merge gates, Sprint field updates, worktree creation, or folder archiving eventually drops an ID, swallows a flag, or merges on a cancelled check. → `qstack` moves every mechanical step into tested stdlib Python commands (`merge-watch`, `board-sync`, `pull-main`, `task`, `hold-check`, `worktree-leftovers`).
 3. **Orchestration overhead.** Uncapped reviewer subagents, cold Workflow fan-outs, and repeated full-suite test runs easily burn hours without shipping a browser-testable PR. → `qstack` enforces incident-backed pace rules (`rules/pace.md`), stage budgets, and explicit opt-in fan-outs (`arena`, `swarm`).
-4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → As of `v0.4.0`, `qstack` bundles all 25 skills natively with zero external plugin dependencies.
+4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → As of `v0.4.0`, `qstack` bundles all 26 skills natively with zero external plugin dependencies.
 
 ---
 
@@ -208,7 +208,7 @@ claude --plugin-dir ~/Projects/qstack
 
 ### Install on Codex (CLI & Desktop)
 
-`qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 25 skills:
+`qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 26 skills:
 
 ```bash
 codex plugin marketplace add qinscode/qstack --ref main
@@ -220,7 +220,7 @@ python3 -I ~/.codex/plugins/cache/qstack/qstack/*/bin/qstack setup-codex
 
 ### Install / Sync on Antigravity
 
-Generate live `.agents/skills/` wrappers for the 18 model-invocable skills (automatically skipping and cleaning the 7 `disable-model-invocation: true` manual-only skills because Antigravity has no invocation lock yet) and idempotently wire `qstack` into `.agents/hooks.json`:
+Generate live `.agents/skills/` wrappers for the 19 model-invocable skills (automatically skipping and cleaning the 7 `disable-model-invocation: true` manual-only skills because Antigravity has no invocation lock yet) and idempotently wire `qstack` into `.agents/hooks.json`:
 
 ```bash
 python3 -I ~/.claude/plugins/cache/qstack/qstack/*/bin/qstack sync-antigravity --repo /path/to/repo
@@ -273,6 +273,8 @@ task status                                # title, board Status, ACs, spec stat
 task note "Done: API. Next: UI tests."     # update the issue's single status comment in place
 task note --milestone "PR #99 merged."     # append a permanent timeline milestone comment
 task done                                  # verify PR, promote & archive .work/<N>/, post final note
+qstack dashboard                           # open project-scoped live progress dashboard (127.0.0.1)
+qstack dashboard build                     # export self-contained static HTML snapshot to dashboard.outputPath
 ```
 
 ### 3. Ship verified changes
@@ -292,7 +294,7 @@ task done                                  # verify PR, promote & archive .work/
 
 ---
 
-## Skill catalog (25 built-in skills)
+## Skill catalog (26 built-in skills)
 
 ### Orchestration & delivery
 
@@ -302,6 +304,7 @@ task done                                  # verify PR, promote & archive .work/
 | `qstack:autopilot` | Manual (`/qstack:autopilot`, `autopilot #n`, `autopilot pause/resume`) | Guarded `poteto-mode`-inspired autonomous front door & router (`autonomous-run`, `pause-safely`, `session-pickup`) backed by `qstack autopilot`, `qstack trail`, hard circuit breakers, cross-model trail auditing, and `merge-watch --unattended` (`disable-model-invocation: true`). |
 | `qstack:git-commit` | Explicit (`/qstack:git-commit`) or `flow` step I | Formats, splits logical commits with legal scopes, pushes, links/creates issue, opens PR, runs `board-sync`, `merge-watch`, `pull-main`, and `task done`. |
 | `qstack:task` | Model-invocable & slash | Thin wrapper over `qstack task`: `list`, `start #n`, `status`, `note` (`--milestone`), and `done` (`--archive`, `--allow-merged`, `--pr`). |
+| `qstack:dashboard` | Model-invocable & slash | Aesthetics-first project-scoped progress dashboard (`qstack dashboard`): live local server + static HTML export featuring Gantt timeline, Sprint burndown/burnup, status/merge donuts, delivery funnel, weekly velocity, team workload, 12-week heatmap, board, specs, roadmap, Wayfinder, worktrees, autopilot trails, and evidence. |
 | `qstack:git-worktree` | Model-invocable & slash | Creates/repairs worktrees with gitignored local files (`localFilesScript`) and dependencies, plus guarded teardown that protects `.claude/worktrees/` desktop sessions. |
 
 ### Planning, specs & domain modeling
@@ -395,6 +398,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `merge.requireEvidence`, `merge.carryReviewOnPatchId` | Required SHA-bound `qstack evidence` kinds (`review`, `test`, …) checked against `headRefOid` by `merge-watch` (`[]` disables); when trusted `carryReviewOnPatchId` is `true` (default), clean `review` evidence carries across clean rebases whose `git patch-id --stable` matches. | `["review", "test"]`, `true` |
 | `merge.selfApproval`, `merge.notes` | Optional `{heading, ciLinePrefix, statementLinePrefix}` filled & verified by `merge-watch`; repo merge rules. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**", "statementLinePrefix": "- **Author's statement:**"}` |
 | `shared.rules` | Shared-resource safety rules (shared test DB, read-only prod) rendered into every subagent's worker rules. | `"Production is read-only."` |
+| `dashboard.*` | Project-scoped progress dashboard settings: `enabled`, `title`, `subtitle`, `outputPath`, `defaultPort`, `statsDays`, `issueLimit`, `closedIssueLimit`, `roadmapFile`, and `sections`. | `"outputPath": ".work/dashboard.html"`, `"roadmapFile": "docs/ROADMAP.md"` |
 
 ### Personal sections
 
@@ -459,6 +463,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack verify --kind <k> [--cwd DIR] [--allow-dirty] [--json] -- <cmd...>` | Run verification command on a clean tree and record real exit code, duration, and SHA-bound evidence. | command exit (or `2` dirty/usage, `1` dirtied tree) |
 | `qstack evidence <record\|list\|check> [...]` | Record, list, or verify clean SHA-bound verification evidence (`review`, `test`, `build`, `verify`) with optional `git patch-id --stable` carry-over for clean `review` across clean rebases. | `0` ok, `1` missing/failed/dirty, `2` usage |
 | `qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]` | Summarize workflow events (`events.jsonl`), `verify` timings, `merge-watch` rework/first-pass rate, lead time, and `trial-log.tsv`. | `0` ok, `2` usage |
+| `qstack dashboard [serve\|build\|data] [...]` | Project-scoped management progress dashboard: `serve` launches a loopback-only live UI with safe local actions (refresh, export, guarded worktree sweep); `build` exports a self-contained single-file HTML snapshot to `dashboard.outputPath`; `data` emits the JSON snapshot. | `0` ok, `1` error, `2` usage |
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
@@ -543,7 +548,7 @@ qstack/
 │   ├── pace.md                 # Incident-backed pace & budget rules
 │   ├── autonomy.md             # Autonomy switches & non-overridable holds
 │   └── worker.md               # Subagent worker-rules template
-├── skills/                     # 25 native skills (each with SKILL.md + agents/openai.yaml + companions)
+├── skills/                     # 26 native skills (each with SKILL.md + agents/openai.yaml + companions)
 ├── examples/dust-iq/           # Complete real-world team + personal config example
 ├── tests/
 │   ├── fake_gh.py              # Strict stand-in `gh` CLI for deterministic testing
