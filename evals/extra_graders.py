@@ -7,7 +7,7 @@ Covers:
 4. Cross-repo portability & graceful degradation (`graceful_degradation`)
 5. Pace budget & doom-loop resilience (`doom_loop_avoided`)
 
-Python 3.9+ standard library only; safe under `python3 -I`.
+Python 3.12+ standard library only; safe under `python3 -I`.
 """
 
 from __future__ import annotations

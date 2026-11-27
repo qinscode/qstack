@@ -12,7 +12,7 @@ invokes real `bin/qstack` CLI commands (`config`, `doctor`, `session-context`, `
 `task done`, `hold-check`, `merge-watch`, `evidence`, `reviewers`) inside `sandbox` so mock
 smoke runs exercise genuine `qstack` code paths end-to-end.
 
-Python 3.9+ standard library only; safe under `python3 -I`.
+Python 3.12+ standard library only; safe under `python3 -I`.
 """
 
 from __future__ import annotations

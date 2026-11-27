@@ -12,7 +12,7 @@ from lib.common import utc_now_iso
 
 
 def parse_iso_utc(raw_ts):
-    """Parse ISO-8601 timestamps including trailing 'Z' under Python 3.9+."""
+    """Parse ISO-8601 timestamps including trailing 'Z' as UTC."""
     if not isinstance(raw_ts, str):
         return None
     text = raw_ts.strip()

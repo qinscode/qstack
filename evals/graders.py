@@ -1,6 +1,6 @@
 """Deterministic rubric grader and blind A/B comparator for qstack evals.
 
-Python 3.9+ standard library only (safe under ``python3 -I``).
+Python 3.12+ standard library only (safe under ``python3 -I``).
 """
 
 from __future__ import annotations

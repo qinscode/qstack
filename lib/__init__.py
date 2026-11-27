@@ -1,4 +1,4 @@
-"""qstack Python CLI library modules (Python 3.9+ stdlib only)."""
+"""qstack Python CLI library modules (Python 3.12+ stdlib only)."""
 
 import os
 

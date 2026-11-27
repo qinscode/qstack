@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.9.2` (2026-11-25) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.9+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.9.2` (2026-11-25) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -87,15 +87,15 @@ Most agent workflows break down in four predictable ways:
 7. **Human Sovereignty** — Developers can inspect, pause, override, or finish any step manually at any time.
 8. **Minimal Ceremony** — Scale process by change tier (`Small` / `Medium` / `Large`); never let workflow overhead exceed its engineering value.
 9. **Progressive Hardening** — Tighten guardrails in response to real failure modes rather than speculative harness theory.
-10. **Zero External Dependencies** — Standard-library Python 3.9+ and Markdown only; no runtime packages, brokers, or external plugin dependencies.
+10. **Zero External Dependencies** — Standard-library Python 3.12+ and Markdown only; no runtime packages, brokers, or external plugin dependencies.
 
 ### Explicit Non-Goals
 
 To keep complexity low and avoid fighting Git/GitHub as sources of truth, `qstack` explicitly **does not** aim to build:
 
-- an independent persistent workflow state machine (`run-state.json`, `workflow.db`, `checkpoint.json`);
-- a DAG scheduler or central task database;
-- a standalone evaluation platform or web dashboard;
+- a mandatory central workflow database (`workflow.db`) duplicating Git/GitHub task state across ordinary sessions (opt-in `qstack:autopilot` keeps only disposable per-run breaker state and append-only `decisions.tsv` trails for bounded autonomous loops);
+- a DAG scheduler or multi-tenant orchestration server;
+- a hosted evaluation SaaS or persistent backend web service (`evals/` is a dev-time stdlib A/B harness for testing `qstack` itself, and `qstack dashboard` is a read-only local HTML/loopback projection over Git, GitHub, and local logs);
 - custom approver-identity verification (teams needing multi-person approval enforcement should use GitHub Branch Protection, Required Reviews, and Rulesets).
 
 ---
@@ -137,7 +137,7 @@ flowchart LR
 ## Requirements
 
 - **Claude Code**, **Codex CLI / Desktop**, or **Antigravity** (Claude plugins do not load in `claude.ai/code` cloud sessions or WSL sessions of the desktop app).
-- **`git`**, **`gh`** (authenticated via `gh auth login`; `2.45+` recommended for GitHub Projects v2 and `subIssuesSummary`), and **`python3` 3.9+** (standard library only — no `pip install` or `venv`).
+- **`git`**, **`gh`** (authenticated via `gh auth login`; `2.45+` recommended for GitHub Projects v2 and `subIssuesSummary`), and **`python3` 3.12+** (standard library only — no `pip install` or `venv`).
 - **Zero external plugin dependencies** — install `qstack` alone.
 - **Optional: `codex`, `agy` (Antigravity CLI), and/or `claude`** for `peer-review-code`, `peer-review-prd`, `codex-discuss`, and `codex-debug`. Defaults to `reviewers.default: ["auto"]`, which automatically avoids the current host runtime and picks the highest-priority enabled & installed CLI (`reviewers.priority` / `priorityByRuntime`). Customize anytime with `qstack reviewers setup`.
 
@@ -441,7 +441,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 
 ## The `qstack` CLI
 
-`bin/qstack` uses Python 3.9+ standard library only and runs safely in isolated mode (`python3 -I`).
+`bin/qstack` uses Python 3.12+ standard library only and runs safely in isolated mode (`python3 -I`).
 
 | Command | Purpose & Output | Exit code |
 |---|---|---|
@@ -530,16 +530,17 @@ A project that keeps its own task or ship skill sets `task.skill` or `ship.skill
 ```text
 qstack/
 ├── .claude-plugin/
-│   ├── plugin.json             # Claude plugin manifest (v0.8.0, MIT, zero external deps)
+│   ├── plugin.json             # Claude plugin manifest (v0.9.2, MIT, zero external deps)
 │   └── marketplace.json        # Claude marketplace metadata
 ├── .codex-plugin/
-│   └── plugin.json             # Codex plugin manifest (v0.8.0)
+│   └── plugin.json             # Codex plugin manifest (v0.9.2)
 ├── .agents/plugins/
 │   └── marketplace.json        # Codex marketplace metadata
 ├── bin/
-│   └── qstack                  # Python 3.9+ stdlib CLI dispatcher (python3 -I safe)
+│   └── qstack                  # Python 3.12+ stdlib CLI dispatcher (python3 -I safe)
 ├── lib/                        # Flat stdlib modules backing bin/qstack
 ├── defaults.json               # Layer-1 schema & default values
+├── upstream-skills.json        # Pinned upstream skill baseline for `qstack upstream`
 ├── hooks/hooks.json            # Claude SessionStart hook -> qstack session-context
 ├── rules/
 │   ├── session.md              # Compact always-on hook payload
@@ -549,6 +550,7 @@ qstack/
 │   ├── autonomy.md             # Autonomy switches & non-overridable holds
 │   └── worker.md               # Subagent worker-rules template
 ├── skills/                     # 26 native skills (each with SKILL.md + agents/openai.yaml + companions)
+├── evals/                      # Zero-dependency stdlib A/B evaluation harness & suites
 ├── examples/dust-iq/           # Complete real-world team + personal config example
 ├── tests/
 │   ├── fake_gh.py              # Strict stand-in `gh` CLI for deterministic testing
@@ -556,7 +558,12 @@ qstack/
 │   ├── test_merge_watch.py     # Merge gate, anchor, holds, self-approval, sprint-name
 │   ├── test_board_and_task.py  # board-sync, pull-main, task CLI against real git repos
 │   ├── test_evolution.py       # probe, evidence, events/stats, worktree sweep, sync-antigravity
-│   └── test_v090.py            # Trusted policy, dynamic shim, verify/dirty guard, timing stats, merge cleanup
+│   ├── test_autopilot.py       # autopilot breakers, trail audit, patch-id carry-over, --unattended
+│   ├── test_dashboard.py       # dashboard data collectors, static HTML export, loopback server
+│   ├── test_evals.py           # eval schema validation, sandbox isolation, graders, stats, reports
+│   ├── test_v090.py            # Trusted policy, dynamic shim, verify/dirty guard, timing stats, merge cleanup
+│   ├── test_v091.py            # Auto cross-vendor reviewers, priority, and guided setup
+│   └── test_v092.py            # Upstream skill check/diff/sync and multi-runtime upgrade CLI
 └── LICENSE                     # MIT + third-party notices
 ```
 

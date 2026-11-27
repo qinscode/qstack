@@ -7,7 +7,7 @@ Opus 5.5 High, each with and without the qstack harness) and generates:
   - ``comparison.md``    (Chinese/bilingual GitHub-flavored Markdown report)
   - ``comparison.html``  (self-contained zero-CDN visual HTML5 dashboard)
 
-Python 3.9+ standard library only; safe under ``python3 -I``.
+Python 3.12+ standard library only; safe under ``python3 -I``.
 
 Usage:
     python3 -I evals/compare.py \\

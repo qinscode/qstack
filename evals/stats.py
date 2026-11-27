@@ -1,6 +1,6 @@
 """Statistical analysis engine for qstack A/B evaluations.
 
-Python 3.9+ standard library only (safe under ``python3 -I``).
+Python 3.12+ standard library only (safe under ``python3 -I``).
 """
 
 from __future__ import annotations

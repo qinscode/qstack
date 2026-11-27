@@ -1,4 +1,4 @@
-"""qstack A/B evaluation framework (Python 3.9+ standard library only)."""
+"""qstack A/B evaluation framework (Python 3.12+ standard library only)."""
 
 from __future__ import annotations
 
