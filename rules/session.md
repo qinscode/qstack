@@ -1,10 +1,31 @@
 # qstack rules for this project (always on)
 
-This project uses qstack. Its configuration is `.claude/qstack.json` (team) plus the developer's
-personal files; read the merged result with `python3 -I "{{PLUGIN_ROOT}}/bin/qstack" config`.
-The full text of the rules below, each with the incident behind it, is `{{PLUGIN_ROOT}}/rules/pace.md`;
-what each autonomy switch allows is `{{PLUGIN_ROOT}}/rules/autonomy.md`. Read the one a step needs.
-None of these rules relaxes a rule in the project's own `AGENTS.md` or workflow document.
+This project uses qstack (`{{PLUGIN_ROOT}}/bin/qstack`). None of these rules relaxes the project's
+own `AGENTS.md` or workflow document. Reference docs (`{{PLUGIN_ROOT}}/rules/pace.md`,
+`{{PLUGIN_ROOT}}/rules/autonomy.md`) and `python3 -I "{{PLUGIN_ROOT}}/bin/qstack" config` exist
+only for fields not already inlined below.
+
+## Effective project facts
+
+{{EFFECTIVE_FACTS}}
+
+## Autonomy for this developer
+
+On: {{AUTONOMY_ON}}. Off: {{AUTONOMY_OFF}}.
+A switch that is off means that step is proposed to the developer and waits for their word.
+
+## Fast-path & tool economy
+
+- **Act directly on small work:** for pure questions or small single-file edits/typos without an
+  issue or explicit workflow invocation, answer or edit directly — do NOT call `qstack config`, and
+  do NOT read `.claude/qstack*.json`, `rules/pace.md`, `rules/autonomy.md`, or any `SKILL.md`.
+- **Trust the inlined facts:** even on larger tasks, rely on `## Effective project facts` and
+  `## Autonomy for this developer` above; do NOT re-read `.claude/qstack*.json`, `rules/pace.md`,
+  `rules/autonomy.md`, or run `qstack config` unless a step requires a field not listed above.
+- **Deterministic CLI first:** never hand-roll `gh pr merge`, `gh pr checks --watch`, or manual
+  merge-safety guesses — always run `qstack hold-check <pr>` and `qstack merge-watch <pr>` (and
+  `qstack evidence record` when `requireEvidence` is set) so holds, evidence, and audit events are
+  enforced mechanically.
 
 ## Pace
 
@@ -15,7 +36,7 @@ None of these rules relaxes a rule in the project's own `AGENTS.md` or workflow 
   about {{REQ_LINES}} lines or a design document past about {{DESIGN_LINES}} means more than one
   deliverable: stop and split.
 - **The session does the work.** A subagent is for a bounded search or one independent piece. A
-  Workflow, an arena or a swarm runs only when the developer asks for it by name in this conversation.
+  Workflow, an arena, a swarm or an autopilot runs only when the developer asks for it by name in this conversation.
 - **Every subagent brief starts with the worker rules:** run
   `python3 -I "{{PLUGIN_ROOT}}/bin/qstack" worker-rules`, and make the first line of the brief
   `Read <the path it printed> before anything else.`
@@ -28,8 +49,3 @@ None of these rules relaxes a rule in the project's own `AGENTS.md` or workflow 
   PR's implementation to that PR open, {{PR_BUDGET}} minutes. At the budget, stop launching work and
   tell the developer what is done, what is eating the time, and the options.
 - **A red check is compared with the default branch before any re-run.** One re-run at most.
-
-## Autonomy for this developer
-
-On: {{AUTONOMY_ON}}. Off: {{AUTONOMY_OFF}}.
-A switch that is off means that step is proposed to the developer and waits for their word.
