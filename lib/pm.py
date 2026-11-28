@@ -2510,11 +2510,11 @@ def run_pm_cycle(
     else:
         if portfolio_blockers:
             action = "escalate"
+        elif dispatch_limit <= 0:
+            action = "at_capacity"
         elif not candidates:
             has_esc = bool(nxt.get("escalations")) or bool(nxt.get("decisionFrontier"))
             action = "escalate" if has_esc else "idle"
-        elif dispatch_limit <= 0:
-            action = "at_capacity"
         else:
             eligible_for_dispatch = []
             for idx_c, cand in enumerate(candidates):
