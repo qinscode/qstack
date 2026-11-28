@@ -676,7 +676,7 @@ class InstallerCliTest(unittest.TestCase):
             pkg = json.load(fh)
         with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
             plugin = json.load(fh)
-        self.assertEqual(pkg["name"], "qstack")
+        self.assertEqual(pkg["name"], "@qinscode/qstack")
         self.assertEqual(pkg["version"], plugin["version"])
         self.assertEqual(pkg["bin"]["qstack"], "./bin/qstack-npx.mjs")
         self.assertEqual(pkg["publishConfig"]["access"], "public")

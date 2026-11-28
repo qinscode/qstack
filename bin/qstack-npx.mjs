@@ -3,7 +3,7 @@
  * Zero-dependency npx entrypoint for qstack.
  *
  * - Runs `qstack install` by default when invoked with no arguments or install flags
- *   (e.g. `npx qstack` or `npx qstack --dry-run`).
+ *   (e.g. `npx @qinscode/qstack` or `npx @qinscode/qstack --dry-run`).
  * - Passes explicit subcommands (e.g. `doctor`, `init`, `reviewers`) directly to `bin/qstack`.
  * - Preserves full native TTY interactivity (`stdio: "inherit"`) and Python isolated mode (`-I`).
  * - When executed from an ephemeral npm `_npx` cache during real `install`, mirrors the lean
@@ -176,7 +176,7 @@ function resolveForwardArgs(rawArgs) {
   if (first === "-h" || first === "--help" || first === "help") {
     return rawArgs;
   }
-  // Leading flags (e.g. `npx qstack --dry-run --yes`) target `install`.
+  // Leading flags (e.g. `npx @qinscode/qstack --dry-run --yes`) target `install`.
   if (first.startsWith("-")) {
     return ["install", ...rawArgs];
   }
