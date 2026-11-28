@@ -110,3 +110,28 @@ jobs:
           res = unittest.TextTestRunner(verbosity=2).run(suite)
           sys.exit(0 if res.wasSuccessful() else 1)
           '
+
+  release:
+    name: Tag release
+    # The only thing that creates v<version> tags (AGENTS.md -> Releases). It needs every other
+    # job, so a version is released only from a green main commit.
+    needs: [validate, unit-core, unit-evals]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag the plugin version when it has no tag yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(python3 -I -c 'import json; print(json.load(open(".claude-plugin/plugin.json", encoding="utf-8"))["version"])')"
+          tag="v${version}"
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+            echo "${tag} already exists; nothing to release."
+            exit 0
+          fi
+          gh release create "${tag}" --target "${GITHUB_SHA}" --title "${tag}" --generate-notes \
+            --notes "Changes: https://github.com/${GITHUB_REPOSITORY}/blob/${tag}/CHANGELOG.md"
