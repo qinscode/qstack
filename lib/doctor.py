@@ -344,6 +344,16 @@ def cmd_doctor(cfg, args):
         elif dash_cfg is not None:
             add("FAIL", f"dashboard = {dash_cfg!r}: must be an object")
 
+    pm_cfg = data.get("pm")
+    if isinstance(pm_cfg, dict):
+        for key in ("staleInProgressDays", "staleBacklogDays"):
+            val = pm_cfg.get(key)
+            if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+                add("FAIL", f"pm.{key} = {val!r}: must be an integer >= 1")
+        check_path("pm.roadmapFile", pm_cfg.get("roadmapFile"), want_dir=False)
+    elif pm_cfg is not None:
+        add("FAIL", f"pm = {pm_cfg!r}: must be an object")
+
     if cfg.main_checkout:
         wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=cfg.main_checkout)
         if wt_out.returncode == 0:

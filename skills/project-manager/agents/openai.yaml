@@ -1,0 +1,5 @@
+interface:
+  display_name: "Project Manager"
+  short_description: "Portfolio intelligence, dependency & traceability audit, and next-task advisor"
+policy:
+  allow_implicit_invocation: false

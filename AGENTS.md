@@ -1,18 +1,18 @@
 # AGENTS.md (`qstack`)
 
-`qstack` is a self-contained, zero-dependency issue-to-merged-PR workflow plugin for coding agents (Claude Code, Codex, and Antigravity). It bundles 25 native engineering skills, always-on rules, a `SessionStart` hook, and a deterministic Python CLI (`bin/qstack`) backed by `lib/`, plus an optional companion plugin (`qstack-dashboard@qstack` under `plugins/qstack-dashboard/`).
+`qstack` is a self-contained, zero-dependency issue-to-merged-PR workflow plugin for coding agents (Claude Code, Codex, and Antigravity). It bundles 26 native engineering skills, always-on rules, a `SessionStart` hook, and a deterministic Python CLI (`bin/qstack`) backed by `lib/`, plus an optional companion plugin (`qstack-dashboard@qstack` under `plugins/qstack-dashboard/`).
 
 ## Repository Layout
 
 - `bin/qstack` — Python 3.12+ stdlib CLI entrypoint (`python3 -I` isolated-mode safe).
 - `bin/qstack-npx.mjs` & `package.json` — Zero-dependency `npx` wrapper (`npx github:qinscode/qstack`) launching `python3 -I bin/qstack` with native TTY pass-through and `_npx` cache persistence.
 - `install.sh` — Zero-dependency POSIX `sh` bootstrap script that checks Python 3.12+, locates/fetches `qstack`, and launches `qstack install`.
-- `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `tui`, `installer`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `dashboard_proxy`, `upstream`, `common`).
+- `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `tui`, `installer`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `project`, `pm`, `dashboard_proxy`, `upstream`, `common`).
 - `plugins/qstack-dashboard/` — Optional companion plugin (`qstack-dashboard@qstack`) registered in `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, containing `.claude-plugin/`, `.codex-plugin/`, `bin/qstack-dashboard`, `dashboard_lib/` (`dashboard`, `dashboard_data`, `dashboard_ui`), and `skills/dashboard/`.
 - `defaults.json` — Layer-1 schema and default configuration values.
 - `upstream-skills.json` — Pinned upstream skill baseline for `qstack upstream`.
 - `rules/` — Plugin-shipped rules (`session.md`, `codex.md`, `antigravity.md`, `pace.md`, `autonomy.md`, `worker.md`). Note: these are shipped to repos using `qstack`, not project rules for developing `qstack` itself.
-- `skills/` — 25 bundled core skills, each with `SKILL.md`, `agents/openai.yaml`, and any companion docs.
+- `skills/` — 26 bundled core skills, each with `SKILL.md`, `agents/openai.yaml`, and any companion docs.
 - `hooks/hooks.json` — Claude Code `SessionStart` hook (`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" session-context`).
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` — Plugin and marketplace manifests for Claude Code and Codex.
 - `evals/` — Zero-dependency A/B benchmarking and evaluation framework (`cli.py`, `runner.py`, `sandbox.py`, `adapters.py`, `graders.py`, `extra_graders.py`, `extra_mock.py`, `schema.py`, `stats.py`, `report.py`, `compare.py`, `suites/`, `README.md`, `LESSONS.md`).
@@ -51,7 +51,7 @@
   - `agents/openai.yaml` for Codex packaging.
 - Do not introduce references to legacy `mattpocock-skills`, `qstack resolve`, `codex-review-code`, or `codex-review-prd`.
 - Keep invocation locks intact:
-  - Must have `disable-model-invocation: true` in `SKILL.md` AND `allow_implicit_invocation: false` in `agents/openai.yaml`: `autopilot`, `to-spec`, `to-tickets`, `implement-spec`, `triage`, `wayfinder`, `handoff`.
+  - Must have `disable-model-invocation: true` in `SKILL.md` AND `allow_implicit_invocation: false` in `agents/openai.yaml`: `autopilot`, `project-manager`, `to-spec`, `to-tickets`, `implement-spec`, `triage`, `wayfinder`, `handoff`.
   - Must also have `allow_implicit_invocation: false` in `agents/openai.yaml`: `flow`, `arena`, `swarm`.
 - `${CLAUDE_PLUGIN_ROOT}` is expanded by Claude Code in skill bodies and hook commands, **not** in prompts sent to subagents or external reviewer CLIs—always pass resolved absolute paths.
 - Keep versions synchronized across `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `README.md` (`**Status:**` and release history), as enforced by `test_plugin_version_matches_readme`.
@@ -95,3 +95,4 @@ Targeted test modules:
 - `tests/test_v091.py` — auto cross-vendor reviewers, priority resolution, and `reviewers setup`.
 - `tests/test_v092.py` — upstream skill check/diff/three-way sync and multi-runtime `qstack upgrade`.
 - `tests/test_installer.py` — `lib/tui` widgets/width/color degradation, `qstack install` interactive/flag/dry-run/JSON flows, `qstack init` interactive & `--smart`, `reviewers setup` TUI, and `install.sh` bootstrap checks.
+- `tests/test_pm.py` — core `lib/project.py` extraction, `qstack pm` (`status`, `graph`, `trace`, `next`, `reconcile` dry-run & guarded `safe-mechanical` `--apply`), `pm.*` config/doctor checks.

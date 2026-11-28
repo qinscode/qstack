@@ -1,7 +1,7 @@
 {
   "name": "qstack",
-  "version": "0.10.3",
-  "description": "Self-contained, configurable issue-to-merged-PR workflow plugin for coding agents: orchestrator (flow), spec/planning/TDD/review skills, deterministic task/board/merge CLIs, multi-model peer reviewers (Codex + Antigravity + Claude), and pace/autonomy rules driven by .claude/qstack.json.",
+  "version": "0.11.0",
+  "description": "Self-contained, configurable issue-to-merged-PR workflow plugin for coding agents: orchestrator (flow), spec/planning/TDD/review/PM skills, deterministic task/board/merge/pm CLIs, multi-model peer reviewers (Codex + Antigravity + Claude), and pace/autonomy rules driven by .claude/qstack.json.",
   "license": "MIT",
   "author": {
     "name": "qinscode"

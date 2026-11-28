@@ -43,6 +43,10 @@ Usage (run from any checkout or worktree of the project):
   qstack dashboard [serve|build|data] [...]
                                 optional project-scoped progress dashboard proxy (requires the
                                 optional `qstack-dashboard` companion plugin)
+  qstack pm <status|graph|trace|next|reconcile> [...]
+                                deterministic project intelligence: portfolio health/risks, DAG
+                                cycles & critical path, REQ->AC->Test->PR->Evidence traceability,
+                                transparent next-task recommendations, and tiered reconciliation
   qstack board-sync [--issue <N>] [--pr <M>]
                                 add issue/PR to the project board, set Status, ensure and set the
                                 active Sprint (triple-guarded against partial GraphQL responses)
@@ -95,6 +99,7 @@ from lib.events import cmd_stats  # noqa: E402
 from lib.evidence import cmd_evidence, cmd_verify  # noqa: E402
 from lib.installer import cmd_install  # noqa: E402
 from lib.merge import cmd_hold_check, cmd_merge_watch  # noqa: E402
+from lib.pm import cmd_pm  # noqa: E402
 from lib.pull_main import cmd_pull_main  # noqa: E402
 from lib.reviewers import cmd_reviewers  # noqa: E402
 from lib.task import cmd_task  # noqa: E402
@@ -124,6 +129,7 @@ COMMANDS = {
     "evidence": cmd_evidence,
     "stats": cmd_stats,
     "dashboard": cmd_dashboard,
+    "pm": cmd_pm,
     "board-sync": cmd_board_sync,
     "pull-main": cmd_pull_main,
     "task": cmd_task,

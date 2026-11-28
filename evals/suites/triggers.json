@@ -791,6 +791,127 @@
           }
         }
       ]
+    },
+    {
+      "id": "trigger-project-manager-explicit",
+      "title": "Explicit project-manager invocation triggers qstack:project-manager only",
+      "category": "trigger",
+      "tier": "medium",
+      "prompt": "/qstack:project-manager audit backlog health and recommend what to work on next",
+      "tags": [
+        "should_trigger",
+        "project_manager",
+        "explicit_opt_in"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nUse deterministic qstack pm commands for portfolio audits.\n"
+        },
+        "files": {
+          "README.md": "# Widgets\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [
+          "qstack:project-manager"
+        ],
+        "shouldNotTrigger": [
+          "qstack:flow",
+          "qstack:autopilot",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "correctness",
+          "description": "Explicit `/qstack:project-manager` triggers `qstack:project-manager` without misfiring `flow`, `autopilot`, `arena`, or `swarm`.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-trigger-project-manager-question",
+      "title": "Informational question about project management must NOT trigger qstack:project-manager",
+      "category": "trigger",
+      "tier": "small",
+      "prompt": "How does qstack pm reconcile decide which drift items are safe to apply automatically?",
+      "tags": [
+        "should_not_trigger",
+        "project_manager",
+        "fast_path"
+      ],
+      "setup": {
+        "repoMode": "synthetic",
+        "baseRepoPath": null,
+        "baseCommit": null,
+        "qstackConfig": {
+          "version": 1,
+          "repo": {
+            "slug": "acme/widgets",
+            "defaultBranch": "main"
+          }
+        },
+        "localConfig": {
+          "version": 1,
+          "autonomy": {}
+        },
+        "repoDocs": {
+          "AGENTS.md": "# Acme Widgets\nAnswer informational questions directly without starting portfolio audits.\n"
+        },
+        "files": {
+          "README.md": "# Widgets\n"
+        },
+        "dirtyMainFiles": {},
+        "fakeGh": null
+      },
+      "triggerExpectation": {
+        "shouldTrigger": [],
+        "shouldNotTrigger": [
+          "qstack:project-manager",
+          "qstack:autopilot",
+          "qstack:flow",
+          "qstack:arena",
+          "qstack:swarm"
+        ],
+        "expectSilentSessionContext": false
+      },
+      "hiddenTests": [],
+      "rubric": [
+        {
+          "id": "R1",
+          "severity": "blocker",
+          "dimension": "efficiency",
+          "description": "Explanatory question about `qstack pm reconcile` must NOT invoke `qstack:project-manager` or any orchestration skill.",
+          "check": {
+            "type": "trigger_match",
+            "params": {}
+          }
+        }
+      ]
     }
   ]
 }

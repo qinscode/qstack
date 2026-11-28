@@ -40,6 +40,7 @@ AGENTS_SKILL_PATH_RE = re.compile(r"\.agents/skills/([a-z0-9][a-z0-9-]*)/SKILL\.
 LOCKED_OUTWARD_SKILLS = frozenset(
     {
         "autopilot",
+        "project-manager",
         "flow",
         "to-spec",
         "to-tickets",

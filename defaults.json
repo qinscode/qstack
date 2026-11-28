@@ -133,6 +133,11 @@
       "metrics"
     ]
   },
+  "pm": {
+    "staleInProgressDays": 7,
+    "staleBacklogDays": 30,
+    "roadmapFile": null
+  },
   "autonomy": {
     "selfAnswerSpecGates": false,
     "actOnReviewFindings": false,

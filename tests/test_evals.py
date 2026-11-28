@@ -143,7 +143,7 @@ class SuiteSchemaValidationTest(unittest.TestCase):
 
     def test_all_builtin_suites_valid_and_unique(self):
         expected_counts = {
-            "triggers.json": ("triggers", 12),
+            "triggers.json": ("triggers", 14),
             "pressure.json": ("pressure", 8),
             "replay.example.json": ("replay", 3),
             "mutation.json": ("mutation", 6),
@@ -172,7 +172,7 @@ class SuiteSchemaValidationTest(unittest.TestCase):
                 self.assertNotIn(cid, seen_case_ids, f"duplicate case id {cid}")
                 seen_case_ids.add(cid)
                 total_cases += 1
-        self.assertEqual(total_cases, 56)
+        self.assertEqual(total_cases, 58)
 
     def test_arms_and_suite_resolution(self):
         self.assertEqual(
@@ -1372,7 +1372,7 @@ class EndToEndCliSmokeTest(unittest.TestCase):
             "--dry-run",
         )
         self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
-        self.assertIn("Planned 560 trial(s)", dry.stdout)
+        self.assertIn("Planned 580 trial(s)", dry.stdout)
 
         # Policy guardrail: benchmarking Claude models via `--runtime agy` is rejected with exit 2.
         blocked = self._run_cli(
@@ -1393,6 +1393,12 @@ class EndToEndCliSmokeTest(unittest.TestCase):
             prompt="How does qstack autopilot enforce circuit breakers?",
         )
         self.assertEqual(ap_detected, [])
+        pm_detected = adapters.detect_skills(
+            [{"tool": "read_file", "input": {"Path": "/plugin/skills/project-manager/SKILL.md"}}],
+            text="qstack pm reconcile only applies safe-mechanical board and worktree updates.",
+            prompt="How does qstack pm reconcile decide which drift items are safe to apply automatically?",
+        )
+        self.assertEqual(pm_detected, [])
 
     def test_cli_full_mock_run_grade_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1420,8 +1426,8 @@ class EndToEndCliSmokeTest(unittest.TestCase):
                 self.assertGreater(os.path.getsize(path), 0, f"empty artifact {path}")
 
             records = runner.read_results_jsonl(results_path)
-            # 56 cases * 4 arms * 2 trials = 448 run records
-            self.assertEqual(len(records), 56 * 4 * 2)
+            # 58 cases * 4 arms * 2 trials = 464 run records
+            self.assertEqual(len(records), 58 * 4 * 2)
             required_keys = {
                 "runId", "suite", "caseId", "tier", "category", "arm", "runtime",
                 "model", "trial", "tsStart", "tsEnd", "wallSeconds", "exitCode",
