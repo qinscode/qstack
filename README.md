@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.11.0` (2026-11-28) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.12.0` (2026-11-28) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -635,7 +635,7 @@ qstack/
 └── LICENSE                     # MIT + third-party notices
 ```
 
-Run the full test suite and plugin validator before committing changes to `qstack`:
+GitHub Actions CI (`.github/workflows/ci.yml`) automatically runs the parallel verification pipeline (`validate`, `unit-core`, and `unit-evals`) on every push to `main` and pull request, so local full-suite runs are not required before every commit. To run checks on demand locally:
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -662,8 +662,10 @@ claude plugin validate .
 
 ## Release history
 
-- **`v0.11.0` (2026-11-28)** — Manual SDD Workflow (`qstack:sdd`, `write-spec`, `write-plan`, `execute-plan`) & Project Intelligence (`lib/project.py`, `qstack pm`, `qstack:project-manager`):
+- **`v0.12.0` (2026-11-28)** — Manual SDD Workflow (`qstack:sdd`, `write-spec`, `write-plan`, `execute-plan`) & Non-Destructive Reviewer Toggle (`reviewers.enabled`):
   - **Manual human-gated SDD & intuitive skill names (`qstack:sdd`, `docs/sdd-guide.md`):** added explicit 7-stage manual SDD workflow (`qstack:sdd`, synced across Claude Code, Codex, and Antigravity) with per-stage human checkpoints and stateless progress derivation; renamed `to-spec` → `write-spec` (adding local `.scratch/<feature-slug>/spec.md` dual storage alongside GitHub Issues), `to-tickets` → `write-plan`, and `implement-spec` → `execute-plan` (adding default step-by-step TDD checkpoint execution alongside parallel worktree mode), updating `upstream-skills.json` mappings cleanly.
+  - **Non-destructive peer-review toggle (`reviewers.enabled`):** added `reviewers.enabled` config switch plus `qstack reviewers enable|disable` CLI so developers can toggle external peer reviewers cleanly without erasing their configured `reviewers.default` or priority order.
+- **`v0.11.0` (2026-11-28)** — Project Intelligence & Guided Portfolio Management (`lib/project.py`, `qstack pm`, and `qstack:project-manager`):
   - **Shared core project state engine (`lib/project.py`):** extracted read-only GitHub/Spec/Roadmap/Triage/Drift/Worktree/Evidence collection out of optional `qstack-dashboard` into core `lib/project.py` so both core CLI agents and `qstack-dashboard` consume a single deterministic projection without duplication (keeping 100% backward-compatible re-exports in `dashboard_data.py`).
   - **Deterministic `qstack pm` CLI (`lib/pm.py`):** added `qstack pm status` (portfolio health, evidence-backed delivery risks including `events.jsonl` rework rate, stale backlog, and semantic-review duplicate candidates), `qstack pm graph` (Tarjan SCC cycle detection + `--check`, weighted critical path, transitive unblock leverage, dangling blockers, and parent-all-children-closed anomalies), `qstack pm trace` (`REQ → AC → Test → Issue → PR → Evidence` traceability scanning repository test files against `spec.acceptanceIdFormats`), `qstack pm next` (transparent, convergence-first signal ranking excluding blocked/`ready-for-human`/Wayfinder items with explicit route recommendations), and `qstack pm reconcile` (read-only 3-tier audit by default; `--apply` strictly confined to trusted `safe-mechanical` board/worktree sync without ever silently editing specs, code, or closing issues).
   - **Locked `qstack:project-manager` skill & `evals/` coverage:** added explicit-only `skills/project-manager/` (`disable-model-invocation: true`, `allow_implicit_invocation: false`, omitted from Antigravity auto-triggers), team-only `pm.*` config defaults and `qstack doctor` validation, comprehensive `tests/test_pm.py`, and explicit/negative trigger cases in `evals/suites/triggers.json`.
