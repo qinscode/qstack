@@ -320,6 +320,7 @@ class PmCliTest(unittest.TestCase):
                 "pm": {"staleInProgressDays": 7, "staleBacklogDays": 30, "roadmapFile": "docs/ROADMAP.md"},
             },
         )
+        self._write_text(".gitignore", "__pycache__/\n*.pyc\n")
         self._write_text("docs/ROADMAP.md", "# Roadmap\n\n## Phase 1\n- [ ] Ship billing (#10)\n")
         _git(self.repo, "add", ".")
         _git(self.repo, "commit", "-q", "-m", "initial commit")
