@@ -5,7 +5,7 @@
 ## Repository Layout
 
 - `bin/qstack` — Python 3.12+ stdlib CLI entrypoint (`python3 -I` isolated-mode safe).
-- `bin/qstack-npx.mjs` & `package.json` — Zero-dependency `npx` wrapper (`npx qstack`) launching `python3 -I bin/qstack` with native TTY pass-through and ephemeral cache persistence (`_npx`, `pnpm dlx`, `bunx`).
+- `bin/qstack-npx.mjs` & `package.json` — Zero-dependency `npx` wrapper (`npx @qinscode/qstack`) launching `python3 -I bin/qstack` with native TTY pass-through and ephemeral cache persistence (`_npx`, `pnpm dlx`, `bunx`).
 - `install.sh` — Zero-dependency POSIX `sh` bootstrap script that checks Python 3.12+, locates/fetches `qstack`, and launches `qstack install`.
 - `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `tui`, `installer`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `project`, `pm`, `dashboard_proxy`, `upstream`, `common`).
 - `plugins/qstack-dashboard/` — Optional companion plugin (`qstack-dashboard@qstack`) registered in `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, containing `.claude-plugin/`, `.codex-plugin/`, `bin/qstack-dashboard`, `dashboard_lib/` (`dashboard`, `dashboard_data`, `dashboard_ui`), and `skills/dashboard/`.
