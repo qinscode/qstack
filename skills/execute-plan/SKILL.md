@@ -14,7 +14,7 @@ If `.claude/qstack.json` exists, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qsta
 
 - Read `cfg.docs.issueTracker` for how tickets and PRs close work (if non-null).
 - Read `cfg.tests.targeted` and `cfg.tests.never` — run targeted tests only, never forbidden whole-repo commands.
-- Start EVERY subagent brief with `Read <worker-rules path> before anything else.`
+- Start EVERY subagent with a **fresh context window**, with `Read <worker-rules path> before anything else.` as line 1 of its brief.
 - Communicate primarily through **context pointers** (paths/URLs to the spec, slices, research notes, and commits); don't paste large duplicate blobs.
 
 ## Choose Execution Mode
@@ -40,13 +40,13 @@ If `.claude/qstack.json` exists, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qsta
    1. Read the spec and all slices to understand the full task graph.
    2. (Optional) Use an **exploration subagent** to gather relevant codebase files or external documentation, saving its markdown notes under `<main checkout>/<cfg.task.workDir>/<issue>/` (accessible to all worktrees) so implementer subagents stay focused on implementation.
    3. Create the integration branch from `origin/<cfg.repo.defaultBranch>`. If the issue tracker closes work through PRs or the user asks for one, open a draft PR after the first merge in step 5, marked as closing the spec and tickets.
-   4. Launch **implementer subagents** (in the background where possible, each with a deadline wake-up per `rules/pace.md`), each in its own worktree on its own branch. Each implementer subagent:
+   4. Launch a fresh **implementer subagent** for each slice (in the background where possible, each with a deadline wake-up per `rules/pace.md`), each in its own worktree on its own branch. Each implementer subagent:
       - starts its brief with `Read <worker-rules path> before anything else.`;
       - confirms its worktree is based on the integration branch before starting (resetting onto it if not);
       - uses `qstack:tdd` to build the slice (running only targeted tests, never `cfg.tests.never`);
       - merges the integration branch tip into its own branch before reporting done.
    5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
-   6. If this advances the **frontier** of unblocked slices, launch implementer subagents for the newly unblocked slices.
-   7. Once all slices are complete, run `qstack:code-review` on the integration branch against `origin/<cfg.repo.defaultBranch>`. Fix all verified issues in a single **implementer subagent** (and run `qstack:peer-review-code` when `cfg.reviewers.enabled` is not `false` and `cfg.reviewers.default` is non-empty).
+   6. If this advances the **frontier** of unblocked slices, launch fresh implementer subagents for the newly unblocked slices.
+   7. Once all slices are complete, run `qstack:code-review` on the integration branch against `origin/<cfg.repo.defaultBranch>`. Fix all verified issues in a single fresh **implementer subagent** (and run `qstack:peer-review-code` when `cfg.reviewers.enabled` is not `false` and `cfg.reviewers.default` is non-empty).
    8. If a draft PR exists, mark it ready for review (or hand off to `cfg.ship.skill`). Otherwise resolve each ticket per `cfg.docs.issueTracker` (or update local `.scratch/` statuses) and report the integration branch.
    9. Clean up all temporary **implementer subagent** worktrees (never touching external `.claude/worktrees/*` or `~/.gemini/antigravity/worktrees/*` sessions).

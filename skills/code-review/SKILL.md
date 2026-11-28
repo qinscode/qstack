@@ -10,7 +10,7 @@ Two-axis review of the diff between `HEAD` and a fixed point:
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Spec**: does the code faithfully implement the originating issue / spec?
 
-Both axes run as **parallel subagents** so they don't pollute each other's context, then this skill aggregates their findings.
+Both axes run as **parallel subagents** so they don't pollute each other's context, then this skill aggregates their findings. Start every subagent with a fresh context window.
 
 ## Configuration (read first when in a qstack project)
 
@@ -42,7 +42,7 @@ Look for the originating spec, in this order:
 
 ### 3. Identify the standards sources
 
-Include `cfg.docs.codingStandards` (when set), plus any `CODING_STANDARDS.md`, `CONTRIBUTING.md`, or path-scoped standards docs in `docs/standards/` covering the changed areas.
+Search the repo for every file that documents how code should be written. Include `cfg.docs.codingStandards` (when set), plus `CODING_STANDARDS.md` and `CONTRIBUTING.md` whenever they exist, and any path-scoped standards docs in `docs/standards/` covering the changed areas.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below (Fowler, _Refactoring_, ch. 3):
 
@@ -66,7 +66,7 @@ Baseline smells:
 
 ### 4. Spawn both subagents in parallel
 
-Start each subagent brief with `Read <worker-rules path> before anything else.` (when in a qstack project) and the checkout's absolute path. Run both in parallel and wait for their reports:
+Start each subagent with a fresh context window, opening its brief with `Read <worker-rules path> before anything else.` (when in a qstack project) and the checkout's absolute path. Issue both subagent calls together, in the foreground, and wait for their reports to aggregate:
 
 - **Standards subagent brief:** full diff command, commit list, the list of standards-source files from step 3, **plus the smell baseline pasted in full**. Instruct it: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard (cite file + rule); and (b) any baseline smell you spot (name it and quote the hunk). Distinguish hard violations from judgement calls; documented repo standards override the baseline. Skip anything tooling enforces. Under 400 words."
 - **Spec subagent brief:** full diff command, commit list, and the path or fetched contents of the spec. Instruct it: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but appear wrong. Quote the spec line for each finding. Under 400 words."

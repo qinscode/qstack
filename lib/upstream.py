@@ -260,6 +260,12 @@ def _check_one_source(src_name, src, explicit_ref=None):
         }
         for c in (comp.get("commits") or [])
     ]
+    ahead_by = int(comp.get("ahead_by") or 0)
+    compare_status = str(comp.get("status") or "")
+    up_to_date = (
+        str(src["pinnedSha"]).lower() == str(target_sha).lower()
+        or (compare_status == "behind" and ahead_by == 0)
+    )
     return {
         "name": src_name,
         "repo": src["repo"],
@@ -268,8 +274,9 @@ def _check_one_source(src_name, src, explicit_ref=None):
         "pinnedSha": src["pinnedSha"],
         "targetRef": target_ref,
         "targetSha": target_sha,
-        "upToDate": str(src["pinnedSha"]).lower() == str(target_sha).lower(),
-        "aheadBy": int(comp.get("ahead_by") or 0),
+        "compareStatus": compare_status or ("identical" if up_to_date else "ahead"),
+        "upToDate": up_to_date,
+        "aheadBy": ahead_by,
         "changedSkills": per_skill,
         "newUpstreamSkills": new_skills,
         "commits": commits,
@@ -312,7 +319,8 @@ def _cmd_upstream_check(cfg, args):
         print(f"  Pinned: {rep['pinnedRef'] or rep['pinnedSha'][:12]} ({rep['pinnedSha'][:12]})")
         print(f"  Target: {rep['targetRef']} ({rep['targetSha'][:12]})  ahead={rep['aheadBy']}")
         if rep["upToDate"]:
-            print("  Status: up to date")
+            note = " (pinned ahead of target ref)" if rep.get("compareStatus") == "behind" else ""
+            print(f"  Status: up to date{note}")
             continue
         if rep["changedSkills"]:
             print(f"  Tracked skills with upstream changes ({len(rep['changedSkills'])}):")

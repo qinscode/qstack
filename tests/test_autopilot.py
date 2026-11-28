@@ -221,6 +221,54 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertEqual(len(json.loads(shown.stdout)["rows"]), 1)
 
+        # `--current-run` scopes audit checks to the stretch starting at the latest `start` boundary row.
+        self.assertEqual(run([
+            "trail", "log",
+            "--file", trail_file,
+            "--phase", "start",
+            "--decision", "Resumed in fresh session",
+            "--why", "Prior run left unresolved items; start a clean stretch",
+            "--evidence", "agent:session-2",
+            "--result", "resumed",
+        ], self.repo, self.home).returncode, 0)
+        self.assertEqual(run([
+            "trail", "log",
+            "--file", trail_file,
+            "--phase", "iter-3",
+            "--decision", "Superseded speculative fix with verified change",
+            "--why", "Verified against real commit",
+            "--evidence", f"commit {head[:12]}",
+            "--result", "tests green",
+        ], self.repo, self.home).returncode, 0)
+
+        aud_cur = run(["trail", "audit-check", "--file", trail_file, "--current-run", "--json"], self.repo, self.home)
+        self.assertEqual(aud_cur.returncode, 0, aud_cur.stdout + aud_cur.stderr)
+        cur_data = json.loads(aud_cur.stdout)
+        self.assertTrue(cur_data["ok"])
+        self.assertTrue(cur_data["currentRunOnly"])
+        self.assertEqual(cur_data["totalRows"], 4)
+        self.assertEqual(cur_data["auditedRows"], 2)
+        self.assertEqual(cur_data["lastStartLine"], 4)
+        # Full audit (without --current-run) still surfaces the pre-start issues.
+        self.assertEqual(run(["trail", "audit-check", "--file", trail_file], self.repo, self.home).returncode, 1)
+
+        # An issue logged AFTER the latest `start` row fails `--current-run` too.
+        self.assertEqual(run([
+            "trail", "log",
+            "--file", trail_file,
+            "--phase", "iter-4",
+            "--decision", "Unverified guess",
+            "--why", "Need follow-up",
+            "--evidence", "commit deadbeef5678",
+            "--result", "INCONCLUSIVE",
+        ], self.repo, self.home).returncode, 0)
+        aud_cur_bad = run(["trail", "audit-check", "--file", trail_file, "--current-run", "--json"], self.repo, self.home)
+        self.assertEqual(aud_cur_bad.returncode, 1)
+        cur_bad = json.loads(aud_cur_bad.stdout)
+        self.assertFalse(cur_bad["ok"])
+        self.assertEqual(len(cur_bad["brokenCommitRefs"]), 1)
+        self.assertEqual(len(cur_bad["inconclusiveRows"]), 1)
+
     def test_autopilot_lifecycle_stagnation_pause_resume_finish_and_stats(self):
         git_run(self.repo, "checkout", "-q", "-b", "42-autopilot-feature")
         started = run([

@@ -107,8 +107,8 @@ User invokes with a loose idea.
 1. **Name the destination.** Invoke `qstack:grilling` and `qstack:domain-modeling` to pin down what this map is finding its way to.
 2. **Map the frontier.** Grill again, **breadth-first**, surfacing open decisions and first steps. If this surfaces no fog (the whole journey fits in one session), stop and ask the user how they'd like to proceed.
 3. **Create the map** (label `wayfinder:map`): Destination and Notes filled in, Decisions-so-far empty, fog sketched into **Not yet specified**.
-4. **Create the tickets you can specify now** as child issues of the map, then wire blocking edges and cross-references in a **second pass** (with real ids).
-5. **Fire the research subagents.** For each `research` ticket, spin up a subagent using `qstack:research` (with `qstack worker-rules` when in a qstack project) capturing findings on a throwaway `research/<name>` branch linked from the ticket (never open a PR for it).
+4. **Create the tickets you can specify now** as child issues of the map, then wire blocking edges and cross-references in a **second pass** (with real ids: a placeholder `#<n>` auto-links to an unrelated issue).
+5. **Fire the research subagents.** For each `research` ticket, spin up a subagent with a fresh context window using `qstack:research` (with `qstack worker-rules` when in a qstack project) capturing findings on a throwaway `research/<name>` branch linked from the ticket (push the branch, never open a PR for it).
 6. Stop: charting is one session's work; it hand-resolves nothing.
 
 ### Work through the map
@@ -117,7 +117,7 @@ User invokes with a map (URL or number). A ticket is optional.
 
 1. Load the **map** (low-res view, not every ticket body).
 2. Choose the ticket (named, or first frontier ticket in order). **Claim it** by assigning yourself before any work.
-3. Resolve it per its `wayfinder:<type>` label. Zoom on related/closed tickets on demand; consult skills named in `## Notes`. When in doubt, invoke `qstack:grilling` and `qstack:domain-modeling`.
+3. Resolve it as the type its `wayfinder:<type>` label names (see [Ticket Types](#ticket-types)). Read the label, not just the body: the body never states the type. Zoom on related/closed tickets on demand; consult skills named in `## Notes`. When in doubt, invoke `qstack:grilling` and `qstack:domain-modeling`.
 4. Record the resolution: post the answer as a **resolution comment**, **close** the issue, and **append a context pointer** to the map's Decisions-so-far.
 5. Add newly-surfaced tickets (create-then-wire), graduate newly specifiable fog from **Not yet specified**, close any ticket now out of scope, and update/delete tickets invalidated by the decision.
 

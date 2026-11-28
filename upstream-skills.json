@@ -5,8 +5,8 @@
       "repo": "mattpocock/skills",
       "track": "releases",
       "branch": "main",
-      "pinnedRef": "v1.3.1",
-      "pinnedSha": "24fe0ef7737efae15c87225755e9f6f5965e4888",
+      "pinnedRef": "main",
+      "pinnedSha": "bbadaa631c37af594e5a05c9cefacd9956136b18",
       "exclude": [
         "agents/openai.yaml"
       ],

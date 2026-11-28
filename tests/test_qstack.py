@@ -75,10 +75,11 @@ class QstackTest(unittest.TestCase):
         import re
         skills_dir = os.path.join(ROOT, "skills")
         dirs = sorted(d for d in os.listdir(skills_dir) if os.path.isdir(os.path.join(skills_dir, d)))
-        self.assertEqual(len(dirs), 27)
+        self.assertEqual(len(dirs), 28)
         self.assertIn("peer-review-code", dirs)
         self.assertIn("peer-review-prd", dirs)
         self.assertIn("project-manager", dirs)
+        self.assertIn("reframe", dirs)
         self.assertIn("sdd", dirs)
         self.assertIn("write-spec", dirs)
         self.assertIn("write-plan", dirs)
@@ -118,10 +119,10 @@ class QstackTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(codex_yaml), f"missing {codex_yaml}")
 
         # Outward-writing and manual-only skills must stay locked in Claude Code and Codex.
-        for locked in ("autopilot", "project-manager", "write-spec", "write-plan", "execute-plan", "triage", "wayfinder", "handoff"):
+        for locked in ("autopilot", "project-manager", "write-spec", "write-plan", "execute-plan", "triage", "wayfinder", "handoff", "reframe"):
             text = read(os.path.join(skills_dir, locked, "SKILL.md"))
             self.assertIn("disable-model-invocation: true", text, f"{locked} must lock model invocation")
-        for explicit_only in ("autopilot", "project-manager", "write-spec", "write-plan", "execute-plan", "triage", "wayfinder", "handoff", "sdd", "flow", "arena", "swarm"):
+        for explicit_only in ("autopilot", "project-manager", "write-spec", "write-plan", "execute-plan", "triage", "wayfinder", "handoff", "reframe", "sdd", "flow", "arena", "swarm"):
             codex_yaml = os.path.join(skills_dir, explicit_only, "agents", "openai.yaml")
             self.assertIn("allow_implicit_invocation: false", read(codex_yaml), codex_yaml)
 

@@ -269,6 +269,29 @@ class UpstreamAndUpgradeTest(unittest.TestCase):
         self.assertEqual(clean_data["pinnedRef"], "v1.3.3")
         self.assertEqual(clean_data["pinnedSha"], new_sha2)
 
+        # 8. Pinned ahead of the latest release (`status: "behind"`, `ahead_by: 0`) reports upToDate cleanly.
+        self._write_json(self.gh_file, {
+            "endpoints": {
+                "repos/mattpocock/skills/releases/latest": {"tag_name": "v1.3.2"},
+                "repos/mattpocock/skills/commits/v1.3.2": {"sha": new_sha},
+                f"repos/mattpocock/skills/compare/{new_sha2}...{new_sha}": {
+                    "status": "behind",
+                    "ahead_by": 0,
+                    "behind_by": 1,
+                    "commits": [],
+                    "files": [],
+                },
+            }
+        })
+        chk_ahead = run_qstack(["upstream", "check", "--json"], self.repo, self.home, extra_env=self._env())
+        self.assertEqual(chk_ahead.returncode, 0, chk_ahead.stderr)
+        ahead_rep = json.loads(chk_ahead.stdout)["sources"][0]
+        self.assertTrue(ahead_rep["upToDate"])
+        self.assertEqual(ahead_rep["compareStatus"], "behind")
+        chk_ahead_txt = run_qstack(["upstream", "check"], self.repo, self.home, extra_env=self._env())
+        self.assertEqual(chk_ahead_txt.returncode, 0, chk_ahead_txt.stderr)
+        self.assertIn("pinned ahead of target ref", chk_ahead_txt.stdout)
+
     def test_upgrade_check_and_multi_runtime_flow(self):
         # Verify --help under python3 -I for new top-level commands.
         for sub in ("upstream --help", "upgrade --help"):

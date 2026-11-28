@@ -58,7 +58,7 @@ Route specialized engineering steps to `qstack`'s native skills instead of impro
 
 Before calling `qstack autopilot finish --outcome completed`, when `cfg.pace.autopilot.crossModelTrailAudit` is `true` and external peer review is enabled (`cfg.reviewers.enabled` is not `false` and `cfg.reviewers.default` is non-empty):
 
-1. Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" trail audit-check --json` and resolve any broken commit references, missing evidence, or `INCONCLUSIVE` rows by appending superseding rows (never edit or delete trail history).
+1. Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" trail audit-check --json` (or pass `--current-run` on resumed multi-session trails to scope checks to this run's stretch from its latest `start` boundary row, still superseding any earlier row proven wrong by this run's work) and resolve any broken commit references, missing evidence, or `INCONCLUSIVE` rows by appending superseding rows (never edit or delete trail history).
 2. Resolve a **cross-vendor** read-only reviewer via `qstack reviewers --json` (with the default `reviewers.default: ["auto"]`, `qstack reviewers` automatically picks the highest-priority enabled & installed cross-vendor CLI; pass `--select` only to override).
 3. Launch the reviewer read-only using the exact command, timeout cap, and pre/post `qstack tree-snapshot` rules in [../peer-review-code/backends.md](../peer-review-code/backends.md). Give it:
    - the goal and Exit Predicate (`qstack autopilot status --json`);

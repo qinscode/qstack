@@ -82,7 +82,7 @@ Once the Exit Predicate holds locally (`action=ready_to_finish` or before shippi
 
 ## 6. Audit the Trail & Finalize
 
-1. Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" trail audit-check --json`. Fix any missing evidence or broken commit ref by appending a superseding row (never rewrite history).
+1. Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" trail audit-check --json` (or `--current-run` on resumed trails to audit this run's stretch since its latest `start` row). Fix any missing evidence or broken commit ref by appending a superseding row (never rewrite history).
 2. If `cfg.pace.autopilot.crossModelTrailAudit` is `true` and `cfg.reviewers.default` is non-empty, run the **Cross-Model Trail Audit** from [../SKILL.md](../SKILL.md).
 3. Finalize the run:
    ```bash

@@ -126,13 +126,15 @@ def prior_ts_range(rows):
     return f"{stamps[0]}..{stamps[-1]}"
 
 
-def audit_trail(cfg, path):
+def audit_trail(cfg, path, current_run_only=False):
     """Run deterministic structural and evidence-pointer checks over a decision trail."""
     if not path or not os.path.isfile(path):
         return {
             "path": path,
             "exists": False,
             "totalRows": 0,
+            "auditedRows": 0,
+            "currentRunOnly": bool(current_run_only),
             "ok": False,
             "structuralErrors": [f"trail file does not exist: {path}"],
             "weakEvidenceRows": [],
@@ -145,13 +147,18 @@ def audit_trail(cfg, path):
     weak_evidence = []
     broken_commits = []
     inconclusive = []
+    last_start_idx = None
     last_start_line = None
 
-    for row in rows:
+    for idx, row in enumerate(rows):
+        if row["phase"].strip().lower() == "start":
+            last_start_idx = idx
+            last_start_line = row["_line"]
+
+    audited_rows = rows[last_start_idx:] if (current_run_only and last_start_idx is not None) else rows
+
+    for row in audited_rows:
         lineno = row["_line"]
-        phase = row["phase"].strip().lower()
-        if phase == "start":
-            last_start_line = lineno
         if not row["evidence"].strip() or not row["why"].strip():
             weak_evidence.append({
                 "line": lineno,
@@ -178,11 +185,13 @@ def audit_trail(cfg, path):
                         "decision": row["decision"],
                     })
 
-    ok = not structural_errors and not weak_evidence and not broken_commits and not inconclusive and bool(rows)
+    ok = not structural_errors and not weak_evidence and not broken_commits and not inconclusive and bool(audited_rows)
     return {
         "path": path,
         "exists": True,
         "totalRows": len(rows),
+        "auditedRows": len(audited_rows),
+        "currentRunOnly": bool(current_run_only),
         "ok": ok,
         "structuralErrors": structural_errors,
         "weakEvidenceRows": weak_evidence,
@@ -231,6 +240,7 @@ def cmd_trail(cfg, args):
     p_aud.add_argument("--file", dest="trail_file", help="explicit trail TSV path")
     p_aud.add_argument("--issue", help="issue number")
     p_aud.add_argument("--run", dest="run_id", help="autopilot run ID")
+    p_aud.add_argument("--current-run", action="store_true", help="audit only rows from the latest `start` boundary row onward")
     p_aud.add_argument("--json", dest="as_json", action="store_true")
 
     try:
@@ -282,15 +292,20 @@ def cmd_trail(cfg, args):
             return 0
 
         if ns.subcmd == "audit-check":
-            report = audit_trail(cfg, path)
+            report = audit_trail(cfg, path, current_run_only=ns.current_run)
             if ns.as_json:
                 json.dump(report, sys.stdout, indent=2, ensure_ascii=False)
                 print()
             else:
+                scope_note = (
+                    f"current run: {report['auditedRows']}/{report['totalRows']} rows from line {report['lastStartLine']}"
+                    if report["currentRunOnly"] and report["lastStartLine"] is not None
+                    else f"{report['totalRows']} rows"
+                )
                 if report["ok"]:
-                    print(f"OK: trail {path} passed structural & evidence-pointer checks ({report['totalRows']} rows)")
+                    print(f"OK: trail {path} passed structural & evidence-pointer checks ({scope_note})")
                 else:
-                    print(f"FAIL: trail audit found issues in {path} ({report['totalRows']} rows):")
+                    print(f"FAIL: trail audit found issues in {path} ({scope_note}):")
                     for err in report["structuralErrors"]:
                         print(f"  - structural: {err}")
                     for item in report["weakEvidenceRows"]:

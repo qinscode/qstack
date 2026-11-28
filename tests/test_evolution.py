@@ -410,7 +410,7 @@ exit 0
         self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "write-spec", "SKILL.md")))
         self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "dashboard", "SKILL.md")))
         self.assertIn("Removed optional: dashboard", synced.stdout)
-        for locked in ("autopilot", "project-manager", "write-plan", "execute-plan", "wayfinder", "handoff"):
+        for locked in ("autopilot", "project-manager", "write-plan", "execute-plan", "wayfinder", "handoff", "reframe"):
             self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", locked, "SKILL.md")))
         self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
         self.assertIn("<!-- qstack-wrapper: flow -->", read_text(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))

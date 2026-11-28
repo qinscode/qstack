@@ -5,7 +5,7 @@ description: Investigate a question against high-trust primary sources and captu
 
 # Research
 
-Spin up a **background agent** to do the research (pairing it with a deadline wake-up per `rules/pace.md`), so you keep working while it reads. When inside a qstack project, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worker-rules` and start the subagent's brief with `Read <path> before anything else.`
+Spin up a **background agent** with a fresh context window to do the research (pairing it with a deadline wake-up per `rules/pace.md`), so you keep working while it reads. When inside a qstack project, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worker-rules` and start the subagent's brief with `Read <path> before anything else.`
 
 Its job:
 

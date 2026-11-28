@@ -88,7 +88,7 @@ Work the **frontier**: any slice whose blockers are all done. Do NOT close or mo
 
 ## Parent
 
-A reference to the parent issue on the tracker (if the source was an existing issue, otherwise omit this section).
+The parent issue's title followed by its reference on the tracker (if the source was an existing issue, otherwise omit this section).
 
 ## What to build
 

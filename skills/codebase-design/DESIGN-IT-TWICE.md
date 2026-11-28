@@ -18,7 +18,7 @@ Show this to the user, then immediately proceed to Step 2.
 
 ### 2. Spawn subagents
 
-Spawn 3+ subagents in parallel (when inside a qstack project, start each brief with `Read <worker-rules path> before anything else.`). Each must produce a **radically different** interface for the deepened module:
+Spawn 3+ subagents in parallel, each with a fresh context window (when inside a qstack project, start each brief with `Read <worker-rules path> before anything else.`). Each must produce a **radically different** interface for the deepened module:
 
 - Agent 1: "Minimize the interface: aim for 1–3 entry points max. Maximise leverage per entry point."
 - Agent 2: "Maximise flexibility: support many use cases and extension."

@@ -50,6 +50,7 @@ LOCKED_OUTWARD_SKILLS = frozenset(
         "triage",
         "wayfinder",
         "handoff",
+        "reframe",
         "arena",
         "swarm",
     }
