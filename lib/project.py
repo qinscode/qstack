@@ -412,42 +412,198 @@ def _extract_task_comments(comments, issue_author=None):
 
 
 PM_CLAIM_COMMENT_RE = re.compile(r"<!--\s*pm:claim\s+(\{.*?\})\s*-->", re.S)
+PM_HEARTBEAT_COMMENT_RE = re.compile(r"<!--\s*pm:heartbeat\s+(\{.*?\})\s*-->", re.S)
+PM_RELEASE_COMMENT_RE = re.compile(r"<!--\s*pm:release\s+(\{.*?\})\s*-->", re.S)
+GH_COMMENT_URL_ID_RE = re.compile(r"#issuecomment-(\d+)\b")
 
 
-def extract_latest_remote_claim(comments, now_utc=None):
-    """Extract the earliest active (unexpired) remote `<!-- pm:claim {...} -->` lease from issue comments."""
-    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
-    active = []
-    for c in comments or []:
+def _extract_comment_numeric_id(comment):
+    """Extract GitHub's monotonic numeric comment ID when present (`databaseId`, URL anchor, or int `id`)."""
+    if not isinstance(comment, dict):
+        return None
+    dbid = comment.get("databaseId")
+    if isinstance(dbid, int) and not isinstance(dbid, bool) and dbid > 0:
+        return dbid
+    if isinstance(dbid, str) and dbid.strip().isdigit():
+        return int(dbid.strip())
+    url = str(comment.get("url") or "")
+    um = GH_COMMENT_URL_ID_RE.search(url)
+    if um:
+        return int(um.group(1))
+    cid = comment.get("id")
+    if isinstance(cid, int) and not isinstance(cid, bool) and cid > 0:
+        return cid
+    if isinstance(cid, str) and cid.strip().isdigit():
+        return int(cid.strip())
+    return None
+
+
+def _parse_pm_comment_events(comments):
+    """Parse `pm:claim`, `pm:heartbeat`, and `pm:release` markers ordered strictly by GitHub server order.
+
+    Never orders by client-reported timestamps (`meta["claimedAt"]`), avoiding clock-skew split-brain.
+    """
+    events = []
+    for idx, c in enumerate(comments or []):
         if not isinstance(c, dict):
             continue
         body = str(c.get("body") or "")
-        m = PM_CLAIM_COMMENT_RE.search(body)
-        if not m:
+        if "pm:" not in body:
             continue
-        try:
-            meta = json.loads(m.group(1))
-        except ValueError:
-            continue
-        if not isinstance(meta, dict) or not meta.get("agentId"):
-            continue
-        exp_dt = parse_iso_utc(meta.get("expiresAt"))
-        if exp_dt is None or exp_dt <= now:
-            continue
-        author = ((c.get("author") or c.get("user") or {}).get("login")) or meta.get("viewer") or ""
-        created = str(c.get("createdAt") or c.get("created_at") or meta.get("claimedAt") or "")
-        active.append({
-            "issue": meta.get("issue"),
-            "agentId": str(meta["agentId"]),
-            "viewer": str(meta.get("viewer") or author),
-            "claimedAt": str(meta.get("claimedAt") or created),
-            "expiresAt": str(meta.get("expiresAt")),
-            "source": "github-comment",
-        })
-    if not active:
+        server_created = str(c.get("createdAt") or c.get("created_at") or "").strip()
+        server_dt = parse_iso_utc(server_created) if server_created else None
+        num_id = _extract_comment_numeric_id(c)
+        author = ((c.get("author") or c.get("user") or {}).get("login")) or ""
+        matched_any = []
+        for kind, regex in (
+            ("claim", PM_CLAIM_COMMENT_RE),
+            ("heartbeat", PM_HEARTBEAT_COMMENT_RE),
+            ("release", PM_RELEASE_COMMENT_RE),
+        ):
+            for m in regex.finditer(body):
+                try:
+                    meta = json.loads(m.group(1))
+                except ValueError:
+                    continue
+                if isinstance(meta, dict):
+                    matched_any.append((m.start(), kind, meta))
+        matched_any.sort(key=lambda item: item[0])
+        for sub_idx, (_pos, kind, meta) in enumerate(matched_any):
+            sort_key = (
+                0 if server_dt is not None else 1,
+                server_dt.timestamp() if server_dt is not None else 0.0,
+                0 if num_id is not None else 1,
+                num_id if num_id is not None else 0,
+                idx,
+                sub_idx,
+            )
+            events.append({
+                "sortKey": sort_key,
+                "kind": kind,
+                "meta": meta,
+                "serverCreatedAt": server_created,
+                "serverDt": server_dt,
+                "commentId": num_id or c.get("id"),
+                "author": author,
+            })
+    events.sort(key=lambda e: e["sortKey"])
+    return events
+
+
+def _safe_int(val, default):
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def extract_latest_remote_claim(comments, now_utc=None):
+    """Replay GitHub `pm:claim`/`pm:heartbeat`/`pm:release` comments in server order and return the active lease."""
+    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    events = _parse_pm_comment_events(comments)
+    if not events:
         return None
-    active.sort(key=lambda x: (x["claimedAt"], x["agentId"]))
-    return active[0]
+
+    def _is_expired(holder, ref_dt):
+        exp_dt = parse_iso_utc(holder.get("expiresAt"))
+        return exp_dt is None or exp_dt <= ref_dt
+
+    def _matches_holder(holder, meta):
+        agent_id = str(meta.get("agentId") or "").strip()
+        if not agent_id or holder.get("agentId") != agent_id:
+            return False
+        h_lease = holder.get("leaseId")
+        m_lease = str(meta.get("leaseId") or "").strip() or None
+        if h_lease and m_lease:
+            return h_lease == m_lease
+        return True
+
+    active_holder = None
+    released_leases = set()
+    for ev in events:
+        kind = ev["kind"]
+        meta = ev["meta"]
+        server_dt = ev["serverDt"]
+        ref_dt = server_dt if server_dt is not None else now
+        author = ev["author"]
+        server_ts = ev["serverCreatedAt"]
+
+        if kind == "claim":
+            agent_id = str(meta.get("agentId") or "").strip()
+            exp_raw = meta.get("expiresAt")
+            if not agent_id or parse_iso_utc(exp_raw) is None:
+                continue
+            lease_id = str(meta.get("leaseId") or "").strip() or None
+            if lease_id and (agent_id, lease_id) in released_leases:
+                continue
+            holder_alive = active_holder is not None and not _is_expired(active_holder, ref_dt)
+            same_owner = active_holder is not None and active_holder.get("agentId") == agent_id
+            if not holder_alive or same_owner:
+                active_holder = {
+                    "issue": _safe_int(meta.get("issue"), None),
+                    "agentId": agent_id,
+                    "leaseId": lease_id,
+                    "viewer": str(meta.get("viewer") or author),
+                    "claimedAt": server_ts or str(meta.get("claimedAt") or ""),
+                    "heartbeatAt": server_ts or str(meta.get("claimedAt") or ""),
+                    "expiresAt": str(exp_raw),
+                    "revision": _safe_int(meta.get("revision"), 1),
+                    "commentId": ev["commentId"],
+                    "source": "github-comment",
+                }
+        elif kind == "heartbeat":
+            exp_raw = meta.get("expiresAt")
+            if parse_iso_utc(exp_raw) is None:
+                continue
+            agent_id = str(meta.get("agentId") or "").strip()
+            lease_id = str(meta.get("leaseId") or "").strip() or None
+            if not agent_id:
+                continue
+            if active_holder is None:
+                # Reconstruct active holder from a self-contained heartbeat if the original `pm:claim`
+                # comment was pushed out of the `first:10 + last:15` GraphQL fetch window.
+                if lease_id and (agent_id, lease_id) not in released_leases and meta.get("claimedAt"):
+                    hb_exp = parse_iso_utc(exp_raw)
+                    if hb_exp is not None and hb_exp > ref_dt:
+                        active_holder = {
+                            "issue": _safe_int(meta.get("issue"), None),
+                            "agentId": agent_id,
+                            "leaseId": lease_id,
+                            "viewer": str(meta.get("viewer") or author),
+                            "claimedAt": str(meta.get("claimedAt") or server_ts),
+                            "heartbeatAt": server_ts or str(meta.get("heartbeatAt") or ""),
+                            "expiresAt": str(exp_raw),
+                            "revision": _safe_int(meta.get("revision"), 1),
+                            "commentId": ev["commentId"],
+                            "lastHeartbeatCommentId": ev["commentId"],
+                            "source": "github-comment",
+                        }
+                continue
+            if _is_expired(active_holder, ref_dt):
+                continue
+            if _matches_holder(active_holder, meta):
+                active_holder["expiresAt"] = str(exp_raw)
+                active_holder["heartbeatAt"] = server_ts or str(meta.get("heartbeatAt") or active_holder["heartbeatAt"])
+                if meta.get("revision") is not None:
+                    active_holder["revision"] = _safe_int(meta.get("revision"), active_holder.get("revision", 1))
+                if ev["commentId"]:
+                    active_holder["lastHeartbeatCommentId"] = ev["commentId"]
+        elif kind == "release":
+            agent_id = str(meta.get("agentId") or "").strip()
+            lease_id = str(meta.get("leaseId") or "").strip() or None
+            if agent_id and lease_id:
+                released_leases.add((agent_id, lease_id))
+            if active_holder is None:
+                continue
+            # Never honor untrusted `force` flags from remote comments; require exact owner/lease match.
+            if _matches_holder(active_holder, meta):
+                active_holder = None
+
+    if active_holder is None or _is_expired(active_holder, now):
+        return None
+    return active_holder
 
 
 def _parse_blocked_by_refs(body):
@@ -705,8 +861,8 @@ def _build_issue_gql_fields(board_info, rich=True):
         "labels(first: 20) { nodes { name color } } "
         "subIssuesSummary { total completed } "
         f"{rel_fields}"
-        "firstComments: comments(first: 10) { nodes { id body createdAt updatedAt author { login } } } "
-        "comments(last: 15) { nodes { id body createdAt updatedAt author { login } } } "
+        "firstComments: comments(first: 10) { nodes { id url body createdAt updatedAt author { login } } } "
+        "comments(last: 15) { nodes { id url body createdAt updatedAt author { login } } } "
         f"projectItems(first: 20) {{ nodes {{ {' '.join(project_sel)} }} }}"
     )
     return var_defs, node_fields
@@ -1028,7 +1184,7 @@ def _fetch_prs(cfg, repo_slug, warnings):
     prs = []
     for state, limit in (("open", 100), ("merged", 50)):
         fields_full = (
-            "number,title,state,url,headRefName,isDraft,mergeable,createdAt,updatedAt,"
+            "number,title,state,url,headRefName,headRefOid,mergeCommit,isDraft,mergeable,createdAt,updatedAt,"
             "mergedAt,author,closingIssuesReferences,statusCheckRollup,body,files"
         )
         fields_mid = (
@@ -1094,12 +1250,21 @@ def _fetch_prs(cfg, repo_slug, warnings):
                     elif isinstance(fobj, str) and fobj.strip():
                         file_paths.append(fobj.strip())
             ac_refs = sorted({m.group(1).upper() for m in AC_REF_RE.finditer(pr_body)})[:30]
+            head_oid = str(p.get("headRefOid") or "").strip().lower() or None
+            mc_raw = p.get("mergeCommit")
+            merge_oid = (
+                str(mc_raw.get("oid") or "").strip().lower() or None
+                if isinstance(mc_raw, dict)
+                else (str(mc_raw).strip().lower() or None if mc_raw else None)
+            )
             prs.append({
                 "number": int(p["number"]),
                 "title": p.get("title") or "",
                 "state": str(p.get("state") or state).upper(),
                 "url": p.get("url") or f"https://github.com/{repo_slug}/pull/{p['number']}",
                 "headRefName": p.get("headRefName") or "",
+                "headRefOid": head_oid,
+                "mergeCommitOid": merge_oid,
                 "isDraft": bool(p.get("isDraft")),
                 "mergeable": p.get("mergeable") or "",
                 "createdAt": p.get("createdAt") or "",
@@ -2446,6 +2611,8 @@ def assemble_project_state(
                 "state": p["state"],
                 "url": p["url"],
                 "headRefName": p["headRefName"],
+                "headRefOid": p.get("headRefOid"),
+                "mergeCommitOid": p.get("mergeCommitOid"),
                 "isDraft": p["isDraft"],
                 "mergeable": p.get("mergeable") or "",
                 "updatedAt": p.get("updatedAt") or "",

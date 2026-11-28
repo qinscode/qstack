@@ -991,7 +991,7 @@ def cmd_autopilot(cfg, args):
             if run_data.get("issue"):
                 try:
                     from lib.pm import heartbeat_issue_claim
-                    heartbeat_issue_claim(cfg, int(run_data["issue"]), quiet_missing=True)
+                    heartbeat_issue_claim(cfg, int(run_data["issue"]), quiet_missing=True, remote_if_due=True)
                 except Exception:
                     pass
 

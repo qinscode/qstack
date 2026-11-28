@@ -6,16 +6,17 @@ Subcommands:
   qstack pm graph      DAG dependency analysis (cycles, critical path, transitive unblock impact)
   qstack pm trace      end-to-end REQ -> AC -> Test -> Issue -> PR -> Evidence traceability
   qstack pm next       explainable, strictly gated, layered convergence-first next-task recommendations
-  qstack pm reconcile  tiered drift audit (default read-only; --apply runs plan-bound safe-mechanical only)
+  qstack pm reconcile  tiered drift audit (default read-only; --apply requires --plan-digest & non-advisory policy)
   qstack pm claim      claim an issue with local TTL lease (+ optional GitHub read-back-verified sync)
-  qstack pm heartbeat  extend an active local issue claim lease
-  qstack pm release    release an active local issue claim lease
+  qstack pm heartbeat  extend an active issue claim lease (auto-syncs GitHub when remoteSynced)
+  qstack pm release    release an active issue claim lease (auto-syncs GitHub when remoteSynced)
   qstack pm claims     inspect active local claims and active autopilot issue bindings
-  qstack pm cycle      deterministic tiered autonomy control-plane step (observe -> gate -> reconcile -> dispatch)
+  qstack pm run        manage cumulative PM cycle budget sessions (`start`, `status`, `stop`)
+  qstack pm cycle      deterministic tiered autonomy control-plane step (observe -> gate -> budget -> reconcile -> dispatch)
 
 Standard library only (Python 3.12+ isolated-mode safe). Computes derived state live from
 Git, GitHub, Specs, and local evidence/event logs without duplicating workflow state;
-ephemeral coordination leases live under `<git-common-dir>/qstack/pm/claims/`.
+ephemeral coordination leases and budget sessions live under `<git-common-dir>/qstack/pm/`.
 """
 
 import argparse
@@ -26,15 +27,18 @@ import json
 import os
 import re
 import sys
+import uuid
 
 from lib.autopilot import _list_runs as _list_autopilot_runs, resolve_autopilot_dir
 from lib.board import resolve_repo_slug, update_board_item_fields
 from lib.common import file_lock, git, parse_positive_int, read_json, run_cmd, utc_now_iso, write_atomic
 from lib.config import PM_MODES, PM_MODE_RANK, load_trusted_team_config
 from lib.events import compute_stats, emit_event, parse_iso_utc
+from lib.evidence import sha_matches
 from lib.project import (
     AC_REF_RE,
     DONE_STATUS_NAMES,
+    GH_COMMENT_URL_ID_RE,
     _parse_iso_date,
     _resolve_triage_role_map,
     _safe_pct,
@@ -81,7 +85,43 @@ TEST_FILE_RE = re.compile(
 )
 TEST_DIR_RE = re.compile(r"(?:^|/)(?:tests?|__tests__|spec|specs)(?:/|$)", re.I)
 AC_CODE_RE = re.compile(r"\b(AC-\d+[A-Za-z0-9_-]*)\b", re.I)
+PM_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+PY_TEST_DEF_RE = re.compile(r"^([ \t]*)(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(")
+JS_TEST_DEF_RE = re.compile(r"^([ \t]*)(?:it|test)(?:\.(?:only|skip))?\s*\(\s*[\"'\`]([^\"'\`]+)[\"'\`]")
+GO_TEST_DEF_RE = re.compile(r"^func\s+(Test[A-Za-z0-9_]+)\s*\(")
+RUST_TEST_DEF_RE = re.compile(r"^([ \t]*)(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\(")
+CS_TEST_DEF_RE = re.compile(r"^([ \t]*)(?:public|private|internal|protected)?\s*(?:static\s+)?(?:async\s+)?(?:Task(?:<[^>]+>)?|void)\s+([A-Za-z0-9_]+)\s*\(")
 MAX_TEST_SCAN_BYTES = 512 * 1024
+
+
+def _assert_pm_mutation_allowed(
+    cfg,
+    action_name,
+    *,
+    requested_mode=None,
+    policy=None,
+    require_auto_reconcile=False,
+    approved=False,
+):
+    """Bottom-layer autonomy gate enforced by EVERY mutating PM function (cannot be bypassed by CLI/Skill)."""
+    eff_policy = policy if policy is not None else resolve_effective_pm_policy(cfg, requested_mode=requested_mode)
+    eff_mode = eff_policy["effectiveMode"]
+    if eff_mode == "advisory":
+        raise RuntimeError(
+            f"PM action '{action_name}' refused: effective autonomy mode is 'advisory' "
+            f"(team maxMode={eff_policy['teamMaxMode']}, policy={eff_policy['policySource']})"
+        )
+    if (
+        require_auto_reconcile
+        and eff_mode in ("supervised", "autonomous")
+        and not eff_policy.get("autoReconcile")
+        and not approved
+    ):
+        raise RuntimeError(
+            f"PM action '{action_name}' refused: trusted pm.autoReconcile is false "
+            f"(mode={eff_mode}, policy={eff_policy['policySource']}); pass --approved for explicit human override"
+        )
+    return eff_policy
 
 
 def resolve_effective_pm_policy(cfg, requested_mode=None):
@@ -159,12 +199,263 @@ def _claims_dir(base_dir):
     return os.path.join(base_dir, "claims")
 
 
+def _runs_dir(base_dir):
+    return os.path.join(base_dir, "runs")
+
+
+def _active_run_pointer(base_dir):
+    return os.path.join(base_dir, "active-run.json")
+
+
+def _run_path(base_dir, run_id):
+    return os.path.join(_runs_dir(base_dir), f"{run_id}.json")
+
+
 def _pm_lock(base_dir):
     return file_lock(os.path.join(base_dir, ".lock"))
 
 
 def _claim_path(base_dir, issue_num):
     return os.path.join(_claims_dir(base_dir), f"issue-{int(issue_num)}.json")
+
+
+def _validate_run_id(run_id):
+    cleaned = str(run_id or "").strip()
+    if not PM_RUN_ID_RE.fullmatch(cleaned):
+        raise ValueError(f"invalid --run-id {run_id!r}: must match ^[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}$")
+    return cleaned
+
+
+def _new_run_id(now_dt):
+    return f"pm-{now_dt.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+
+
+def _read_claim_file_safe(cpath):
+    """Read a claim JSON file, returning `(dict_or_none, corrupt_bool)`."""
+    if not os.path.isfile(cpath):
+        return None, False
+    try:
+        rec = read_json(cpath)
+    except (OSError, ValueError):
+        return None, True
+    if not isinstance(rec, dict) or not rec.get("issue"):
+        return None, True
+    return rec, False
+
+
+def _read_run_unlocked(base_dir, run_id=None):
+    """Read a PM budget run manifest without acquiring `_pm_lock` (caller holds lock or read-only)."""
+    if not base_dir:
+        return None
+    target_id = None
+    if run_id:
+        target_id = _validate_run_id(run_id)
+    else:
+        ptr = _active_run_pointer(base_dir)
+        if os.path.isfile(ptr):
+            try:
+                pdata = read_json(ptr)
+                if isinstance(pdata, dict) and pdata.get("runId"):
+                    target_id = _validate_run_id(pdata["runId"])
+            except (OSError, ValueError):
+                return None
+    if not target_id:
+        return None
+    rpath = _run_path(base_dir, target_id)
+    if not os.path.isfile(rpath):
+        return None
+    try:
+        rdata = read_json(rpath)
+    except (OSError, ValueError):
+        return None
+    return rdata if isinstance(rdata, dict) and rdata.get("runId") else None
+
+
+def _save_run_unlocked(base_dir, run_obj, *, set_active=False):
+    rpath = _run_path(base_dir, run_obj["runId"])
+    write_atomic(rpath, json.dumps(run_obj, indent=2, ensure_ascii=False) + "\n")
+    if set_active:
+        write_atomic(
+            _active_run_pointer(base_dir),
+            json.dumps({"runId": run_obj["runId"], "updatedAt": run_obj["updatedAt"]}, indent=2, ensure_ascii=False) + "\n",
+        )
+
+
+def _safe_pos_int(val, default):
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        n = int(val)
+        return n if n >= 1 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _active_reservations(run_obj, now_utc, max_age_seconds=300):
+    """Return unexpired in-flight budget reservations from a PM run manifest."""
+    out = []
+    for res in (run_obj.get("reservations") or []):
+        if not isinstance(res, dict) or not res.get("id"):
+            continue
+        created_dt = parse_iso_utc(res.get("createdAt"))
+        if created_dt is not None and (now_utc - created_dt).total_seconds() > max_age_seconds:
+            continue
+        slots = _safe_pos_int(res.get("slots"), 0)
+        if slots > 0:
+            out.append(res)
+    return out
+
+
+def _evaluate_run_budget(run_obj, policy, now_utc):
+    """Compute cumulative PM run budget status capped by live trusted team policy (including in-flight reservations)."""
+    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    pol_max_tasks = _safe_pos_int(policy.get("maxTasksPerRun"), 5)
+    pol_budget_min = _safe_pos_int(policy.get("budgetMinutes"), 120)
+    if not isinstance(run_obj, dict):
+        return {
+            "runId": None,
+            "runStatus": "none",
+            "startedAt": None,
+            "maxTasksPerRun": pol_max_tasks,
+            "tasksDispatched": 0,
+            "reservedTasks": 0,
+            "remainingTasks": pol_max_tasks,
+            "budgetMinutes": pol_budget_min,
+            "elapsedMinutes": 0.0,
+            "remainingMinutes": float(pol_budget_min),
+            "exhausted": False,
+            "exhaustedReason": None,
+        }
+
+    run_max_tasks = _safe_pos_int(run_obj.get("maxTasksPerRun"), pol_max_tasks)
+    run_budget_min = _safe_pos_int(run_obj.get("budgetMinutes"), pol_budget_min)
+    eff_max_tasks = min(run_max_tasks, pol_max_tasks)
+    eff_budget_min = min(run_budget_min, pol_budget_min)
+    dispatched = list(run_obj.get("dispatched") or [])
+    tasks_dispatched = len(dispatched)
+    active_res = _active_reservations(run_obj, now)
+    reserved_tasks = sum(_safe_pos_int(r.get("slots"), 0) for r in active_res)
+    used_tasks = tasks_dispatched + reserved_tasks
+    started_dt = parse_iso_utc(run_obj.get("startedAt"))
+    elapsed_min = round(max(0.0, (now - started_dt).total_seconds() / 60.0), 2) if started_dt else 0.0
+    remaining_tasks = max(0, eff_max_tasks - used_tasks)
+    remaining_min = round(max(0.0, eff_budget_min - elapsed_min), 2)
+
+    status = str(run_obj.get("status") or "active")
+    exhausted_reason = None
+    if status in ("stopped", "exhausted", "superseded"):
+        exhausted_reason = str(run_obj.get("stopReason") or f"run_{status}")
+    elif elapsed_min >= eff_budget_min:
+        exhausted_reason = "budget_minutes"
+    elif used_tasks >= eff_max_tasks:
+        exhausted_reason = "max_tasks_per_run"
+
+    return {
+        "runId": run_obj.get("runId"),
+        "runStatus": status,
+        "startedAt": run_obj.get("startedAt"),
+        "maxTasksPerRun": eff_max_tasks,
+        "tasksDispatched": tasks_dispatched,
+        "reservedTasks": reserved_tasks,
+        "remainingTasks": remaining_tasks,
+        "budgetMinutes": eff_budget_min,
+        "elapsedMinutes": elapsed_min,
+        "remainingMinutes": remaining_min,
+        "exhausted": exhausted_reason is not None,
+        "exhaustedReason": exhausted_reason,
+    }
+
+
+def start_pm_run(cfg, *, run_id=None, agent_id=None, requested_mode=None, policy=None, now_utc=None):
+    """Start a fresh cumulative budget session for `qstack pm cycle` under trusted team caps."""
+    base_dir = resolve_pm_dir(cfg)
+    if not base_dir:
+        raise RuntimeError("not inside a git checkout; cannot store PM run state")
+    eff_policy = _assert_pm_mutation_allowed(cfg, "run.start", requested_mode=requested_mode, policy=policy)
+    now_dt = (now_utc or datetime.datetime.now(datetime.timezone.utc)).replace(microsecond=0)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    rid = _validate_run_id(run_id) if run_id else _new_run_id(now_dt)
+    aid = str(agent_id).strip() if agent_id and str(agent_id).strip() else _default_agent_id(cfg)
+
+    with _pm_lock(base_dir):
+        prev = _read_run_unlocked(base_dir)
+        if prev and prev.get("runId") != rid and prev.get("status") == "active":
+            prev["status"] = "superseded"
+            prev["stopReason"] = "superseded"
+            prev["endedAt"] = now_iso
+            prev["updatedAt"] = now_iso
+            _save_run_unlocked(base_dir, prev, set_active=False)
+        run_obj = {
+            "runId": rid,
+            "status": "active",
+            "startedAt": now_iso,
+            "updatedAt": now_iso,
+            "endedAt": None,
+            "stopReason": None,
+            "agentId": aid,
+            "effectiveMode": eff_policy["effectiveMode"],
+            "maxTasksPerRun": eff_policy["maxTasksPerRun"],
+            "budgetMinutes": eff_policy["budgetMinutes"],
+            "policySource": eff_policy["policySource"],
+            "dispatched": [],
+            "reservations": [],
+            "cyclesCount": 0,
+        }
+        _save_run_unlocked(base_dir, run_obj, set_active=True)
+
+    emit_event(cfg, "pm.run.start", {
+        "runId": rid,
+        "agentId": aid,
+        "maxTasksPerRun": eff_policy["maxTasksPerRun"],
+        "budgetMinutes": eff_policy["budgetMinutes"],
+    })
+    return {"run": run_obj, "budget": _evaluate_run_budget(run_obj, eff_policy, now_dt)}
+
+
+def get_pm_run_status(cfg, *, run_id=None, requested_mode=None, now_utc=None):
+    """Inspect current (or named) PM budget session alongside live trusted policy caps."""
+    base_dir = resolve_pm_dir(cfg)
+    policy = resolve_effective_pm_policy(cfg, requested_mode=requested_mode)
+    now_dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    run_obj = _read_run_unlocked(base_dir, run_id=run_id) if base_dir else None
+    if run_id and run_obj is None:
+        raise RuntimeError(f"PM run '{run_id}' not found")
+    return {
+        "run": run_obj,
+        "budget": _evaluate_run_budget(run_obj, policy, now_dt),
+        "policy": policy,
+    }
+
+
+def stop_pm_run(cfg, *, run_id=None, reason="stopped", requested_mode=None, now_utc=None):
+    """Stop the active (or named) PM budget session."""
+    base_dir = resolve_pm_dir(cfg)
+    if not base_dir:
+        raise RuntimeError("not inside a git checkout; cannot locate PM run state")
+    eff_policy = _assert_pm_mutation_allowed(cfg, "run.stop", requested_mode=requested_mode)
+    now_dt = (now_utc or datetime.datetime.now(datetime.timezone.utc)).replace(microsecond=0)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with _pm_lock(base_dir):
+        run_obj = _read_run_unlocked(base_dir, run_id=run_id)
+        if run_obj is None:
+            raise RuntimeError(f"no active PM run found" if not run_id else f"PM run '{run_id}' not found")
+        run_obj["status"] = "stopped"
+        run_obj["stopReason"] = str(reason or "stopped").strip() or "stopped"
+        run_obj["endedAt"] = now_iso
+        run_obj["updatedAt"] = now_iso
+        _save_run_unlocked(base_dir, run_obj, set_active=False)
+        ptr = _active_run_pointer(base_dir)
+        if os.path.isfile(ptr):
+            try:
+                pdata = read_json(ptr)
+                if isinstance(pdata, dict) and pdata.get("runId") == run_obj["runId"]:
+                    os.unlink(ptr)
+            except (OSError, ValueError):
+                pass
+
+    emit_event(cfg, "pm.run.stop", {"runId": run_obj["runId"], "reason": run_obj["stopReason"]})
+    return {"run": run_obj, "budget": _evaluate_run_budget(run_obj, eff_policy, now_dt)}
 
 
 def _default_agent_id(cfg):
@@ -247,30 +538,92 @@ def list_pm_claims(cfg, *, include_expired=False, state=None, now_utc=None):
     }
 
 
+def _view_issue_claim_state(cfg, repo_slug, issue_num):
+    vres = run_cmd(
+        ["gh", "issue", "view", "--repo", repo_slug, str(issue_num), "--json", "assignees,comments"],
+        cwd=cfg.cwd,
+    )
+    if vres.returncode != 0:
+        raise RuntimeError((vres.stderr or vres.stdout or f"exit {vres.returncode}").strip())
+    vdata = json.loads(vres.stdout or "{}")
+    assignees = [
+        a.get("login")
+        for a in (vdata.get("assignees") or [])
+        if isinstance(a, dict) and a.get("login")
+    ]
+    comments = vdata.get("comments") or []
+    return assignees, comments
+
+
+def _parse_comment_id_from_output(stdout_text):
+    m = GH_COMMENT_URL_ID_RE.search(str(stdout_text or ""))
+    return int(m.group(1)) if m else None
+
+
+def _retract_github_claim(
+    cfg,
+    repo_slug,
+    issue_num,
+    claim,
+    viewer,
+    *,
+    comment_id=None,
+    added_assignee=False,
+    reason="race-lost",
+):
+    """Best-effort cleanup of a losing or conflicted GitHub claim (delete comment or post release tombstone)."""
+    deleted_comment = False
+    posted_release = False
+    removed_assignee = False
+
+    if isinstance(comment_id, int) and comment_id > 0:
+        dres = run_cmd(
+            ["gh", "api", "-X", "DELETE", f"repos/{repo_slug}/issues/comments/{comment_id}"],
+            cwd=cfg.cwd,
+        )
+        deleted_comment = dres.returncode == 0
+
+    if not deleted_comment:
+        rel_meta = {
+            "issue": int(issue_num),
+            "agentId": claim["agentId"],
+            "leaseId": claim.get("leaseId"),
+            "viewer": viewer,
+            "releasedAt": utc_now_iso(),
+            "reason": reason,
+        }
+        rel_body = (
+            f"<!-- pm:release {json.dumps(rel_meta, sort_keys=True, separators=(',', ':'))} -->\n"
+            f"Retracted claim by `{claim['agentId']}` ({reason})."
+        )
+        rres = run_cmd(
+            ["gh", "issue", "comment", "--repo", repo_slug, str(issue_num), "--body", rel_body],
+            cwd=cfg.cwd,
+        )
+        posted_release = rres.returncode == 0
+
+    if added_assignee and viewer:
+        ares = run_cmd(
+            ["gh", "issue", "edit", "--repo", repo_slug, str(issue_num), "--remove-assignee", viewer],
+            cwd=cfg.cwd,
+        )
+        removed_assignee = ares.returncode == 0
+
+    return {
+        "deletedComment": deleted_comment,
+        "postedRelease": posted_release,
+        "removedAssignee": removed_assignee,
+    }
+
+
 def _sync_github_claim(cfg, issue_num, claim, *, force=False):
-    """Two-layer remote GitHub claim: check existing, assign + post lease comment, then read back to detect races."""
+    """Two-layer remote GitHub claim: check existing, assign + post lease comment, read back in server order, retract on loss."""
     repo_slug = resolve_repo_slug(cfg)
     viewer = _resolve_gh_login(cfg, offline=False)
     if not viewer:
         raise RuntimeError("could not determine authenticated GitHub login via `gh api user`")
 
-    def _view_issue_claim_state():
-        vres = run_cmd(
-            ["gh", "issue", "view", "--repo", repo_slug, str(issue_num), "--json", "assignees,comments"],
-            cwd=cfg.cwd,
-        )
-        if vres.returncode != 0:
-            raise RuntimeError((vres.stderr or vres.stdout or f"exit {vres.returncode}").strip())
-        vdata = json.loads(vres.stdout or "{}")
-        assignees = [
-            a.get("login")
-            for a in (vdata.get("assignees") or [])
-            if isinstance(a, dict) and a.get("login")
-        ]
-        comments = vdata.get("comments") or []
-        return assignees, comments
-
-    pre_assignees, pre_comments = _view_issue_claim_state()
+    pre_assignees, pre_comments = _view_issue_claim_state(cfg, repo_slug, issue_num)
     existing_remote = extract_latest_remote_claim(pre_comments)
     if not force:
         if existing_remote and existing_remote.get("agentId") != claim["agentId"]:
@@ -284,6 +637,7 @@ def _sync_github_claim(cfg, issue_num, claim, *, force=False):
                 f"issue #{issue_num} is already assigned on GitHub to {', '.join(other_assignees)} (pass --force to override)"
             )
 
+    added_assignee = False
     if not any(a.lower() == viewer.lower() for a in pre_assignees):
         eres = run_cmd(
             ["gh", "issue", "edit", "--repo", repo_slug, str(issue_num), "--add-assignee", viewer],
@@ -291,14 +645,20 @@ def _sync_github_claim(cfg, issue_num, claim, *, force=False):
         )
         if eres.returncode != 0:
             raise RuntimeError(f"failed to assign #{issue_num} on GitHub: {(eres.stderr or eres.stdout).strip()}")
+        added_assignee = True
 
     meta = {
         "issue": int(issue_num),
         "agentId": claim["agentId"],
+        "leaseId": claim.get("leaseId"),
         "viewer": viewer,
         "claimedAt": claim["claimedAt"],
         "expiresAt": claim["expiresAt"],
+        "ttlMinutes": claim.get("ttlMinutes"),
+        "revision": claim.get("revision", 1),
     }
+    if force:
+        meta["force"] = True
     body = (
         f"<!-- pm:claim {json.dumps(meta, sort_keys=True, separators=(',', ':'))} -->\n"
         f"Claimed by `{claim['agentId']}` (@{viewer}) until `{claim['expiresAt']}`."
@@ -308,32 +668,203 @@ def _sync_github_claim(cfg, issue_num, claim, *, force=False):
         cwd=cfg.cwd,
     )
     if cres.returncode != 0:
+        if added_assignee:
+            run_cmd(
+                ["gh", "issue", "edit", "--repo", repo_slug, str(issue_num), "--remove-assignee", viewer],
+                cwd=cfg.cwd,
+            )
         raise RuntimeError(f"failed to post remote claim comment on #{issue_num}: {(cres.stderr or cres.stdout).strip()}")
 
-    # Read-back verification to catch concurrent remote races.
-    post_assignees, post_comments = _view_issue_claim_state()
+    comment_id = _parse_comment_id_from_output(cres.stdout)
+
+    # Read-back verification using GitHub server comment ordering; retract if read-back itself fails!
+    try:
+        post_assignees, post_comments = _view_issue_claim_state(cfg, repo_slug, issue_num)
+    except Exception:
+        _retract_github_claim(
+            cfg,
+            repo_slug,
+            issue_num,
+            claim,
+            viewer,
+            comment_id=comment_id,
+            added_assignee=added_assignee,
+            reason="readback-failed",
+        )
+        raise
+
     winner = extract_latest_remote_claim(post_comments)
     if not force:
-        if winner and winner.get("agentId") != claim["agentId"]:
-            raise RuntimeError(
-                f"concurrent remote claim detected on #{issue_num}: '{winner['agentId']}' won the lease "
-                f"(claimedAt={winner['claimedAt']})"
+        lost_to_other = (
+            winner is None
+            or winner.get("agentId") != claim["agentId"]
+            or (winner.get("leaseId") and claim.get("leaseId") and winner.get("leaseId") != claim.get("leaseId"))
+        )
+        if lost_to_other:
+            _retract_github_claim(
+                cfg,
+                repo_slug,
+                issue_num,
+                claim,
+                viewer,
+                comment_id=comment_id,
+                added_assignee=added_assignee,
+                reason="race-lost",
             )
-        other_post = [a for a in post_assignees if a.lower() != viewer.lower()]
+            winner_name = winner["agentId"] if winner else "unknown"
+            winner_ts = winner.get("claimedAt", "?") if winner else "?"
+            raise RuntimeError(
+                f"concurrent remote claim detected on #{issue_num}: '{winner_name}' won the lease "
+                f"(claimedAt={winner_ts}); retracted losing claim"
+            )
+        # Only treat another assignee as a conflict when they are NOT merely a losing pm:claim racer
+        # whose own retraction will unassign them (avoids mutual-retraction livelock).
+        from lib.project import _parse_pm_comment_events
+        racer_viewers = {
+            str(ev["meta"].get("viewer") or ev["author"] or "").strip().lower()
+            for ev in _parse_pm_comment_events(post_comments)
+            if ev["kind"] == "claim" and str(ev["meta"].get("agentId") or "") != claim["agentId"]
+        }
+        other_post = [
+            a for a in post_assignees
+            if a.lower() != viewer.lower() and a.lower() not in racer_viewers
+        ]
         if other_post:
-            raise RuntimeError(
-                f"concurrent GitHub assignee detected on #{issue_num}: {', '.join(other_post)}"
+            _retract_github_claim(
+                cfg,
+                repo_slug,
+                issue_num,
+                claim,
+                viewer,
+                comment_id=comment_id,
+                added_assignee=added_assignee,
+                reason="assignee-conflict",
             )
-    return {"repo": repo_slug, "viewer": viewer, "verified": True}
+            raise RuntimeError(
+                f"concurrent GitHub assignee detected on #{issue_num}: {', '.join(other_post)}; retracted claim"
+            )
+    return {
+        "repo": repo_slug,
+        "viewer": viewer,
+        "verified": True,
+        "commentId": comment_id,
+        "addedAssignee": added_assignee,
+    }
 
 
-def claim_issue(cfg, issue_num, *, agent_id=None, ttl_minutes=None, sync_github=False, force=False, state=None):
-    """Acquire an ephemeral local lease for `issue_num` (and optionally read-back-verified GitHub claim)."""
+def _sync_github_heartbeat(cfg, issue_num, claim, *, new_heartbeat_at, new_expires_at, new_ttl, new_revision):
+    """Publish a self-contained remote `pm:heartbeat` lease renewal and verify ownership did not transfer."""
+    repo_slug = resolve_repo_slug(cfg)
+    viewer = claim.get("remoteViewer") or _resolve_gh_login(cfg, offline=False)
+    if not viewer:
+        raise RuntimeError("could not determine authenticated GitHub login via `gh api user`")
+
+    _pre_assignees, pre_comments = _view_issue_claim_state(cfg, repo_slug, issue_num)
+    active_remote = extract_latest_remote_claim(pre_comments)
+    if active_remote is None:
+        raise RuntimeError(
+            f"remote GitHub lease for #{issue_num} expired or was released; re-claim with `qstack pm claim {issue_num} --sync-github`"
+        )
+    if active_remote.get("agentId") != claim["agentId"] or (
+        active_remote.get("leaseId") and claim.get("leaseId") and active_remote.get("leaseId") != claim.get("leaseId")
+    ):
+        raise RuntimeError(
+            f"remote GitHub lease for #{issue_num} is now held by '{active_remote['agentId']}' (cannot extend)"
+        )
+
+    meta = {
+        "issue": int(issue_num),
+        "agentId": claim["agentId"],
+        "leaseId": claim.get("leaseId"),
+        "viewer": viewer,
+        "claimedAt": claim.get("claimedAt") or new_heartbeat_at,
+        "heartbeatAt": new_heartbeat_at,
+        "expiresAt": new_expires_at,
+        "ttlMinutes": new_ttl,
+        "revision": new_revision,
+    }
+    body = (
+        f"<!-- pm:heartbeat {json.dumps(meta, sort_keys=True, separators=(',', ':'))} -->\n"
+        f"Extended lease for `{claim['agentId']}` (@{viewer}) until `{new_expires_at}`."
+    )
+    cres = run_cmd(
+        ["gh", "issue", "comment", "--repo", repo_slug, str(issue_num), "--body", body],
+        cwd=cfg.cwd,
+    )
+    if cres.returncode != 0:
+        raise RuntimeError(f"failed to post remote heartbeat comment on #{issue_num}: {(cres.stderr or cres.stdout).strip()}")
+
+    comment_id = _parse_comment_id_from_output(cres.stdout)
+    _post_assignees, post_comments = _view_issue_claim_state(cfg, repo_slug, issue_num)
+    winner = extract_latest_remote_claim(post_comments)
+    if winner is None or winner.get("agentId") != claim["agentId"] or (
+        winner.get("leaseId") and claim.get("leaseId") and winner.get("leaseId") != claim.get("leaseId")
+    ):
+        raise RuntimeError(
+            f"remote GitHub lease for #{issue_num} was lost during heartbeat renewal "
+            f"(current holder: {winner['agentId'] if winner else 'none'})"
+        )
+    return {"repo": repo_slug, "viewer": viewer, "verified": True, "commentId": comment_id}
+
+
+def _sync_github_release(cfg, issue_num, claim, *, reason="released"):
+    """Publish a lease-bound remote `pm:release` tombstone (never sends `force` so other machines' leases stay safe)."""
+    repo_slug = resolve_repo_slug(cfg)
+    viewer = claim.get("remoteViewer") or _resolve_gh_login(cfg, offline=False)
+
+    meta = {
+        "issue": int(issue_num),
+        "agentId": claim.get("agentId"),
+        "leaseId": claim.get("leaseId"),
+        "viewer": viewer,
+        "releasedAt": utc_now_iso(),
+        "reason": reason,
+    }
+    body = (
+        f"<!-- pm:release {json.dumps(meta, sort_keys=True, separators=(',', ':'))} -->\n"
+        f"Released lease for `{claim.get('agentId')}` ({reason})."
+    )
+    cres = run_cmd(
+        ["gh", "issue", "comment", "--repo", repo_slug, str(issue_num), "--body", body],
+        cwd=cfg.cwd,
+    )
+    if cres.returncode != 0:
+        raise RuntimeError(f"failed to post remote release comment on #{issue_num}: {(cres.stderr or cres.stdout).strip()}")
+
+    removed_assignee = False
+    # Only unassign when this claim actually added the assignee (default True for legacy claims without the flag).
+    if viewer and claim.get("remoteAddedAssignee", True):
+        ares = run_cmd(
+            ["gh", "issue", "edit", "--repo", repo_slug, str(issue_num), "--remove-assignee", viewer],
+            cwd=cfg.cwd,
+        )
+        removed_assignee = ares.returncode == 0
+    return {
+        "repo": repo_slug,
+        "viewer": viewer,
+        "released": True,
+        "removedAssignee": removed_assignee,
+        "commentId": _parse_comment_id_from_output(cres.stdout),
+    }
+
+
+def claim_issue(
+    cfg,
+    issue_num,
+    *,
+    agent_id=None,
+    ttl_minutes=None,
+    sync_github=False,
+    force=False,
+    state=None,
+    requested_mode=None,
+):
+    """Acquire an ephemeral local lease for `issue_num` (and optionally read-back-verified GitHub claim) with revision CAS."""
     inum = int(issue_num)
     base_dir = resolve_pm_dir(cfg)
     if not base_dir:
         raise RuntimeError("not inside a git checkout; cannot store PM claims")
-    policy = resolve_effective_pm_policy(cfg)
+    policy = _assert_pm_mutation_allowed(cfg, "claim", requested_mode=requested_mode)
     ttl = int(ttl_minutes) if ttl_minutes is not None else policy["claimTtlMinutes"]
     if ttl < 1:
         raise ValueError("--ttl-minutes must be >= 1")
@@ -348,10 +879,12 @@ def claim_issue(cfg, issue_num, *, agent_id=None, ttl_minutes=None, sync_github=
     exp_iso = (now_dt + datetime.timedelta(minutes=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
     cpath = _claim_path(base_dir, inum)
 
+    prev_existing_for_rollback = None
     with _pm_lock(base_dir):
         current = list_pm_claims(cfg, include_expired=False, state=state, now_utc=now_dt)
         existing = next((c for c in current["claims"] if int(c["issue"]) == inum), None)
-        if existing and not force:
+        same_owner = False
+        if existing:
             explicit_aid = bool(agent_id and str(agent_id).strip())
             if explicit_aid:
                 same_owner = existing.get("agentId") == aid
@@ -360,7 +893,7 @@ def claim_issue(cfg, issue_num, *, agent_id=None, ttl_minutes=None, sync_github=
                     existing.get("agentId") == aid
                     or (cur_wt_real and existing.get("worktree") and os.path.realpath(existing["worktree"]) == cur_wt_real)
                 )
-            if not same_owner:
+            if not same_owner and not force:
                 raise RuntimeError(
                     f"issue #{inum} is already claimed by '{existing.get('agentId')}' "
                     f"(worktree={existing.get('worktree')}, expires={existing.get('expiresAt')}); pass --force to override"
@@ -381,51 +914,110 @@ def claim_issue(cfg, issue_num, *, agent_id=None, ttl_minutes=None, sync_github=
                 "release/finish a task or pass --force"
             )
 
-        prev_rev = int((existing or {}).get("revision") or 0)
+        raw_on_disk, _corrupt = _read_claim_file_safe(cpath)
+        prev_rev = int((raw_on_disk or existing or {}).get("revision") or 0)
+        if raw_on_disk:
+            prev_existing_for_rollback = dict(raw_on_disk)
+        if existing and same_owner and raw_on_disk:
+            lease_id = str(existing.get("leaseId") or "").strip() or uuid.uuid4().hex[:16]
+            claimed_at = existing.get("claimedAt") or now_iso
+            prev_remote_synced = bool(existing.get("remoteSynced", False))
+        else:
+            lease_id = uuid.uuid4().hex[:16]
+            claimed_at = now_iso
+            prev_remote_synced = False
+
         claim_obj = {
             "issue": inum,
+            "leaseId": lease_id,
             "agentId": aid,
             "worktree": cur_wt,
             "branch": branch,
             "pid": os.getpid(),
-            "claimedAt": (existing or {}).get("claimedAt") or now_iso,
+            "claimedAt": claimed_at,
             "heartbeatAt": now_iso,
             "expiresAt": exp_iso,
             "ttlMinutes": ttl,
-            "remoteSynced": bool((existing or {}).get("remoteSynced", False)),
+            "remoteSynced": prev_remote_synced,
+            "remoteAddedAssignee": bool((existing or {}).get("remoteAddedAssignee", False)) if same_owner else False,
+            "syncState": "pending-remote" if sync_github else ("synced" if prev_remote_synced else "local"),
             "revision": prev_rev + 1,
         }
+        expected_rev = claim_obj["revision"]
         write_atomic(cpath, json.dumps(claim_obj, indent=2, ensure_ascii=False) + "\n")
 
     remote_info = None
     if sync_github:
         try:
             remote_info = _sync_github_claim(cfg, inum, claim_obj, force=force)
-            with _pm_lock(base_dir):
-                claim_obj["remoteSynced"] = True
-                claim_obj["remoteViewer"] = remote_info["viewer"]
-                claim_obj["revision"] += 1
-                write_atomic(cpath, json.dumps(claim_obj, indent=2, ensure_ascii=False) + "\n")
         except Exception:
             with _pm_lock(base_dir):
-                try:
-                    if os.path.isfile(cpath):
-                        os.unlink(cpath)
-                except OSError:
-                    pass
+                cur_disk, _corrupt = _read_claim_file_safe(cpath)
+                if cur_disk and cur_disk.get("leaseId") == lease_id and int(cur_disk.get("revision") or 0) == expected_rev:
+                    if prev_existing_for_rollback is not None:
+                        write_atomic(cpath, json.dumps(prev_existing_for_rollback, indent=2, ensure_ascii=False) + "\n")
+                    else:
+                        try:
+                            if os.path.isfile(cpath):
+                                os.unlink(cpath)
+                        except OSError:
+                            pass
             raise
+
+        cas_conflict = False
+        with _pm_lock(base_dir):
+            cur_disk, _corrupt = _read_claim_file_safe(cpath)
+            if cur_disk and cur_disk.get("leaseId") == lease_id and int(cur_disk.get("revision") or 0) == expected_rev:
+                claim_obj["remoteSynced"] = True
+                claim_obj["syncState"] = "synced"
+                claim_obj["remoteViewer"] = remote_info["viewer"]
+                claim_obj["remoteAddedAssignee"] = bool(remote_info.get("addedAssignee"))
+                claim_obj["remoteExpiresAt"] = claim_obj["expiresAt"]
+                if remote_info.get("commentId"):
+                    claim_obj["remoteCommentId"] = remote_info["commentId"]
+                claim_obj["revision"] = expected_rev + 1
+                write_atomic(cpath, json.dumps(claim_obj, indent=2, ensure_ascii=False) + "\n")
+            else:
+                cas_conflict = True
+
+        if cas_conflict:
+            _retract_github_claim(
+                cfg,
+                remote_info["repo"],
+                inum,
+                claim_obj,
+                remote_info["viewer"],
+                comment_id=remote_info.get("commentId"),
+                added_assignee=bool(remote_info.get("addedAssignee")),
+                reason="local-cas-conflict",
+            )
+            raise RuntimeError(
+                f"local claim for issue #{inum} was modified concurrently during GitHub sync "
+                f"(expected revision {expected_rev}); retracted remote claim"
+            )
 
     emit_event(cfg, "pm.claim", {
         "issue": inum,
         "agentId": aid,
+        "leaseId": lease_id,
         "ttlMinutes": ttl,
         "remoteSynced": claim_obj["remoteSynced"],
     })
     return {"claim": claim_obj, "remote": remote_info, "policySource": policy["policySource"]}
 
 
-def heartbeat_issue_claim(cfg, issue_num, *, agent_id=None, ttl_minutes=None, quiet_missing=False):
-    """Extend the TTL lease of an existing local PM claim for `issue_num`."""
+def heartbeat_issue_claim(
+    cfg,
+    issue_num,
+    *,
+    agent_id=None,
+    ttl_minutes=None,
+    sync_github=None,
+    quiet_missing=False,
+    remote_if_due=False,
+    requested_mode=None,
+):
+    """Extend the TTL lease of an active PM claim (syncs GitHub BEFORE writing local lease when remote-synced)."""
     inum = int(issue_num)
     base_dir = resolve_pm_dir(cfg)
     if not base_dir:
@@ -433,14 +1025,21 @@ def heartbeat_issue_claim(cfg, issue_num, *, agent_id=None, ttl_minutes=None, qu
             return None
         raise RuntimeError("not inside a git checkout; cannot locate PM claims")
     cpath = _claim_path(base_dir, inum)
+    if quiet_missing and not os.path.isfile(cpath):
+        return None
+    _assert_pm_mutation_allowed(cfg, "heartbeat", requested_mode=requested_mode)
     cur_wt_real = os.path.realpath(cfg.checkout or cfg.cwd) if (cfg.checkout or cfg.cwd) else ""
 
+    now_dt = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     with _pm_lock(base_dir):
-        if not os.path.isfile(cpath):
+        claim, corrupt = _read_claim_file_safe(cpath)
+        if corrupt:
+            raise RuntimeError(f"local PM claim file for issue #{inum} is corrupt ({cpath}); re-claim with --force")
+        if claim is None:
             if quiet_missing:
                 return None
             raise RuntimeError(f"no active local PM claim found for issue #{inum}")
-        claim = read_json(cpath)
         if agent_id and str(agent_id).strip() and claim.get("agentId") != str(agent_id).strip():
             raise RuntimeError(
                 f"issue #{inum} claim belongs to '{claim.get('agentId')}', not '{str(agent_id).strip()}'"
@@ -451,20 +1050,86 @@ def heartbeat_issue_claim(cfg, issue_num, *, agent_id=None, ttl_minutes=None, qu
             raise RuntimeError(
                 f"issue #{inum} claim belongs to worktree {claim.get('worktree')}; pass --agent-id to heartbeat across worktrees"
             )
+        exp_dt = parse_iso_utc(claim.get("expiresAt"))
+        if exp_dt is None or exp_dt <= now_dt:
+            raise RuntimeError(
+                f"local PM claim for issue #{inum} already expired at {claim.get('expiresAt')}; "
+                f"re-claim with `qstack pm claim {inum}`"
+            )
         ttl = int(ttl_minutes) if ttl_minutes is not None else int(claim.get("ttlMinutes") or 60)
         if ttl < 1:
             raise ValueError("--ttl-minutes must be >= 1")
-        now_dt = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
-        claim["heartbeatAt"] = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        claim["expiresAt"] = (now_dt + datetime.timedelta(minutes=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        claim["ttlMinutes"] = ttl
-        claim["revision"] = int(claim.get("revision") or 0) + 1
-        write_atomic(cpath, json.dumps(claim, indent=2, ensure_ascii=False) + "\n")
-        return claim
+        new_exp_iso = (now_dt + datetime.timedelta(minutes=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        expected_rev = int(claim.get("revision") or 0)
+        expected_lease = claim.get("leaseId")
+        want_remote = bool(claim.get("remoteSynced")) if sync_github is None else bool(sync_github)
+        do_sync = want_remote
+        if want_remote and remote_if_due:
+            rem_exp_dt = parse_iso_utc(claim.get("remoteExpiresAt") or claim.get("expiresAt"))
+            rem_sec = (rem_exp_dt - now_dt).total_seconds() if rem_exp_dt else 0.0
+            do_sync = rem_sec <= (ttl * 60.0 * 0.5)
+        claim_snap = dict(claim)
+
+        if not do_sync:
+            claim["heartbeatAt"] = now_iso
+            claim["expiresAt"] = new_exp_iso
+            claim["ttlMinutes"] = ttl
+            claim["revision"] = expected_rev + 1
+            write_atomic(cpath, json.dumps(claim, indent=2, ensure_ascii=False) + "\n")
+            return claim
+
+    # Remote sync FIRST so local lease never diverges ahead of a lost/expired GitHub lease!
+    try:
+        remote_hb = _sync_github_heartbeat(
+            cfg,
+            inum,
+            claim_snap,
+            new_heartbeat_at=now_iso,
+            new_expires_at=new_exp_iso,
+            new_ttl=ttl,
+            new_revision=expected_rev + 1,
+        )
+    except RuntimeError:
+        with _pm_lock(base_dir):
+            cur_disk, _corrupt = _read_claim_file_safe(cpath)
+            if cur_disk and cur_disk.get("leaseId") == expected_lease and int(cur_disk.get("revision") or 0) == expected_rev:
+                cur_disk["syncState"] = "remote-lost"
+                write_atomic(cpath, json.dumps(cur_disk, indent=2, ensure_ascii=False) + "\n")
+        raise
+
+    with _pm_lock(base_dir):
+        cur_disk, _corrupt = _read_claim_file_safe(cpath)
+        if cur_disk and cur_disk.get("leaseId") == expected_lease and int(cur_disk.get("revision") or 0) == expected_rev:
+            cur_disk["heartbeatAt"] = now_iso
+            cur_disk["expiresAt"] = new_exp_iso
+            cur_disk["remoteExpiresAt"] = new_exp_iso
+            cur_disk["ttlMinutes"] = ttl
+            cur_disk["remoteSynced"] = True
+            cur_disk["syncState"] = "synced"
+            cur_disk["remoteHeartbeatAt"] = now_iso
+            cur_disk["remoteViewer"] = remote_hb["viewer"]
+            cur_disk["revision"] = expected_rev + 1
+            write_atomic(cpath, json.dumps(cur_disk, indent=2, ensure_ascii=False) + "\n")
+            return cur_disk
+        if cur_disk is None or cur_disk.get("leaseId") != expected_lease:
+            raise RuntimeError(
+                f"local claim for issue #{inum} changed concurrently during remote heartbeat sync"
+            )
+        return cur_disk
 
 
-def release_issue_claim(cfg, issue_num, *, agent_id=None, worktree_override=None, force=False, quiet_missing=False):
-    """Release an active local PM claim lease for `issue_num`."""
+def release_issue_claim(
+    cfg,
+    issue_num,
+    *,
+    agent_id=None,
+    worktree_override=None,
+    force=False,
+    sync_github=None,
+    quiet_missing=False,
+    requested_mode=None,
+):
+    """Release an active local PM claim lease (and auto-sync GitHub `pm:release` when `remoteSynced`)."""
     inum = int(issue_num)
     base_dir = resolve_pm_dir(cfg)
     if not base_dir:
@@ -472,15 +1137,26 @@ def release_issue_claim(cfg, issue_num, *, agent_id=None, worktree_override=None
             return None
         raise RuntimeError("not inside a git checkout; cannot locate PM claims")
     cpath = _claim_path(base_dir, inum)
+    if quiet_missing and not os.path.isfile(cpath):
+        return None
+    _assert_pm_mutation_allowed(cfg, "release", requested_mode=requested_mode)
     check_wt = worktree_override or cfg.checkout or cfg.cwd
     cur_wt_real = os.path.realpath(check_wt) if check_wt else ""
 
     with _pm_lock(base_dir):
-        if not os.path.isfile(cpath):
+        claim, corrupt = _read_claim_file_safe(cpath)
+        if corrupt:
+            if force:
+                try:
+                    os.unlink(cpath)
+                except OSError:
+                    pass
+                return {"issue": inum, "corrupt": True}
+            raise RuntimeError(f"local PM claim file for issue #{inum} is corrupt ({cpath}); pass --force to clear")
+        if claim is None:
             if quiet_missing:
                 return None
             raise RuntimeError(f"no local PM claim found for issue #{inum}")
-        claim = read_json(cpath)
         if not force:
             if agent_id and str(agent_id).strip() and claim.get("agentId") != str(agent_id).strip():
                 raise RuntimeError(
@@ -492,10 +1168,43 @@ def release_issue_claim(cfg, issue_num, *, agent_id=None, worktree_override=None
                 raise RuntimeError(
                     f"issue #{inum} claim belongs to worktree {claim.get('worktree')} (pass --agent-id or --force to release)"
                 )
-        os.unlink(cpath)
+        claim_snap = dict(claim)
+        expected_rev = int(claim_snap.get("revision") or 0)
+        expected_lease = claim_snap.get("leaseId")
+        do_sync = bool(claim_snap.get("remoteSynced")) if sync_github is None else bool(sync_github)
+        if not do_sync:
+            os.unlink(cpath)
 
-    emit_event(cfg, "pm.release", {"issue": inum, "agentId": claim.get("agentId")})
-    return claim
+    remote_rel = None
+    if do_sync:
+        remote_rel = _sync_github_release(cfg, inum, claim_snap, reason="released")
+        with _pm_lock(base_dir):
+            cur_disk, _corrupt = _read_claim_file_safe(cpath)
+            if cur_disk is not None:
+                same_lease = (
+                    (expected_lease is not None and cur_disk.get("leaseId") == expected_lease)
+                    or (expected_lease is None and cur_disk.get("agentId") == claim_snap.get("agentId"))
+                )
+                same_rev = int(cur_disk.get("revision") or 0) == expected_rev
+                if force or (same_lease and same_rev):
+                    try:
+                        os.unlink(cpath)
+                    except OSError:
+                        pass
+                else:
+                    raise RuntimeError(
+                        f"local claim for issue #{inum} changed concurrently during remote release "
+                        f"(expected revision {expected_rev}); preserved newer local lease"
+                    )
+        claim_snap["remoteRelease"] = remote_rel
+
+    emit_event(cfg, "pm.release", {
+        "issue": inum,
+        "agentId": claim_snap.get("agentId"),
+        "leaseId": claim_snap.get("leaseId"),
+        "remoteSynced": bool(remote_rel),
+    })
+    return claim_snap
 
 
 def _normalize_priority(raw):
@@ -937,6 +1646,68 @@ def _is_test_source_file(rel_path, excluded_prefixes):
     return bool(TEST_FILE_RE.search(norm) or TEST_DIR_RE.search(norm))
 
 
+def _detect_enclosing_test_name(lines, idx0, rel_path):
+    """Find the enclosing (or leading-comment) test function/case name for 0-based line `idx0`.
+
+    Checks the enclosing test body FIRST so comments at the end of `test_a` are never misattributed to `test_b`.
+    """
+    _, ext = os.path.splitext(rel_path.lower())
+
+    def _match_test_def(line_text):
+        if ext == ".py":
+            m = PY_TEST_DEF_RE.match(line_text)
+            return (len(m.group(1).expandtabs(4)), m.group(2)) if m else None
+        if ext in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"):
+            m = JS_TEST_DEF_RE.match(line_text)
+            return (len(m.group(1).expandtabs(4)), m.group(2)) if m else None
+        if ext == ".go":
+            m = GO_TEST_DEF_RE.match(line_text)
+            return (0, m.group(1)) if m else None
+        if ext == ".rs":
+            m = RUST_TEST_DEF_RE.match(line_text)
+            return (len(m.group(1).expandtabs(4)), m.group(2)) if m else None
+        if ext in (".cs", ".java"):
+            m = CS_TEST_DEF_RE.match(line_text)
+            return (len(m.group(1).expandtabs(4)), m.group(2)) if m else None
+        return None
+
+    cur_line = lines[idx0]
+    m_cur = _match_test_def(cur_line)
+    if m_cur:
+        return m_cur[1]
+
+    # 1. Walk backward first to find an enclosing test definition (no artificial line cap).
+    cur_indent = len(cur_line.expandtabs(4)) - len(cur_line.expandtabs(4).lstrip(" "))
+    for bwd in range(idx0 - 1, -1, -1):
+        raw_b = lines[bwd]
+        stripped_b = raw_b.strip()
+        if not stripped_b:
+            continue
+        b_indent = len(raw_b.expandtabs(4)) - len(raw_b.expandtabs(4).lstrip(" "))
+        m_bwd = _match_test_def(raw_b)
+        if m_bwd:
+            if ext == ".py":
+                if b_indent < cur_indent:
+                    return m_bwd[1]
+            else:
+                if b_indent <= cur_indent:
+                    return m_bwd[1]
+        if ext == ".py" and b_indent < cur_indent and re.match(r"^[ \t]*(?:async\s+)?(?:def|class)\s+", raw_b):
+            break
+
+    # 2. If not inside an enclosing test body, check immediately following lines (for leading comments/decorators).
+    for fwd in range(idx0 + 1, min(len(lines), idx0 + 5)):
+        stripped = lines[fwd].strip()
+        if not stripped or stripped.startswith(("#", "//", "/*", "*", "@", "[")):
+            continue
+        m_fwd = _match_test_def(lines[fwd])
+        if m_fwd:
+            if ext != ".py" or m_fwd[0] == cur_indent:
+                return m_fwd[1]
+        break
+    return None
+
+
 def scan_test_ac_references(cfg):
     """Scan repository test files for AC references matching `spec.acceptanceIdFormats`."""
     root = cfg.checkout or cfg.main_checkout or cfg.cwd
@@ -999,10 +1770,20 @@ def scan_test_ac_references(cfg):
         for line_no, line in enumerate(lines, start=1):
             if "ac-" not in line.lower():
                 continue
+            test_name = None
+            test_name_resolved = False
             for regex, kind in patterns:
                 for m in regex.finditer(line):
+                    if not test_name_resolved:
+                        test_name = _detect_enclosing_test_name(lines, line_no - 1, rel)
+                        test_name_resolved = True
                     ac_code = m.group("ac").upper()
-                    hit = {"file": rel, "line": line_no, "match": m.group(0).strip()}
+                    hit = {
+                        "file": rel,
+                        "line": line_no,
+                        "match": m.group(0).strip(),
+                        "testName": test_name,
+                    }
                     if kind == "issue":
                         inum = int(m.group("issue"))
                         key = (inum, ac_code)
@@ -1069,11 +1850,76 @@ def _extract_ac_entries(ac_obj):
     return entries
 
 
+def _hit_matches_test_case(hit, case):
+    """Return True when a repository AC test reference matches an observed executed test case."""
+    case_file = case.get("file")
+    case_name = str(case.get("name") or "").strip()
+    hit_file = hit.get("file")
+    hit_name = str(hit.get("testName") or "").strip()
+    if not case_name or not hit_name:
+        return False
+    if case_file and hit_file and case_file != hit_file:
+        return False
+    if case_name == hit_name:
+        return True
+    if case_name.endswith("." + hit_name) or case_name.endswith("::" + hit_name):
+        return True
+    return False
+
+
+def _record_verifies_ac(rec, ac_id, test_hits):
+    """Check whether a clean `source == 'verify'` record specifically proves/disproves `ac_id` via observed test execution.
+
+    Strict anti-false-positive rules:
+    - Never verifies when `zeroTestsRan` is True.
+    - Never verifies from `--ac` alone without an observed passing test case for `ac_id`.
+    - Never verifies from blanket file-level inference (prevents skipped tests / `--collect-only` false passes).
+    - An unrelated failure in another test never marks a passing test as failed.
+    """
+    ver = rec.get("verification") if isinstance(rec.get("verification"), dict) else {}
+    if ver.get("zeroTestsRan"):
+        return None
+    rec_acs = {str(a).upper() for a in (ver.get("acs") or rec.get("acs") or []) if a}
+    v_tests = ver.get("tests") or []
+    v_failed = ver.get("failedTests") or []
+    v_skipped = ver.get("skippedTests") or []
+    rec_passed = rec.get("status") == "pass"
+
+    # 1. Explicit test failure or skip for this AC's test always overrides prior passes.
+    for hit in test_hits:
+        for case in v_failed:
+            if _hit_matches_test_case(hit, case):
+                return "fail", "test-case", hit
+    for hit in test_hits:
+        for case in v_skipped:
+            if _hit_matches_test_case(hit, case):
+                return "skipped", "test-case", hit
+
+    # 2. Explicit `--ac` on a FAILED verify run revokes any earlier pass for that AC.
+    if not rec_passed and ac_id.upper() in rec_acs:
+        return "fail", "explicit-ac", (test_hits[0] if test_hits else None)
+
+    # 3. Observed passing test case matching this AC's test (only when overall verify run passed cleanly).
+    if rec_passed:
+        if rec_acs and ac_id.upper() not in rec_acs:
+            return None
+        for hit in test_hits:
+            for case in v_tests:
+                if _hit_matches_test_case(hit, case):
+                    return "pass", "test-case", hit
+
+    return None
+
+
 def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
     """Build deterministic REQ -> AC -> Test -> Issue -> PR -> Evidence traceability matrix."""
     test_scan = scan_test_ac_references(cfg)
     by_issue_ac = test_scan["byIssueAc"]
     by_req_ac = test_scan["byReqAc"]
+
+    cur_repo = (cfg.data.get("repo") or {}).get("slug")
+    head_sha_raw = git("rev-parse", "--verify", "HEAD", cwd=cfg.cwd)
+    head_sha = head_sha_raw.lower() if head_sha_raw else None
 
     tasks = state.get("tasks") or []
     task_by_num = {t["number"]: t for t in tasks}
@@ -1111,9 +1957,22 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
         issue_truly_closed = bool(task and task.get("issueClosed", str(task.get("state") or "").upper() == "CLOSED"))
         issue_completed = bool(task and task.get("completed"))
 
-        # Collect evidence records referencing this issue or req (via rec['issue'] or exact token boundary).
+        fresh_shas = set()
+        if head_sha:
+            fresh_shas.add(head_sha)
+        for p in linked_prs:
+            if p.get("headRefOid"):
+                fresh_shas.add(str(p["headRefOid"]).lower())
+            if p.get("mergeCommitOid"):
+                fresh_shas.add(str(p["mergeCommitOid"]).lower())
+
+        # Collect repo-matched evidence records referencing this issue or req (via rec['issue'] or exact token boundary).
         item_evidence = []
+        raw_verify_records = []
         for rec in evidence_records:
+            rec_repo = (rec.get("repo") or "").strip()
+            if cur_repo and rec_repo and rec_repo != cur_repo:
+                continue
             if evidence_matches_issue(rec, issue_num=issue_num, req_id=req_id):
                 summ = str(rec.get("summary") or "")
                 rec_source = str(rec.get("source") or "manual")
@@ -1122,10 +1981,14 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
                     "status": rec.get("status"),
                     "source": rec_source,
                     "sha": str(rec.get("sha") or "")[:12],
+                    "fullSha": str(rec.get("sha") or "").lower(),
                     "dirty": bool(rec.get("dirty")),
                     "verifiedByTool": rec_source == "verify",
                     "summary": summ[:160],
                 })
+                if rec_source == "verify" and not rec.get("dirty") and rec.get("kind") != "review":
+                    raw_verify_records.append(rec)
+
         has_clean_pass_evidence = any(
             e.get("status") == "pass" and not e.get("dirty")
             for e in item_evidence
@@ -1135,6 +1998,7 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
             and e.get("status") == "pass"
             and not e.get("dirty")
             and e.get("kind") != "review"
+            and any(sha_matches(e.get("fullSha"), fsha) for fsha in fresh_shas)
             for e in item_evidence
         )
         has_green_pr_ci = any(
@@ -1172,6 +2036,33 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
                 if ac["explicitAcId"] and text_mentions_id(e["summary"], ac_id)
             ]
 
+            # Strict per-AC proof chain: Repository -> Issue -> AC -> Test -> Commit -> Result (chronological latest wins).
+            latest_fresh_proof = None
+            stale_verification = False
+            for rec in raw_verify_records:
+                ver_res = _record_verifies_ac(rec, ac_id, test_hits)
+                if ver_res is None:
+                    continue
+                res_status, matched_by, matched_hit = ver_res
+                rec_sha = str(rec.get("sha") or "").lower()
+                is_fresh = bool(fresh_shas) and any(sha_matches(rec_sha, fsha) for fsha in fresh_shas)
+                if is_fresh:
+                    latest_fresh_proof = {
+                        "repo": rec.get("repo") or cur_repo,
+                        "issue": issue_num,
+                        "reqId": req_id,
+                        "acId": ac_id,
+                        "testFile": matched_hit["file"] if matched_hit else None,
+                        "testLine": matched_hit["line"] if matched_hit else None,
+                        "testName": matched_hit.get("testName") if matched_hit else None,
+                        "sha": rec_sha,
+                        "result": res_status,
+                        "matchedBy": matched_by,
+                        "command": rec.get("command"),
+                    }
+                elif res_status == "pass":
+                    stale_verification = True
+
             if issue_truly_closed and ac["checked"] is False:
                 cov = "unchecked-closed-drift"
                 gaps.append({
@@ -1182,7 +2073,7 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
                     "acId": ac_id,
                     "detail": f"{req_id or f'#{issue_num}'} {ac_id} is unchecked while issue #{issue_num} is CLOSED.",
                 })
-            elif test_hits and (has_tool_verified_pass or has_green_pr_ci):
+            elif test_hits and latest_fresh_proof and latest_fresh_proof["result"] == "pass":
                 cov = "verified"
             elif test_hits:
                 cov = "test-linked"
@@ -1214,6 +2105,9 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
                 "checked": ac["checked"],
                 "declared": bool(ac["checked"] is True),
                 "delivered": bool(merged_prs),
+                "prCiGreen": bool(has_green_pr_ci),
+                "staleVerification": bool(stale_verification and cov != "verified"),
+                "verificationProof": latest_fresh_proof if cov == "verified" else None,
                 "line": ac["line"],
                 "tests": test_hits,
                 "prNumbers": pr_hits,
@@ -1883,6 +2777,23 @@ def build_pm_status(cfg, state, graph, trace, days=30):
     }
 
 
+def _compute_reconcile_plan_digest(items):
+    """Compute the deterministic SHA-256 prefix over allowlisted `safe-mechanical` reconcile actions."""
+    safe_sig = [
+        {
+            "actionKind": x.get("actionKind"),
+            "category": x.get("category"),
+            "issueNumber": x.get("issueNumber"),
+            "path": os.path.realpath(x["meta"]["path"]) if (x.get("meta") or {}).get("path") else None,
+            "branch": (x.get("meta") or {}).get("branch"),
+        }
+        for x in (items or [])
+        if x.get("tier") == "safe-mechanical"
+    ]
+    safe_sig.sort(key=lambda s: (s["actionKind"] or "", s["category"] or "", s["issueNumber"] or 0, s["path"] or ""))
+    return hashlib.sha256(json.dumps(safe_sig, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
 def build_reconcile_plan(cfg, state, graph, trace):
     """Classify all detected consistency drift into safe-mechanical, verify-required, and escalate-human."""
     items = []
@@ -2029,19 +2940,7 @@ def build_reconcile_plan(cfg, state, graph, trace):
     tier_rank = {"safe-mechanical": 0, "verify-required": 1, "escalate-human": 2}
     sev_rank = {"high": 0, "medium": 1, "low": 2}
     items.sort(key=lambda x: (tier_rank.get(x["tier"], 9), sev_rank.get(x["severity"], 9), x["category"], x.get("issueNumber") or 0))
-    safe_sig = [
-        {
-            "actionKind": x.get("actionKind"),
-            "category": x.get("category"),
-            "issueNumber": x.get("issueNumber"),
-            "path": os.path.realpath(x["meta"]["path"]) if x.get("meta", {}).get("path") else None,
-            "branch": x.get("meta", {}).get("branch"),
-        }
-        for x in items
-        if x["tier"] == "safe-mechanical"
-    ]
-    safe_sig.sort(key=lambda s: (s["actionKind"] or "", s["category"] or "", s["issueNumber"] or 0, s["path"] or ""))
-    plan_digest = hashlib.sha256(json.dumps(safe_sig, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    plan_digest = _compute_reconcile_plan_digest(items)
     return {
         "planDigest": plan_digest,
         "total": len(items),
@@ -2074,8 +2973,38 @@ def _pick_initial_board_status(board_info, board_cfg, task_bucket):
     return None
 
 
-def apply_reconcile_plan(cfg, state, plan, *, only=None, project_override=None):
-    """Execute ONLY allowlisted `safe-mechanical` reconcile items under trusted team guardrails."""
+def apply_reconcile_plan(
+    cfg,
+    state,
+    plan,
+    *,
+    only=None,
+    project_override=None,
+    plan_digest=None,
+    requested_mode=None,
+    approved=False,
+):
+    """Execute ONLY allowlisted `safe-mechanical` reconcile items under trusted autonomy + plan-digest guardrails."""
+    eff_policy = _assert_pm_mutation_allowed(
+        cfg,
+        "reconcile",
+        requested_mode=requested_mode,
+        require_auto_reconcile=True,
+        approved=approved,
+    )
+    # Always recompute live digest directly from `plan["items"]` (never trust a caller-supplied `plan["planDigest"]`).
+    live_digest = _compute_reconcile_plan_digest(plan.get("items") or [])
+    if not plan_digest or not str(plan_digest).strip():
+        raise ValueError(
+            "reconcile --apply requires --plan-digest <digest> from a prior dry-run `qstack pm reconcile`"
+        )
+    expected_digest = str(plan_digest).strip().lower()
+    if expected_digest != live_digest:
+        raise RuntimeError(
+            f"reconcile plan drifted since dry-run "
+            f"(expected planDigest={expected_digest}, live={live_digest}); "
+            "re-run `qstack pm reconcile` to inspect the updated plan"
+        )
     allowed_kinds = set(only) if only else {"board", "worktree"}
     trusted_data, policy_source = load_trusted_team_config(cfg, fetch=False)
     tasks_by_num = {t["number"]: t for t in (state.get("tasks") or [])}
@@ -2186,6 +3115,7 @@ def apply_reconcile_plan(cfg, state, plan, *, only=None, project_override=None):
 
     non_auto_count = sum(1 for it in (plan.get("items") or []) if it["tier"] != "safe-mechanical")
     emit_event(cfg, "pm.reconcile", {
+        "effectiveMode": eff_policy["effectiveMode"],
         "applied": len(applied),
         "skipped": len(skipped),
         "failed": len(failed),
@@ -2193,6 +3123,7 @@ def apply_reconcile_plan(cfg, state, plan, *, only=None, project_override=None):
         "policySource": policy_source,
     })
     return {
+        "effectiveMode": eff_policy["effectiveMode"],
         "policySource": policy_source,
         "allowedKinds": sorted(allowed_kinds),
         "applied": applied,
@@ -2402,14 +3333,51 @@ def run_pm_cycle(
     assignee=None,
     apply_reconcile=False,
     claim_selected=False,
+    claim_mode="atomic",
     sync_github=False,
+    run_id=None,
+    new_run=False,
     offline=False,
     project_override=None,
+    now_utc=None,
 ):
-    """Deterministic PM control-plane cycle: observe -> gate -> guarded reconcile -> capacity-bounded dispatch plan."""
+    """Deterministic PM control-plane cycle: observe -> gate -> budget -> guarded reconcile -> atomic dispatch."""
+    if claim_mode not in ("atomic", "best-effort"):
+        raise ValueError(f"invalid --claim-mode {claim_mode!r}: must be 'atomic' or 'best-effort'")
+
+    now_dt = (now_utc or datetime.datetime.now(datetime.timezone.utc)).replace(microsecond=0)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     policy = resolve_effective_pm_policy(cfg, requested_mode=requested_mode)
     eff_mode = policy["effectiveMode"]
     req_app = set(policy.get("requireApprovalFor") or [])
+    base_dir = resolve_pm_dir(cfg)
+
+    run_obj = None
+    if new_run:
+        run_obj = start_pm_run(
+            cfg,
+            run_id=run_id,
+            agent_id=agent_id,
+            requested_mode=requested_mode,
+            policy=policy,
+            now_utc=now_dt,
+        )["run"]
+    elif base_dir:
+        run_obj = _read_run_unlocked(base_dir, run_id=run_id)
+        if run_id and run_obj is None:
+            if claim_selected and eff_mode in ("supervised", "autonomous"):
+                run_obj = start_pm_run(
+                    cfg,
+                    run_id=run_id,
+                    agent_id=agent_id,
+                    requested_mode=requested_mode,
+                    policy=policy,
+                    now_utc=now_dt,
+                )["run"]
+            else:
+                raise RuntimeError(f"PM run '{run_id}' not found (pass --new-run or `qstack pm run start --run-id {run_id}`)")
+
+    budget = _evaluate_run_budget(run_obj, policy, now_dt)
 
     state = collect_project_state(cfg, offline=offline, project_override=project_override)
     brief = build_pm_brief(
@@ -2431,17 +3399,28 @@ def run_pm_cycle(
     claims = brief["claims"]
     tasks_by_num = {t["number"]: t for t in (state.get("tasks") or [])}
 
-    # Optional guarded safe-mechanical reconciliation.
+    # Optional guarded safe-mechanical reconciliation (still enforced in apply_reconcile_plan!).
     reconcile_apply = None
     reconcile_skipped_reason = None
     if apply_reconcile:
         if eff_mode == "advisory":
             reconcile_skipped_reason = "effective mode 'advisory' forbids mutations"
+        elif eff_mode == "assisted":
+            reconcile_skipped_reason = (
+                "effective mode 'assisted' requires explicit developer confirmation via "
+                "`qstack pm reconcile --apply --plan-digest <digest>`"
+            )
         elif eff_mode in ("supervised", "autonomous") and not policy["autoReconcile"]:
             reconcile_skipped_reason = "trusted pm.autoReconcile is false"
         else:
             reconcile_apply = apply_reconcile_plan(
-                cfg, state, reconcile_plan, project_override=project_override
+                cfg,
+                state,
+                reconcile_plan,
+                project_override=project_override,
+                plan_digest=_compute_reconcile_plan_digest(reconcile_plan.get("items") or []),
+                requested_mode=requested_mode,
+                approved=False,
             )
 
     # Evaluate portfolio-level approval blockers.
@@ -2496,11 +3475,15 @@ def run_pm_cycle(
 
     active_count = int(claims.get("activeCount") or 0)
     available_slots = max(0, policy["maxConcurrentTasks"] - active_count)
-    dispatch_limit = min(available_slots, policy["maxTasksPerRun"])
+    dispatch_limit = min(available_slots, budget["remainingTasks"])
 
     selected = []
     candidate_blockers = []
     claimed_results = []
+    claim_attempts = []
+    claim_failures = []
+    rolled_back = []
+    rollback_errors = []
 
     if eff_mode == "advisory":
         action = "advise"
@@ -2510,7 +3493,20 @@ def run_pm_cycle(
     else:
         if portfolio_blockers:
             action = "escalate"
-        elif dispatch_limit <= 0:
+        elif budget["exhausted"]:
+            action = "budget_exhausted"
+            if base_dir and run_obj and run_obj.get("status") == "active":
+                with _pm_lock(base_dir):
+                    fresh_run = _read_run_unlocked(base_dir, run_id=run_obj["runId"])
+                    if fresh_run and fresh_run.get("status") == "active":
+                        fresh_run["status"] = "exhausted"
+                        fresh_run["stopReason"] = budget["exhaustedReason"]
+                        fresh_run["endedAt"] = now_iso
+                        fresh_run["updatedAt"] = now_iso
+                        _save_run_unlocked(base_dir, fresh_run, set_active=True)
+                        run_obj = fresh_run
+                budget = _evaluate_run_budget(run_obj, policy, now_dt)
+        elif available_slots <= 0:
             action = "at_capacity"
         elif not candidates:
             has_esc = bool(nxt.get("escalations")) or bool(nxt.get("decisionFrontier"))
@@ -2536,38 +3532,204 @@ def run_pm_cycle(
                 action = "dispatch"
                 selected = eligible_for_dispatch
                 if claim_selected:
-                    for cand in selected:
-                        cres = claim_issue(
-                            cfg,
-                            cand["number"],
-                            agent_id=agent_id,
-                            sync_github=sync_github,
-                            state=state,
-                        )
-                        claimed_results.append(cres)
+                    pre_existing_local = {
+                        int(c["issue"])
+                        for c in (claims.get("claims") or [])
+                        if not c.get("expired")
+                    }
+                    # Atomically reserve budget slots under `_pm_lock` BEFORE claiming to prevent
+                    # concurrent `pm cycle --claim` runs from overshooting `maxTasksPerRun` or clobbering new runs!
+                    reservation_id = None
+                    active_run_id = run_obj["runId"] if run_obj else None
+                    new_target_nums = [c["number"] for c in selected if c["number"] not in pre_existing_local]
+                    if base_dir and new_target_nums:
+                        with _pm_lock(base_dir):
+                            locked_run = _read_run_unlocked(base_dir, run_id=active_run_id or run_id)
+                            if locked_run is None:
+                                rid = _validate_run_id(run_id) if run_id else _new_run_id(now_dt)
+                                aid = str(agent_id).strip() if agent_id and str(agent_id).strip() else _default_agent_id(cfg)
+                                locked_run = {
+                                    "runId": rid,
+                                    "status": "active",
+                                    "startedAt": now_iso,
+                                    "updatedAt": now_iso,
+                                    "endedAt": None,
+                                    "stopReason": None,
+                                    "agentId": aid,
+                                    "effectiveMode": eff_mode,
+                                    "maxTasksPerRun": policy["maxTasksPerRun"],
+                                    "budgetMinutes": policy["budgetMinutes"],
+                                    "policySource": policy["policySource"],
+                                    "dispatched": [],
+                                    "reservations": [],
+                                    "cyclesCount": 0,
+                                }
+                            locked_run["reservations"] = _active_reservations(locked_run, now_dt)
+                            locked_budget = _evaluate_run_budget(locked_run, policy, now_dt)
+                            if locked_budget["exhausted"] or locked_budget["remainingTasks"] <= 0:
+                                if locked_run.get("status") == "active" and locked_budget["reservedTasks"] == 0:
+                                    locked_run["status"] = "exhausted"
+                                    locked_run["stopReason"] = locked_budget["exhaustedReason"]
+                                    locked_run["endedAt"] = now_iso
+                                    locked_run["updatedAt"] = now_iso
+                                    _save_run_unlocked(base_dir, locked_run, set_active=True)
+                                run_obj = locked_run
+                                budget = _evaluate_run_budget(run_obj, policy, now_dt)
+                                action = "budget_exhausted"
+                                selected = []
+                            else:
+                                grant_slots = min(len(new_target_nums), locked_budget["remainingTasks"])
+                                # Keep already-owned issues plus at most `grant_slots` new issues.
+                                trimmed = []
+                                new_kept = 0
+                                for cand in selected:
+                                    if cand["number"] in pre_existing_local:
+                                        trimmed.append(cand)
+                                    elif new_kept < grant_slots:
+                                        trimmed.append(cand)
+                                        new_kept += 1
+                                selected = trimmed
+                                reservation_id = uuid.uuid4().hex[:12]
+                                locked_run["reservations"].append({
+                                    "id": reservation_id,
+                                    "slots": new_kept,
+                                    "createdAt": now_iso,
+                                })
+                                locked_run["updatedAt"] = now_iso
+                                _save_run_unlocked(base_dir, locked_run, set_active=True)
+                                run_obj = locked_run
+                                active_run_id = locked_run["runId"]
+                                budget = _evaluate_run_budget(run_obj, policy, now_dt)
+
+                    if action == "dispatch":
+                        newly_claimed = []
+                        unreverted_claims = []
+                        try:
+                            for cand in selected:
+                                cnum = cand["number"]
+                                try:
+                                    cres = claim_issue(
+                                        cfg,
+                                        cnum,
+                                        agent_id=agent_id,
+                                        sync_github=sync_github,
+                                        state=state,
+                                        requested_mode=requested_mode,
+                                    )
+                                    claimed_results.append(cres)
+                                    if cnum not in pre_existing_local:
+                                        newly_claimed.append(cres)
+                                    claim_attempts.append({
+                                        "issue": cnum,
+                                        "status": "claimed",
+                                        "claim": cres["claim"],
+                                        "remote": cres["remote"],
+                                        "error": None,
+                                    })
+                                except Exception as err:
+                                    fail_rec = {"issue": cnum, "error": str(err)}
+                                    claim_failures.append(fail_rec)
+                                    claim_attempts.append({
+                                        "issue": cnum,
+                                        "status": "failed",
+                                        "claim": None,
+                                        "remote": None,
+                                        "error": str(err),
+                                    })
+                                    if claim_mode == "atomic":
+                                        for prev in reversed(newly_claimed):
+                                            prev_cl = prev["claim"]
+                                            prev_num = int(prev_cl["issue"])
+                                            try:
+                                                release_issue_claim(
+                                                    cfg,
+                                                    prev_num,
+                                                    agent_id=prev_cl.get("agentId"),
+                                                    force=False,
+                                                    sync_github=bool(prev_cl.get("remoteSynced")),
+                                                    requested_mode=requested_mode,
+                                                )
+                                                rolled_back.append(prev_num)
+                                                for att in claim_attempts:
+                                                    if att["issue"] == prev_num and att["status"] == "claimed":
+                                                        att["status"] = "rolled_back"
+                                            except Exception as rb_err:
+                                                rollback_errors.append({"issue": prev_num, "error": str(rb_err)})
+                                                unreverted_claims.append(prev)
+                                                for att in claim_attempts:
+                                                    if att["issue"] == prev_num and att["status"] == "claimed":
+                                                        att["status"] = "rollback_failed"
+                                                        att["rollbackError"] = str(rb_err)
+                                        claimed_results = []
+                                        newly_claimed = []
+                                        action = "claim_failed"
+                                        break
+
+                            if claim_mode == "best-effort" and claim_failures:
+                                action = "partial_dispatch" if claimed_results else "claim_failed"
+                        finally:
+                            # Always release our reservation and commit any retained or unreverted claims atomically.
+                            if base_dir and (reservation_id or newly_claimed or unreverted_claims):
+                                with _pm_lock(base_dir):
+                                    fresh_run = _read_run_unlocked(base_dir, run_id=active_run_id or run_id)
+                                    if fresh_run is not None:
+                                        fresh_run["reservations"] = [
+                                            r for r in _active_reservations(fresh_run, now_dt)
+                                            if r.get("id") != reservation_id
+                                        ]
+                                        to_record = [*newly_claimed, *unreverted_claims]
+                                        if to_record:
+                                            dispatched_list = list(fresh_run.get("dispatched") or [])
+                                            for cres in to_record:
+                                                cl = cres["claim"]
+                                                dispatched_list.append({
+                                                    "issue": int(cl["issue"]),
+                                                    "agentId": cl.get("agentId"),
+                                                    "leaseId": cl.get("leaseId"),
+                                                    "claimedAt": cl.get("claimedAt") or now_iso,
+                                                })
+                                            fresh_run["dispatched"] = dispatched_list
+                                            fresh_run["cyclesCount"] = int(fresh_run.get("cyclesCount") or 0) + 1
+                                        fresh_run["updatedAt"] = now_iso
+                                        _save_run_unlocked(base_dir, fresh_run, set_active=True)
+                                        run_obj = fresh_run
+                                budget = _evaluate_run_budget(run_obj, policy, now_dt)
 
     all_blockers = [*portfolio_blockers, *candidate_blockers]
     emit_event(cfg, "pm.cycle", {
+        "runId": budget.get("runId"),
         "effectiveMode": eff_mode,
         "action": action,
+        "claimMode": claim_mode,
         "selectedIssues": [c["number"] for c in selected],
         "claimedIssues": [r["claim"]["issue"] for r in claimed_results],
+        "failedIssues": [f["issue"] for f in claim_failures],
+        "rolledBackIssues": rolled_back,
         "blockerCount": len(all_blockers),
         "availableSlots": available_slots,
+        "tasksDispatched": budget.get("tasksDispatched"),
+        "elapsedMinutes": budget.get("elapsedMinutes"),
     })
     return {
         "generatedAt": brief["generatedAt"],
         "policy": policy,
         "action": action,
+        "claimMode": claim_mode,
+        "budget": budget,
         "capacity": {
             "maxConcurrentTasks": policy["maxConcurrentTasks"],
-            "maxTasksPerRun": policy["maxTasksPerRun"],
+            "maxTasksPerRun": budget["maxTasksPerRun"],
             "activeCount": active_count,
             "availableSlots": available_slots,
+            "dispatchLimit": dispatch_limit,
         },
         "approvalBlockers": all_blockers,
         "selected": selected,
         "claimed": claimed_results,
+        "claimAttempts": claim_attempts,
+        "claimFailures": claim_failures,
+        "rolledBack": rolled_back,
+        "rollbackErrors": rollback_errors,
         "reconcile": {
             "planDigest": reconcile_plan.get("planDigest"),
             "countsByTier": reconcile_plan.get("countsByTier"),
@@ -2613,10 +3775,17 @@ def _print_brief_text(payload):
 def _print_cycle_text(payload):
     pol = payload["policy"]
     cap = payload["capacity"]
+    bud = payload.get("budget") or {}
+    bud_tag = (
+        f", tasks={bud.get('tasksDispatched', 0)}/{bud.get('maxTasksPerRun', cap['maxTasksPerRun'])}, "
+        f"elapsed={bud.get('elapsedMinutes', 0)}/{bud.get('budgetMinutes', pol['budgetMinutes'])}m"
+    )
     print(
         f"PM Cycle => {payload['action'].upper()} "
-        f"(mode={pol['effectiveMode']}/{pol['teamMaxMode']}, slots={cap['availableSlots']}/{cap['maxConcurrentTasks']})"
+        f"(mode={pol['effectiveMode']}/{pol['teamMaxMode']}, slots={cap['availableSlots']}/{cap['maxConcurrentTasks']}{bud_tag})"
     )
+    if bud.get("exhausted"):
+        print(f"Budget exhausted: {bud.get('exhaustedReason')} (runId={bud.get('runId')})")
     if payload["approvalBlockers"]:
         print("\nApproval blockers (require human confirmation):")
         for b in payload["approvalBlockers"]:
@@ -2630,6 +3799,16 @@ def _print_cycle_text(payload):
         for r in payload["claimed"]:
             cl = r["claim"]
             print(f"  - #{cl['issue']} agent={cl['agentId']} expires={cl['expiresAt']}")
+    if payload.get("claimFailures"):
+        print("\nClaim failures:")
+        for f in payload["claimFailures"]:
+            print(f"  - #{f['issue']}: {f['error']}")
+    if payload.get("rolledBack"):
+        print(f"\nRolled back claims: {', '.join(f'#{n}' for n in payload['rolledBack'])}")
+    if payload.get("rollbackErrors"):
+        print("\nRollback errors:")
+        for re_err in payload["rollbackErrors"]:
+            print(f"  - #{re_err['issue']}: {re_err['error']}")
     rec = payload["reconcile"]
     if rec.get("applied"):
         print(
@@ -2684,33 +3863,59 @@ def cmd_pm(cfg, args):
 
     p_rec = sub.add_parser("reconcile", help="tiered drift audit and guarded safe-mechanical reconciliation", allow_abbrev=False)
     _add_common_flags(p_rec)
-    p_rec.add_argument("--apply", action="store_true", help="execute allowlisted safe-mechanical actions only (board, worktree)")
+    p_rec.add_argument("--apply", action="store_true", help="execute allowlisted safe-mechanical actions only (requires --plan-digest)")
     p_rec.add_argument("--only", help="comma-separated subset of safe-mechanical kinds: board,worktree")
-    p_rec.add_argument("--plan-digest", help="require live safe-mechanical planDigest to match a prior dry-run before applying")
+    p_rec.add_argument("--plan-digest", help="required with --apply: live safe-mechanical planDigest from a prior dry-run")
+    p_rec.add_argument("--mode", choices=PM_MODES, help="request PM autonomy mode (strictly capped by trusted pm.maxMode)")
+    p_rec.add_argument("--approved", action="store_true", help="explicit human approval for supervised/autonomous reconcile when pm.autoReconcile is false")
 
     p_claim = sub.add_parser("claim", help="claim an issue with a local TTL lease (+ optional GitHub sync)", allow_abbrev=False)
     p_claim.add_argument("issue", help="GitHub issue number (e.g. 42 or #42)")
     p_claim.add_argument("--agent-id", help="unique agent/worker identifier")
     p_claim.add_argument("--ttl-minutes", type=int, help="lease duration in minutes (default: trusted pm.claimTtlMinutes)")
     p_claim.add_argument("--sync-github", action="store_true", help="also assign @me and post read-back-verified pm:claim comment on GitHub")
-    p_claim.add_argument("--force", action="store_true", help="override existing claim or maxConcurrentTasks cap")
+    p_claim.add_argument("--force", action="store_true", help="override existing claim or maxConcurrentTasks cap (never bypasses advisory mode)")
+    p_claim.add_argument("--mode", choices=PM_MODES, help="request PM autonomy mode (strictly capped by trusted pm.maxMode)")
     p_claim.add_argument("--json", dest="as_json", action="store_true")
 
-    p_hb = sub.add_parser("heartbeat", help="extend an active local issue claim lease", allow_abbrev=False)
+    p_hb = sub.add_parser("heartbeat", help="extend an active issue claim lease (auto-syncs GitHub if remoteSynced)", allow_abbrev=False)
     p_hb.add_argument("issue", help="GitHub issue number")
     p_hb.add_argument("--agent-id", help="owning agent identifier")
     p_hb.add_argument("--ttl-minutes", type=int, help="new lease duration in minutes")
+    p_hb.add_argument("--sync-github", dest="sync_github", action="store_true", default=None, help="force remote GitHub heartbeat comment sync")
+    p_hb.add_argument("--no-sync-github", dest="sync_github", action="store_false", help="skip remote GitHub heartbeat sync (local lease only)")
+    p_hb.add_argument("--mode", choices=PM_MODES, help="request PM autonomy mode (strictly capped by trusted pm.maxMode)")
     p_hb.add_argument("--json", dest="as_json", action="store_true")
 
-    p_rel = sub.add_parser("release", help="release a local issue claim lease", allow_abbrev=False)
+    p_rel = sub.add_parser("release", help="release an issue claim lease (auto-syncs GitHub if remoteSynced)", allow_abbrev=False)
     p_rel.add_argument("issue", help="GitHub issue number")
     p_rel.add_argument("--agent-id", help="owning agent identifier")
-    p_rel.add_argument("--force", action="store_true", help="release even if owned by another agent/worktree")
+    p_rel.add_argument("--force", action="store_true", help="release even if owned by another agent/worktree (never bypasses advisory mode)")
+    p_rel.add_argument("--sync-github", dest="sync_github", action="store_true", default=None, help="force remote GitHub release comment & unassign")
+    p_rel.add_argument("--no-sync-github", dest="sync_github", action="store_false", help="skip remote GitHub release sync (local lease only)")
+    p_rel.add_argument("--mode", choices=PM_MODES, help="request PM autonomy mode (strictly capped by trusted pm.maxMode)")
     p_rel.add_argument("--json", dest="as_json", action="store_true")
 
     p_claims = sub.add_parser("claims", help="list active local PM claims and active autopilot issue bindings", allow_abbrev=False)
     p_claims.add_argument("--include-expired", action="store_true", help="include expired local claim files")
     p_claims.add_argument("--json", dest="as_json", action="store_true")
+
+    p_run = sub.add_parser("run", help="manage cumulative PM cycle budget sessions (start, status, stop)", allow_abbrev=False)
+    run_sub = p_run.add_subparsers(dest="run_subcmd")
+    p_run_start = run_sub.add_parser("start", help="start a fresh PM budget session", allow_abbrev=False)
+    p_run_start.add_argument("--run-id", help="optional custom run identifier")
+    p_run_start.add_argument("--agent-id", help="coordinating agent identifier")
+    p_run_start.add_argument("--mode", choices=PM_MODES, help="request PM autonomy mode")
+    p_run_start.add_argument("--json", dest="as_json", action="store_true")
+    p_run_status = run_sub.add_parser("status", help="inspect active or named PM budget session", allow_abbrev=False)
+    p_run_status.add_argument("--run-id", help="specific run identifier (default: active run)")
+    p_run_status.add_argument("--mode", choices=PM_MODES, help="request PM autonomy mode")
+    p_run_status.add_argument("--json", dest="as_json", action="store_true")
+    p_run_stop = run_sub.add_parser("stop", help="stop the active or named PM budget session", allow_abbrev=False)
+    p_run_stop.add_argument("--run-id", help="specific run identifier (default: active run)")
+    p_run_stop.add_argument("--reason", default="stopped", help="stop reason recorded in the session manifest")
+    p_run_stop.add_argument("--mode", choices=PM_MODES, help="request PM autonomy mode")
+    p_run_stop.add_argument("--json", dest="as_json", action="store_true")
 
     p_cycle = sub.add_parser("cycle", help="deterministic tiered autonomy cycle controller", allow_abbrev=False)
     _add_common_flags(p_cycle)
@@ -2720,8 +3925,11 @@ def cmd_pm(cfg, args):
     p_cycle.add_argument("--days", type=int, default=30, help="event telemetry lookback window in days (default: 30)")
     p_cycle.add_argument("--assignee", help="filter candidates by assignee")
     p_cycle.add_argument("--apply-reconcile", action="store_true", help="apply safe-mechanical reconcile when allowed by effective mode & trusted pm.autoReconcile")
-    p_cycle.add_argument("--claim", dest="claim_selected", action="store_true", help="atomically claim selected work order(s) when action == dispatch")
+    p_cycle.add_argument("--claim", dest="claim_selected", action="store_true", help="claim selected work order(s) when action == dispatch")
+    p_cycle.add_argument("--claim-mode", choices=("atomic", "best-effort"), default="atomic", help="multi-task claim behavior on partial failure (default: atomic rollback)")
     p_cycle.add_argument("--sync-github", action="store_true", help="pair --claim with read-back-verified GitHub claim sync")
+    p_cycle.add_argument("--run-id", help="bind cycle to a specific cumulative budget run session")
+    p_cycle.add_argument("--new-run", action="store_true", help="start a fresh cumulative budget run session before evaluating")
 
     try:
         ns = parser.parse_args(args)
@@ -2768,6 +3976,31 @@ def cmd_pm(cfg, args):
                 _print_claims_text(payload)
             return 0
 
+        if ns.subcmd == "run":
+            if not ns.run_subcmd:
+                p_run.print_help(sys.stderr)
+                return 2
+            if ns.run_subcmd == "start":
+                payload = start_pm_run(cfg, run_id=ns.run_id, agent_id=ns.agent_id, requested_mode=ns.mode)
+            elif ns.run_subcmd == "status":
+                payload = get_pm_run_status(cfg, run_id=ns.run_id, requested_mode=ns.mode)
+            elif ns.run_subcmd == "stop":
+                payload = stop_pm_run(cfg, run_id=ns.run_id, reason=ns.reason, requested_mode=ns.mode)
+            else:
+                return 2
+            if ns.as_json:
+                json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+                print()
+            else:
+                bud = payload["budget"]
+                print(
+                    f"PM Run {bud.get('runId') or '(none)'} [{bud.get('runStatus')}]: "
+                    f"tasks={bud['tasksDispatched']}/{bud['maxTasksPerRun']}, "
+                    f"elapsed={bud['elapsedMinutes']}/{bud['budgetMinutes']}m"
+                    + (f" (EXHAUSTED: {bud['exhaustedReason']})" if bud["exhausted"] else "")
+                )
+            return 0
+
         if ns.subcmd == "claim":
             issue_num = parse_positive_int(ns.issue, "issue")
             payload = claim_issue(
@@ -2777,6 +4010,7 @@ def cmd_pm(cfg, args):
                 ttl_minutes=ns.ttl_minutes,
                 sync_github=ns.sync_github,
                 force=ns.force,
+                requested_mode=ns.mode,
             )
             if ns.as_json:
                 json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
@@ -2789,22 +4023,38 @@ def cmd_pm(cfg, args):
 
         if ns.subcmd == "heartbeat":
             issue_num = parse_positive_int(ns.issue, "issue")
-            cl = heartbeat_issue_claim(cfg, issue_num, agent_id=ns.agent_id, ttl_minutes=ns.ttl_minutes)
+            cl = heartbeat_issue_claim(
+                cfg,
+                issue_num,
+                agent_id=ns.agent_id,
+                ttl_minutes=ns.ttl_minutes,
+                sync_github=ns.sync_github,
+                requested_mode=ns.mode,
+            )
             if ns.as_json:
                 json.dump({"claim": cl}, sys.stdout, indent=2, ensure_ascii=False)
                 print()
             else:
-                print(f"Heartbeat #{cl['issue']} ('{cl['agentId']}') extended until {cl['expiresAt']}")
+                rem = " + GitHub synced" if cl.get("remoteHeartbeatAt") else ""
+                print(f"Heartbeat #{cl['issue']} ('{cl['agentId']}') extended until {cl['expiresAt']}{rem}")
             return 0
 
         if ns.subcmd == "release":
             issue_num = parse_positive_int(ns.issue, "issue")
-            cl = release_issue_claim(cfg, issue_num, agent_id=ns.agent_id, force=ns.force)
+            cl = release_issue_claim(
+                cfg,
+                issue_num,
+                agent_id=ns.agent_id,
+                force=ns.force,
+                sync_github=ns.sync_github,
+                requested_mode=ns.mode,
+            )
             if ns.as_json:
                 json.dump({"released": cl}, sys.stdout, indent=2, ensure_ascii=False)
                 print()
             else:
-                print(f"Released claim on #{cl['issue']} (was '{cl['agentId']}')")
+                rem = " + GitHub released" if cl.get("remoteRelease") else ""
+                print(f"Released claim on #{cl['issue']} (was '{cl.get('agentId')}'){rem}")
             return 0
 
         if ns.subcmd == "cycle":
@@ -2819,7 +4069,10 @@ def cmd_pm(cfg, args):
                 assignee=ns.assignee,
                 apply_reconcile=ns.apply_reconcile,
                 claim_selected=ns.claim_selected,
+                claim_mode=ns.claim_mode,
                 sync_github=ns.sync_github,
+                run_id=ns.run_id,
+                new_run=ns.new_run,
                 offline=ns.offline,
                 project_override=ns.project,
             )
@@ -2828,6 +4081,8 @@ def cmd_pm(cfg, args):
                 print()
             else:
                 _print_cycle_text(payload)
+            if payload["action"] == "claim_failed" or payload.get("rollbackErrors"):
+                return 1
             return 0
 
         if ns.subcmd == "status":
@@ -2903,19 +4158,31 @@ def cmd_pm(cfg, args):
             plan = build_reconcile_plan(cfg, state, graph, trace)
             apply_res = None
             if ns.apply:
-                if ns.plan_digest and plan.get("planDigest") != ns.plan_digest.strip().lower():
-                    msg = (
-                        f"reconcile plan drifted since dry-run "
-                        f"(expected planDigest={ns.plan_digest.strip().lower()}, live={plan.get('planDigest')}); "
-                        "re-run `qstack pm reconcile` to inspect the updated plan"
+                try:
+                    apply_res = apply_reconcile_plan(
+                        cfg,
+                        state,
+                        plan,
+                        only=only_kinds,
+                        project_override=ns.project,
+                        plan_digest=ns.plan_digest,
+                        requested_mode=ns.mode,
+                        approved=ns.approved,
                     )
+                except ValueError as err:
                     if ns.as_json:
-                        json.dump({"ok": False, "error": msg, "plan": plan, "applied": None}, sys.stdout, indent=2, ensure_ascii=False)
+                        json.dump({"ok": False, "error": str(err), "plan": plan, "applied": None}, sys.stdout, indent=2, ensure_ascii=False)
                         print()
                     else:
-                        print(f"qstack: {msg}", file=sys.stderr)
+                        print(f"qstack: {err}", file=sys.stderr)
+                    return 2
+                except RuntimeError as err:
+                    if ns.as_json:
+                        json.dump({"ok": False, "error": str(err), "plan": plan, "applied": None}, sys.stdout, indent=2, ensure_ascii=False)
+                        print()
+                    else:
+                        print(f"qstack: {err}", file=sys.stderr)
                     return 1
-                apply_res = apply_reconcile_plan(cfg, state, plan, only=only_kinds, project_override=ns.project)
             out = {"plan": plan, "applied": apply_res}
             if ns.as_json:
                 json.dump(out, sys.stdout, indent=2, ensure_ascii=False)
