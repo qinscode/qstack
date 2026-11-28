@@ -80,9 +80,9 @@ def _toggle_github_issue_checkbox(cfg, repo_slug, issue_num, line_no, expected_t
     if view_res.returncode != 0:
         raise RuntimeError((view_res.stderr or view_res.stdout or f"exit {view_res.returncode}").strip())
     view = json.loads(view_res.stdout or "{}")
-    live_updated = str(view.get("updatedAt") or "")
-    if live_updated and str(expected_updated_at).strip() != live_updated:
-        raise LookupError("issue was updated remotely since last sync; refresh before toggling")
+    live_updated = str(view.get("updatedAt") or "").strip()
+    if not live_updated or str(expected_updated_at).strip() != live_updated:
+        raise LookupError("issue was updated remotely (or missing updatedAt) since last sync; refresh before toggling")
     live_body = str(view.get("body") or "")
     new_body, matched_line, matched_text = toggle_markdown_checkbox_in_text(
         live_body, line_no=line_no, expected_text=expected_text, checked=checked,
@@ -223,9 +223,19 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         self.project_override = project_override
         self.csrf_token = secrets.token_urlsafe(32)
         self.state_lock = threading.Lock()
+        self.issue_locks_guard = threading.Lock()
+        self.issue_locks = {}
         self.snapshot = initial_snapshot
         self.cached_gh_data = cached_gh_data
         super().__init__(server_address, DashboardRequestHandler)
+
+    def get_issue_lock(self, issue_num):
+        with self.issue_locks_guard:
+            lk = self.issue_locks.get(issue_num)
+            if lk is None:
+                lk = threading.Lock()
+                self.issue_locks[issue_num] = lk
+            return lk
 
     def allowed_hosts(self):
         port = self.server_address[1]
@@ -582,15 +592,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             try:
                 num = parse_positive_int(body.get("number"), "number")
                 repo_slug = resolve_repo_slug(self.server.cfg)
-                result = _toggle_github_issue_checkbox(
-                    self.server.cfg,
-                    repo_slug=repo_slug,
-                    issue_num=num,
-                    line_no=body.get("line"),
-                    expected_text=body.get("expectedText"),
-                    checked=bool(body.get("checked")),
-                    expected_updated_at=body.get("expectedUpdatedAt"),
-                )
+                with self.server.get_issue_lock(num):
+                    result = _toggle_github_issue_checkbox(
+                        self.server.cfg,
+                        repo_slug=repo_slug,
+                        issue_num=num,
+                        line_no=body.get("line"),
+                        expected_text=body.get("expectedText"),
+                        checked=bool(body.get("checked")),
+                        expected_updated_at=body.get("expectedUpdatedAt"),
+                    )
                 snap, _raw = self.server.refresh_single_issue(num)
                 emit_event(self.server.cfg, "dashboard.github_checkbox", {
                     "issue": num,

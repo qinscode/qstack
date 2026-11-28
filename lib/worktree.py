@@ -144,19 +144,37 @@ def cmd_worktree_leftovers(cfg, args):
 
 
 def _active_autopilot_worktrees(cfg):
-    """Return `{realpath(worktree): run_id}` for all non-terminal autopilot runs in this repo."""
+    """Return `(active_map, error_reason)` for all non-terminal autopilot runs in this repo (fail closed)."""
     try:
-        from lib.autopilot import _list_runs, resolve_autopilot_dir
+        from lib.autopilot import resolve_autopilot_dir
         base_dir = resolve_autopilot_dir(cfg)
         if not base_dir:
-            return {}
+            return {}, None
+        rdir = os.path.join(base_dir, "runs")
+        if not os.path.isdir(rdir):
+            return {}, None
         active = {}
-        for run_data, _path in _list_runs(base_dir):
+        corrupt = []
+        for name in sorted(os.listdir(rdir)):
+            if not name.endswith(".json"):
+                continue
+            p = os.path.join(rdir, name)
+            try:
+                with open(p, encoding="utf-8") as fh:
+                    run_data = json.load(fh)
+            except (OSError, ValueError):
+                corrupt.append(name)
+                continue
+            if not isinstance(run_data, dict) or not run_data.get("id"):
+                corrupt.append(name)
+                continue
             if run_data.get("status") in ("running", "paused", "parked") and run_data.get("worktree"):
                 active[os.path.realpath(run_data["worktree"])] = run_data.get("id") or "active"
-        return active
-    except Exception:
-        return {}
+        if corrupt:
+            return active, f"unreadable/corrupt autopilot run manifest(s): {', '.join(corrupt[:3])}"
+        return active, None
+    except Exception as err:
+        return {}, f"could not inspect autopilot runs ({err})"
 
 
 def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
@@ -187,7 +205,7 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
     real_main = os.path.realpath(main_checkout)
     desktop_prefix = os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
     antigravity_prefix = os.path.realpath(os.path.expanduser(os.path.join("~", ".gemini", "antigravity", "worktrees"))) + os.sep
-    active_autopilot_wts = _active_autopilot_worktrees(cfg)
+    active_autopilot_wts, autopilot_state_err = _active_autopilot_worktrees(cfg)
     entries = []
     for raw in parse_worktree_list_porcelain(wt_out.stdout):
         wt_path = raw["path"]
@@ -269,6 +287,8 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
             reasons.append(f"{len(leftovers)} non-regenerable leftover(s)")
         if real_wt in active_autopilot_wts:
             reasons.append(f"bound to active autopilot run '{active_autopilot_wts[real_wt]}'")
+        elif autopilot_state_err:
+            reasons.append(f"autopilot protection fail-closed: {autopilot_state_err}")
 
         status = "REMOVABLE" if not reasons else "KEEP"
         entries.append({

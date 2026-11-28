@@ -171,7 +171,7 @@ def cmd_session_context(cfg, args):
         autonomy["mergeOnGreen"] = False
         autonomy["unattendedMerge"] = False
     on = [k for k, v in autonomy.items() if v is True]
-    off = [k for k, v in autonomy.items() if v is not True]
+    off = [k for k, v in autonomy.items() if isinstance(v, bool) and v is False]
     effective_facts = _render_effective_facts(cfg.data, trusted_data=trusted_data, policy_source=policy_source)
     text = (text.replace("{{SPEC_BUDGET}}", str(pace["specBudgetMinutes"]))
             .replace("{{PR_BUDGET}}", str(pace["prBudgetMinutes"]))

@@ -43,10 +43,12 @@ Usage (run from any checkout or worktree of the project):
   qstack dashboard [serve|build|data] [...]
                                 optional project-scoped progress dashboard proxy (requires the
                                 optional `qstack-dashboard` companion plugin)
-  qstack pm <status|graph|trace|next|reconcile> [...]
-                                deterministic project intelligence: portfolio health/risks, DAG
-                                cycles & critical path, REQ->AC->Test->PR->Evidence traceability,
-                                transparent next-task recommendations, and tiered reconciliation
+  qstack pm <brief|status|graph|trace|next|reconcile|claim|heartbeat|release|claims|cycle> [...]
+                                deterministic project intelligence, coordination leases, and tiered
+                                autonomy: single-fetch brief, portfolio health/risks, DAG cycles &
+                                critical path, REQ->AC->Test->PR->Evidence traceability, strictly
+                                gated convergence-first recommendations, plan-bound reconciliation,
+                                two-layer claim leases, and bounded dispatch cycles
   qstack board-sync [--issue <N>] [--pr <M>]
                                 add issue/PR to the project board, set Status, ensure and set the
                                 active Sprint (triple-guarded against partial GraphQL responses)

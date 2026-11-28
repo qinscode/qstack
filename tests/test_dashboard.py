@@ -1396,9 +1396,21 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(t42["acVerification"]["status"], "declared")
         self.assertEqual(t42["progressVerification"], "declared")
 
-        # Record clean `qstack verify` evidence referencing #42 -> acVerification upgrades to `evidenced`!
+        # Record a FAILED `qstack verify` evidence referencing #42 -> MUST stay `declared` (never `evidenced`)!
         subprocess.run(["git", "add", ".claude/qstack.json", ".out-of-scope/skip.md"], cwd=self.repo, check=True, capture_output=True)
         subprocess.run(["git", "commit", "-q", "-m", "chore: enable github writes"], cwd=self.repo, check=True, capture_output=True)
+        fail_42 = run_cli(
+            ["verify", "--kind", "test", "--summary", "Failed #42 AC tests", "--", sys.executable, "-c", "import sys; sys.exit(1)"],
+            cwd=self.repo,
+            home=self.home,
+        )
+        self.assertEqual(fail_42.returncode, 1)
+        refreshed_fail = post(url2, tok2, "/api/refresh", {})
+        t42_fail = next(t for t in refreshed_fail["snapshot"]["tasks"] if t["number"] == 42)
+        self.assertEqual(t42_fail["acVerification"]["status"], "declared")
+        self.assertFalse(t42_fail["acVerification"]["hasCleanVerify"])
+
+        # Record clean passing `qstack verify` evidence referencing #42 -> acVerification upgrades to `evidenced`!
         ver_42 = run_cli(
             ["verify", "--kind", "test", "--summary", "Verified #42 AC tests", "--", sys.executable, "-c", "print('ok')"],
             cwd=self.repo,

@@ -83,8 +83,57 @@ def _require_run_worktree(run_data):
     return wt
 
 
+def _patch_id_for_range(cwd, rev_range):
+    """Compute stable git patch-id for `rev_range`, or None when empty/unavailable."""
+    diff_res = subprocess.run(
+        ["git", "diff", "--binary", rev_range],
+        cwd=cwd,
+        capture_output=True,
+    )
+    if diff_res.returncode != 0 or not diff_res.stdout.strip():
+        return None
+    pid_res = subprocess.run(
+        ["git", "patch-id", "--stable"],
+        cwd=cwd,
+        input=diff_res.stdout,
+        capture_output=True,
+    )
+    if pid_res.returncode != 0:
+        return None
+    lines = pid_res.stdout.decode("utf-8", errors="replace").strip().splitlines()
+    if not lines:
+        return None
+    tok = lines[0].split()[0].strip().lower()
+    return tok if re.fullmatch(r"[0-9a-f]{40}", tok) else None
+
+
+def _ref_recent_patch_ids(cwd, ref, max_commits=50):
+    """Return set of stable patch-ids for recent non-merge commits on `ref`."""
+    log_res = subprocess.run(
+        ["git", "log", "-n", str(max_commits), "--no-merges", "-p", "--binary", ref],
+        cwd=cwd,
+        capture_output=True,
+    )
+    if log_res.returncode != 0 or not log_res.stdout.strip():
+        return set()
+    pid_res = subprocess.run(
+        ["git", "patch-id", "--stable"],
+        cwd=cwd,
+        input=log_res.stdout,
+        capture_output=True,
+    )
+    if pid_res.returncode != 0:
+        return set()
+    pids = set()
+    for line in pid_res.stdout.decode("utf-8", errors="replace").splitlines():
+        parts = line.strip().split()
+        if parts and re.fullmatch(r"[0-9a-fA-F]{40}", parts[0]):
+            pids.add(parts[0].lower())
+    return pids
+
+
 def _commit_merged_into_default(cfg, run_data, commit_sha):
-    """Return `(True, ref_name)` if `commit_sha` is an ancestor of the project's default branch ref."""
+    """Return `(True, ref_name)` if `commit_sha` landed on the default branch (merge, squash, or rebase)."""
     if not commit_sha or commit_sha == "(unborn)":
         return False, None
     check_cwd = cfg.main_checkout or cfg.checkout or cfg.cwd
@@ -95,10 +144,32 @@ def _commit_merged_into_default(cfg, run_data, commit_sha):
     for ref in (f"refs/remotes/origin/{default_branch}", run_data.get("baseRef"), f"refs/heads/{default_branch}"):
         if ref and ref not in candidates:
             candidates.append(ref)
-    for ref in candidates:
-        if git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=check_cwd):
-            if run_cmd(["git", "merge-base", "--is-ancestor", commit_sha, ref], cwd=check_cwd).returncode == 0:
-                return True, ref
+    valid_refs = [ref for ref in candidates if git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=check_cwd)]
+    for ref in valid_refs:
+        if run_cmd(["git", "merge-base", "--is-ancestor", commit_sha, ref], cwd=check_cwd).returncode == 0:
+            return True, ref
+
+    # Fallback for squash-merged or rebase-merged branches: match stable patch-id against recent default-branch commits.
+    if not git("rev-parse", "--verify", f"{commit_sha}^{{commit}}", cwd=check_cwd):
+        return False, None
+    target_pids = set()
+    for ref in valid_refs:
+        mb = git("merge-base", ref, commit_sha, cwd=check_cwd)
+        if mb and mb.lower() != commit_sha.lower():
+            pid = _patch_id_for_range(check_cwd, f"{mb}..{commit_sha}")
+            if pid:
+                target_pids.add(pid)
+    parent = git("rev-parse", "--verify", f"{commit_sha}^", cwd=check_cwd)
+    if parent:
+        pid_single = _patch_id_for_range(check_cwd, f"{parent}..{commit_sha}")
+        if pid_single:
+            target_pids.add(pid_single)
+    if not target_pids:
+        return False, None
+
+    for ref in valid_refs:
+        if target_pids & _ref_recent_patch_ids(check_cwd, ref, max_commits=50):
+            return True, f"{ref} (squash/rebase patch-id)"
     return False, None
 
 
@@ -662,6 +733,14 @@ def cmd_autopilot(cfg, args):
                         f"autopilot run '{existing['id']}' is already running in this worktree (branch: {existing.get('branch')}); "
                         "use `qstack autopilot status`, `pause`, `finish`, or pass --force"
                     )
+                if issue_num is not None and not ns.force:
+                    for other, _opath in _list_runs(base_dir):
+                        if other.get("issue") == issue_num and other.get("status") in ("running", "paused", "parked"):
+                            raise RuntimeError(
+                                f"issue #{issue_num} already has active autopilot run '{other['id']}' "
+                                f"(status={other.get('status')}, worktree={other.get('worktree')}); "
+                                "resume/finish it or pass --force"
+                            )
 
                 run_id = _make_run_id(base_dir, goal)
                 head, _snap_lines, snap_digest = compute_tree_snapshot(cfg.cwd, exclude_paths=[trail_path])
@@ -743,6 +822,8 @@ def cmd_autopilot(cfg, args):
 
         if ns.subcmd == "tick":
             claimed_met = bool(ns.predicate_met or ns.outcome == "verified")
+            pred_head_before = None
+            pred_snap_before = None
             with _autopilot_lock(base_dir):
                 initial_run, _ = load_run(cfg, run_id=ns.run_id, required=True, same_worktree_only=True)
                 if initial_run.get("status") != "running":
@@ -754,6 +835,10 @@ def cmd_autopilot(cfg, args):
                 expected_rev = int(initial_run.get("revision") or 0)
                 target_dir = _require_run_worktree(initial_run)
                 pred_cmd = initial_run.get("predicateCmd") if claimed_met else None
+                if pred_cmd:
+                    pred_head_before, _, pred_snap_before = compute_tree_snapshot(
+                        target_dir, exclude_paths=_own_artifacts(initial_run)
+                    )
 
             # Run external predicate command outside the global autopilot lock so parallel worktrees do not block.
             predicate_cmd_check = None
@@ -780,6 +865,18 @@ def cmd_autopilot(cfg, args):
                     )
                 target_dir = _require_run_worktree(run_data)
                 head, _snap_lines, snap_digest = compute_tree_snapshot(target_dir, exclude_paths=_own_artifacts(run_data))
+                if predicate_cmd_check is not None:
+                    tree_mutated = (head != pred_head_before) or (snap_digest != pred_snap_before)
+                    predicate_cmd_check["headBefore"] = pred_head_before
+                    predicate_cmd_check["headAfter"] = head
+                    predicate_cmd_check["treeMutated"] = tree_mutated
+                    if tree_mutated:
+                        predicate_cmd_check["passed"] = False
+                        prev_out = predicate_cmd_check.get("output") or ""
+                        predicate_cmd_check["output"] = (
+                            "HEAD or working tree changed during predicate command"
+                            + (f" ({prev_out})" if prev_out else "")
+                        )
                 tree_changed = (head != run_data.get("lastHead")) or (snap_digest != run_data.get("lastSnapshotHash"))
                 now = utc_now_iso()
                 elapsed = _elapsed_minutes(run_data)
@@ -890,6 +987,13 @@ def cmd_autopilot(cfg, args):
                     hist_entry["predicateCmdCheck"] = predicate_cmd_check
                 run_data["history"].append(hist_entry)
                 _save_run(base_dir, run_data, set_active=True)
+
+            if run_data.get("issue"):
+                try:
+                    from lib.pm import heartbeat_issue_claim
+                    heartbeat_issue_claim(cfg, int(run_data["issue"]), quiet_missing=True)
+                except Exception:
+                    pass
 
             emit_event(cfg, "autopilot.tick", {
                 "runId": run_data["id"],
@@ -1133,6 +1237,8 @@ def cmd_autopilot(cfg, args):
         if ns.subcmd == "finish":
             pred_cmd_to_run = None
             pred_target_dir = None
+            pred_head_before = None
+            pred_snap_before = None
             predicate_verified = None
             predicate_cmd_check = None
 
@@ -1156,29 +1262,33 @@ def cmd_autopilot(cfg, args):
                         wt_path = initial_run.get("worktree")
                         if wt_path and os.path.isdir(wt_path):
                             pred_target_dir = _require_run_worktree(initial_run)
+                            pred_head_before, _, pred_snap_before = compute_tree_snapshot(
+                                pred_target_dir, exclude_paths=_own_artifacts(initial_run)
+                            )
                             pred_cmd_to_run = pred_cmd
                         else:
-                            passing_ticks = [
-                                h for h in history
-                                if h.get("predicateMet") is True
-                                and isinstance(h.get("predicateCmdCheck"), dict)
-                                and h["predicateCmdCheck"].get("passed") is True
-                            ]
-                            if not passing_ticks:
+                            last_tick = history[-1] if history else None
+                            last_tick_passed = (
+                                isinstance(last_tick, dict)
+                                and last_tick.get("predicateMet") is True
+                                and isinstance(last_tick.get("predicateCmdCheck"), dict)
+                                and last_tick["predicateCmdCheck"].get("passed") is True
+                                and not last_tick["predicateCmdCheck"].get("treeMutated")
+                            )
+                            if not last_tick_passed:
                                 raise RuntimeError(
                                     f"cannot finish autopilot run '{resolved_run_id}' as completed: "
-                                    f"worktree {wt_path or '(none)'} is missing and no passing --predicate-cmd tick was recorded"
+                                    f"worktree {wt_path or '(none)'} is missing and the latest tick did not cleanly pass --predicate-cmd"
                                 )
-                            last_pass = passing_ticks[-1]
-                            merged_ok, merged_ref = _commit_merged_into_default(cfg, initial_run, last_pass.get("head"))
+                            merged_ok, merged_ref = _commit_merged_into_default(cfg, initial_run, last_tick.get("head"))
                             if not merged_ok:
                                 raise RuntimeError(
                                     f"cannot finish autopilot run '{resolved_run_id}' as completed: "
                                     f"worktree {wt_path or '(none)'} is missing and verified commit "
-                                    f"{str(last_pass.get('head') or '')[:12]} is not merged into the default branch"
+                                    f"{str(last_tick.get('head') or '')[:12]} is not merged into the default branch"
                                 )
                             predicate_verified = True
-                            predicate_cmd_check = dict(last_pass["predicateCmdCheck"])
+                            predicate_cmd_check = dict(last_tick["predicateCmdCheck"])
                             predicate_cmd_check["reusedAfterMergeCleanup"] = True
                             predicate_cmd_check["mergedInto"] = merged_ref
                     else:
@@ -1196,6 +1306,7 @@ def cmd_autopilot(cfg, args):
                     "passed": cmd_ok,
                     "exitCode": cmd_rc,
                     "output": cmd_snip,
+                    "headBefore": pred_head_before,
                 }
                 if not cmd_ok:
                     if ns.as_json:
@@ -1228,6 +1339,30 @@ def cmd_autopilot(cfg, args):
                     raise RuntimeError(
                         f"cannot finish autopilot run '{resolved_run_id}' as completed from status '{run_data.get('status')}'"
                     )
+                if pred_cmd_to_run:
+                    verify_dir = _require_run_worktree(run_data)
+                    pred_head_after, _, pred_snap_after = compute_tree_snapshot(
+                        verify_dir, exclude_paths=_own_artifacts(run_data)
+                    )
+                    tree_mutated = (pred_head_after != pred_head_before) or (pred_snap_after != pred_snap_before)
+                    predicate_cmd_check["headAfter"] = pred_head_after
+                    predicate_cmd_check["treeMutated"] = tree_mutated
+                    if tree_mutated:
+                        predicate_cmd_check["passed"] = False
+                        predicate_cmd_check["output"] = "HEAD or working tree changed during predicate command"
+                        if ns.as_json:
+                            json.dump({
+                                "ok": False,
+                                "error": "HEAD or working tree changed during predicate command",
+                                "predicateCmdCheck": predicate_cmd_check,
+                            }, sys.stdout, indent=2, ensure_ascii=False)
+                            print()
+                        else:
+                            print(
+                                "qstack: refusing to finish as completed: HEAD or working tree changed during predicate command",
+                                file=sys.stderr,
+                            )
+                        return 1
 
                 trail_audit = audit_trail(cfg, run_data["trailPath"])
                 if ns.strict_trail and ns.outcome == "completed" and not trail_audit["ok"]:
@@ -1265,6 +1400,18 @@ def cmd_autopilot(cfg, args):
                 if ns.audited_by:
                     run_data["trailAuditedBy"] = ns.audited_by.strip()
                 _save_run(base_dir, run_data, set_active=(ns.outcome == "parked"))
+
+            if ns.outcome in ("completed", "aborted") and run_data.get("issue"):
+                try:
+                    from lib.pm import release_issue_claim
+                    release_issue_claim(
+                        cfg,
+                        int(run_data["issue"]),
+                        worktree_override=run_data.get("worktree"),
+                        quiet_missing=True,
+                    )
+                except Exception:
+                    pass
 
             emit_event(cfg, "autopilot.finish", {
                 "runId": run_data["id"],

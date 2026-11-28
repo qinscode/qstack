@@ -21,6 +21,9 @@ from lib.common import (
     write_atomic,
 )
 
+PM_MODES = ("advisory", "assisted", "supervised", "autonomous")
+PM_MODE_RANK = {m: idx for idx, m in enumerate(PM_MODES)}
+
 
 class Config:
     def __init__(self, cwd=None):
@@ -69,6 +72,7 @@ class Config:
         data = copy.deepcopy(self.defaults)
         self.sources.append(("defaults", os.path.join(PLUGIN_ROOT, "defaults.json"), "read"))
         team = self._layer(self.team_path, "team")
+        self.team_layer = copy.deepcopy(team)
         self.has_team = bool(team) or bool(self.team_path and os.path.isfile(self.team_path))
         self.has_dashboard_config = "dashboard" in team
         self._warn_unknown(team, self.team_path)
@@ -94,6 +98,15 @@ class Config:
             if data["autonomy"].get("unattendedMerge"):
                 data["autonomy"]["unattendedMerge"] = False
                 self.warnings.append("merge.agentMerge is 'never' for this project: autonomy.unattendedMerge forced to false")
+        pm_max_raw = str((data.get("pm") or {}).get("maxMode") or "assisted").strip().lower()
+        pm_req_raw = str((data.get("autonomy") or {}).get("pmMode") or "assisted").strip().lower()
+        if pm_max_raw in PM_MODE_RANK and pm_req_raw in PM_MODE_RANK:
+            if PM_MODE_RANK[pm_req_raw] > PM_MODE_RANK[pm_max_raw]:
+                data["autonomy"]["pmMode"] = pm_max_raw
+                self.warnings.append(
+                    f"pm.maxMode is '{pm_max_raw}' for this project: "
+                    f"autonomy.pmMode clamped from '{pm_req_raw}' to '{pm_max_raw}'"
+                )
         # Facts read from git when the team file does not state them.
         repo = data["repo"]
         if not repo.get("slug"):

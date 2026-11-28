@@ -306,6 +306,10 @@ def cmd_doctor(cfg, args):
         add("FAIL", f"autonomy.unattendedMerge = {unattended_merge!r}: must be a boolean")
     elif unattended_merge and not data["autonomy"].get("mergeOnGreen"):
         add("WARN", "autonomy.unattendedMerge is true while autonomy.mergeOnGreen is false: unattended runs will still stop at merge-ready")
+    valid_pm_modes = ("advisory", "assisted", "supervised", "autonomous")
+    pm_mode_val = data["autonomy"].get("pmMode")
+    if pm_mode_val is not None and (not isinstance(pm_mode_val, str) or pm_mode_val.strip().lower() not in valid_pm_modes):
+        add("FAIL", f"autonomy.pmMode = {pm_mode_val!r}: must be one of {', '.join(valid_pm_modes)}")
     ap_cfg = (data.get("pace") or {}).get("autopilot")
     if isinstance(ap_cfg, dict):
         for key, minimum in (("maxIterations", 1), ("maxStagnant", 1), ("budgetMinutes", 5), ("heartbeatMinutes", 1)):
@@ -359,11 +363,34 @@ def cmd_doctor(cfg, args):
             add("FAIL", f"dashboard = {dash_cfg!r}: must be an object")
 
     pm_cfg = data.get("pm")
+    valid_pm_approval = {
+        "hold_paths",
+        "high_risk_paths",
+        "dependency_cycle",
+        "triage_conflict",
+        "ready_for_human",
+        "missing_spec",
+        "wayfinder",
+        "priority_tie",
+        "truncated_graph",
+        "verify_required_drift",
+    }
     if isinstance(pm_cfg, dict):
-        for key in ("staleInProgressDays", "staleBacklogDays"):
+        for key in ("staleInProgressDays", "staleBacklogDays", "maxConcurrentTasks", "maxTasksPerRun", "budgetMinutes", "claimTtlMinutes"):
             val = pm_cfg.get(key)
             if isinstance(val, bool) or not isinstance(val, int) or val < 1:
                 add("FAIL", f"pm.{key} = {val!r}: must be an integer >= 1")
+        max_mode = pm_cfg.get("maxMode", "assisted")
+        if not isinstance(max_mode, str) or max_mode.strip().lower() not in valid_pm_modes:
+            add("FAIL", f"pm.maxMode = {max_mode!r}: must be one of {', '.join(valid_pm_modes)}")
+        for bkey in ("autoReconcile", "p0PreemptsConvergence"):
+            bval = pm_cfg.get(bkey, False)
+            if not isinstance(bval, bool):
+                add("FAIL", f"pm.{bkey} = {bval!r}: must be a boolean")
+        req_app = pm_cfg.get("requireApprovalFor")
+        if req_app is not None:
+            if not isinstance(req_app, list) or any(not isinstance(x, str) or x not in valid_pm_approval for x in req_app):
+                add("FAIL", f"pm.requireApprovalFor = {req_app!r}: must be a subset of {sorted(valid_pm_approval)}")
         check_path("pm.roadmapFile", pm_cfg.get("roadmapFile"), want_dir=False)
     elif pm_cfg is not None:
         add("FAIL", f"pm = {pm_cfg!r}: must be an object")

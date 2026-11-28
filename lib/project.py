@@ -20,8 +20,10 @@ from lib.board import (
     sprint_name,
 )
 from lib.common import git, on_path, read_json, run_cmd, utc_now_iso
+from lib.config import load_trusted_team_config
 from lib.events import parse_iso_utc
 from lib.evidence import check_evidence, read_evidence_records
+from lib.merge import held_paths
 from lib.task import (
     extract_acceptance_criteria,
     extract_issue_number_from_branch,
@@ -92,9 +94,17 @@ DEFAULT_TRIAGE_ROLES = {
 
 
 def resolve_pm_setting(cfg, key, default):
-    """Resolve a shared PM/dashboard setting, preferring explicit non-default `pm.<key>` then `dashboard.<key>`."""
+    """Resolve a shared PM/dashboard setting, honoring explicit `pm.<key>` over `dashboard.<key>`."""
     pm_cfg = cfg.data.get("pm") or {}
     dash_cfg = cfg.data.get("dashboard") or {}
+    raw_team = getattr(cfg, "team_layer", None)
+    if isinstance(raw_team, dict):
+        raw_pm = raw_team.get("pm")
+        if isinstance(raw_pm, dict) and key in raw_pm and raw_pm[key] is not None:
+            return pm_cfg.get(key)
+        raw_dash = raw_team.get("dashboard")
+        if isinstance(raw_dash, dict) and key in raw_dash and raw_dash[key] is not None:
+            return dash_cfg.get(key)
     pm_val = pm_cfg.get(key)
     dash_val = dash_cfg.get(key)
     if pm_val is not None and pm_val != default:
@@ -106,6 +116,34 @@ def resolve_pm_setting(cfg, key, default):
     if dash_val is not None:
         return dash_val
     return default
+
+
+def text_mentions_issue(text, issue_num):
+    """Return True when `text` references `#<issue_num>` as an exact issue number (never `#4` in `#42`)."""
+    if not issue_num:
+        return False
+    return bool(re.search(rf"(?<!\w)#{int(issue_num)}(?!\d)", str(text or "")))
+
+
+def text_mentions_id(text, token):
+    """Return True when `text` references an identifier like `REQ-1` or `AC-1` with exact token boundaries."""
+    if not token:
+        return False
+    return bool(re.search(rf"(?<![A-Z0-9_-]){re.escape(str(token))}(?![A-Z0-9_-])", str(text or ""), re.I))
+
+
+def evidence_matches_issue(rec, issue_num=None, req_id=None):
+    """Return True when an evidence record belongs to `issue_num` or `req_id` without substring collisions."""
+    if not isinstance(rec, dict):
+        return False
+    if issue_num is not None and rec.get("issue") == int(issue_num):
+        return True
+    summ = str(rec.get("summary") or "")
+    if issue_num is not None and text_mentions_issue(summ, issue_num):
+        return True
+    if req_id and text_mentions_id(summ, req_id):
+        return True
+    return False
 
 
 def _safe_pct(done, total):
@@ -371,6 +409,45 @@ def _extract_task_comments(comments, issue_author=None):
     milestones.sort(key=lambda x: x["updatedAt"], reverse=True)
     reporter_replied = bool(latest_reporter_ts and (not latest_triage_ts or latest_reporter_ts > latest_triage_ts))
     return (status_notes[-1] if status_notes else None), milestones[:10], reporter_replied
+
+
+PM_CLAIM_COMMENT_RE = re.compile(r"<!--\s*pm:claim\s+(\{.*?\})\s*-->", re.S)
+
+
+def extract_latest_remote_claim(comments, now_utc=None):
+    """Extract the earliest active (unexpired) remote `<!-- pm:claim {...} -->` lease from issue comments."""
+    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    active = []
+    for c in comments or []:
+        if not isinstance(c, dict):
+            continue
+        body = str(c.get("body") or "")
+        m = PM_CLAIM_COMMENT_RE.search(body)
+        if not m:
+            continue
+        try:
+            meta = json.loads(m.group(1))
+        except ValueError:
+            continue
+        if not isinstance(meta, dict) or not meta.get("agentId"):
+            continue
+        exp_dt = parse_iso_utc(meta.get("expiresAt"))
+        if exp_dt is None or exp_dt <= now:
+            continue
+        author = ((c.get("author") or c.get("user") or {}).get("login")) or meta.get("viewer") or ""
+        created = str(c.get("createdAt") or c.get("created_at") or meta.get("claimedAt") or "")
+        active.append({
+            "issue": meta.get("issue"),
+            "agentId": str(meta["agentId"]),
+            "viewer": str(meta.get("viewer") or author),
+            "claimedAt": str(meta.get("claimedAt") or created),
+            "expiresAt": str(meta.get("expiresAt")),
+            "source": "github-comment",
+        })
+    if not active:
+        return None
+    active.sort(key=lambda x: (x["claimedAt"], x["agentId"]))
+    return active[0]
 
 
 def _parse_blocked_by_refs(body):
@@ -946,10 +1023,15 @@ def _fetch_issues_cli(cfg, repo_slug, state_qualifier, limit):
 
 
 def _fetch_prs(cfg, repo_slug, warnings):
-    """Fetch open and recent merged PRs via `gh pr list`, including AC evidence refs from PR body."""
+    """Fetch open and recent merged PRs via `gh pr list`, including changed files and AC evidence refs."""
+    closing_re = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.I)
     prs = []
     for state, limit in (("open", 100), ("merged", 50)):
         fields_full = (
+            "number,title,state,url,headRefName,isDraft,mergeable,createdAt,updatedAt,"
+            "mergedAt,author,closingIssuesReferences,statusCheckRollup,body,files"
+        )
+        fields_mid = (
             "number,title,state,url,headRefName,isDraft,mergeable,createdAt,updatedAt,"
             "mergedAt,author,closingIssuesReferences,statusCheckRollup,body"
         )
@@ -958,6 +1040,11 @@ def _fetch_prs(cfg, repo_slug, warnings):
             "gh", "pr", "list", "--repo", repo_slug, "--state", state,
             "--limit", str(limit), "--json", fields_full,
         ], cwd=cfg.cwd)
+        if res.returncode != 0:
+            res = run_cmd([
+                "gh", "pr", "list", "--repo", repo_slug, "--state", state,
+                "--limit", str(limit), "--json", fields_mid,
+            ], cwd=cfg.cwd)
         if res.returncode != 0:
             res = run_cmd([
                 "gh", "pr", "list", "--repo", repo_slug, "--state", state,
@@ -984,6 +1071,28 @@ def _fetch_prs(cfg, repo_slug, warnings):
             else:
                 closing_refs = []
             pr_body = str(p.get("body") or "")
+            closes_nums = set()
+            for cref in closing_refs:
+                if isinstance(cref, dict) and cref.get("number"):
+                    try:
+                        closes_nums.add(int(cref["number"]))
+                    except (TypeError, ValueError):
+                        pass
+            for cm in closing_re.finditer(pr_body):
+                closes_nums.add(int(cm.group(1)))
+            raw_files = p.get("files")
+            file_paths = []
+            if isinstance(raw_files, list):
+                for fobj in raw_files:
+                    if isinstance(fobj, dict):
+                        fp = fobj.get("path") or fobj.get("filename")
+                        if fp:
+                            file_paths.append(str(fp))
+                        prev = fobj.get("previous_filename") or fobj.get("previousPath")
+                        if prev:
+                            file_paths.append(str(prev))
+                    elif isinstance(fobj, str) and fobj.strip():
+                        file_paths.append(fobj.strip())
             ac_refs = sorted({m.group(1).upper() for m in AC_REF_RE.finditer(pr_body)})[:30]
             prs.append({
                 "number": int(p["number"]),
@@ -998,6 +1107,8 @@ def _fetch_prs(cfg, repo_slug, warnings):
                 "mergedAt": p.get("mergedAt"),
                 "author": author,
                 "closingIssuesReferences": closing_refs,
+                "closesIssueNumbers": sorted(closes_nums),
+                "files": sorted(set(file_paths)),
                 "checks": checks,
                 "acRefs": ac_refs,
             })
@@ -1145,6 +1256,42 @@ def collect_github(cfg, offline=False, project_override=None, warnings=None):
             by_num[num] = item
     issues = sorted(by_num.values(), key=lambda x: x["number"], reverse=True)
 
+    resolved_blockers = {}
+    any_truncated = any(bool((m or {}).get("truncated")) for m in limits_meta.values())
+    if gh_ok and any_truncated:
+        missing_nums = []
+        seen_missing = set()
+        for it in issues:
+            if str(it.get("state") or "").upper() == "CLOSED":
+                continue
+            for bnum in _parse_blocked_by_refs(it.get("body") or ""):
+                if bnum != it["number"] and bnum not in by_num and bnum not in seen_missing:
+                    seen_missing.add(bnum)
+                    missing_nums.append(bnum)
+        if missing_nums:
+            owner_s, repo_s = repo_slug.split("/", 1)
+            batch_nums = sorted(missing_nums)[:30]
+            aliases = " ".join(f"i_{n}: issue(number: {n}) {{ number title state }}" for n in batch_nums)
+            q = f"query($owner: String!, $repo: String!) {{ repository(owner: $owner, name: $repo) {{ {aliases} }} }}"
+            bres = run_cmd(
+                ["gh", "api", "graphql", "-f", f"query={q}", "-f", f"owner={owner_s}", "-f", f"repo={repo_s}"],
+                cwd=cfg.cwd,
+            )
+            if bres.returncode == 0:
+                try:
+                    bpayload = json.loads(bres.stdout or "{}")
+                    repo_node = (bpayload.get("data") or {}).get("repository") or {}
+                    for n in batch_nums:
+                        node = repo_node.get(f"i_{n}")
+                        if isinstance(node, dict) and node.get("number"):
+                            resolved_blockers[int(node["number"])] = {
+                                "number": int(node["number"]),
+                                "title": node.get("title") or f"Issue #{n}",
+                                "state": str(node.get("state") or "UNKNOWN").upper(),
+                            }
+                except ValueError:
+                    pass
+
     prs = _fetch_prs(cfg, repo_slug, warnings) if gh_ok else []
     wayfinder = _extract_wayfinder_from_issues(issues)
 
@@ -1155,6 +1302,7 @@ def collect_github(cfg, offline=False, project_override=None, warnings=None):
         "prs": prs,
         "wayfinder": wayfinder,
         "limits": limits_meta,
+        "resolvedBlockers": resolved_blockers,
     }
 
 
@@ -1692,6 +1840,7 @@ def collect_triage(cfg, tasks):
         "needsInfoWaiting": [],
         "readyForAgent": [],
         "readyForHuman": [],
+        "wontfix": [],
         "conflicts": [],
     }
 
@@ -1717,6 +1866,7 @@ def collect_triage(cfg, tasks):
         }
         if len(matched_states) > 1:
             buckets["conflicts"].append(entry)
+            continue
         if not matched_states and not matched_cats:
             buckets["unlabeled"].append(entry)
         elif "needs_triage" in matched_states:
@@ -1730,8 +1880,10 @@ def collect_triage(cfg, tasks):
             buckets["readyForAgent"].append(entry)
         elif "ready_for_human" in matched_states:
             buckets["readyForHuman"].append(entry)
+        elif "wontfix" in matched_states:
+            buckets["wontfix"].append(entry)
 
-    for k in ("unlabeled", "needsTriage", "needsInfoReplied", "needsInfoWaiting", "conflicts"):
+    for k in ("unlabeled", "needsTriage", "needsInfoReplied", "needsInfoWaiting", "wontfix", "conflicts"):
         buckets[k].sort(key=lambda x: (x.get("createdAt") or "", x["number"]))
     for k in ("readyForAgent", "readyForHuman"):
         buckets[k].sort(key=lambda x: x["number"], reverse=True)
@@ -1761,6 +1913,7 @@ def collect_triage(cfg, tasks):
         "readyForAgentCount": len(buckets["readyForAgent"]),
         "readyForHumanCount": len(buckets["readyForHuman"]),
         "needsInfoWaitingCount": len(buckets["needsInfoWaiting"]),
+        "wontfixCount": len(buckets["wontfix"]),
         "outOfScopeCount": len(out_of_scope),
         **buckets,
         "outOfScope": out_of_scope,
@@ -1830,7 +1983,8 @@ def collect_drift_checks(cfg, tasks, specs_data, roadmap_data, prs, gh_available
     """Detect consistency drift across Local Specs, GitHub Issues, Projects v2 Board, PRs, and Roadmap."""
     items = []
     board_enabled = bool((cfg.data.get("board") or {}).get("enabled"))
-    stale_days = int(resolve_pm_setting(cfg, "staleInProgressDays", 7) or 7)
+    raw_stale = resolve_pm_setting(cfg, "staleInProgressDays", 7)
+    stale_days = int(raw_stale) if raw_stale is not None else 7
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     task_by_num = {t["number"]: t for t in tasks}
 
@@ -2103,6 +2257,7 @@ def _collect_autopilot_and_trails(cfg, work_folders):
                 "predicate": data.get("predicate"),
                 "issue": data.get("issue"),
                 "branch": data.get("branch"),
+                "worktree": data.get("worktree"),
                 "startedAt": data.get("startedAt"),
                 "updatedAt": data.get("updatedAt"),
                 "endedAt": data.get("endedAt"),
@@ -2165,6 +2320,7 @@ def _collect_evidence(cfg):
             head_check = None
     return {
         "total": len(records),
+        "records": records,
         "recent": recent,
         "headCheck": head_check,
     }
@@ -2247,10 +2403,29 @@ def assemble_project_state(
 
     raw_issues = gh_data.get("issues") or []
     raw_by_num = {r["number"]: r for r in raw_issues if r.get("number")}
-    evidence_recent = (evidence_data or {}).get("recent") or []
+    resolved_blockers = gh_data.get("resolvedBlockers") or {}
+    gh_limits = gh_data.get("limits") or {}
+    any_issues_truncated = any(bool((m or {}).get("truncated")) for m in gh_limits.values())
+    evidence_records = (evidence_data or {}).get("records")
+    if evidence_records is None:
+        evidence_records = (evidence_data or {}).get("recent") or []
+
+    try:
+        trusted_data, _trusted_src = load_trusted_team_config(cfg, fetch=False)
+        trusted_merge = trusted_data.get("merge") or {}
+    except RuntimeError:
+        trusted_merge = cfg.data.get("merge") or {}
+    hold_patterns = trusted_merge.get("holdPaths") or []
+    high_risk_patterns = trusted_merge.get("highRiskPaths") or []
 
     in_progress_name = str(board_cfg.get("inProgress") or "In Progress")
-    prs = gh_data.get("prs") or []
+    prs = []
+    for p in (gh_data.get("prs") or []):
+        p_copy = dict(p)
+        p_files = list(p_copy.get("files") or [])
+        p_copy["heldPaths"] = held_paths(p_files, hold_patterns) if (p_files and hold_patterns) else []
+        p_copy["highRiskPaths"] = held_paths(p_files, high_risk_patterns) if (p_files and high_risk_patterns) else []
+        prs.append(p_copy)
     tasks = []
     for raw in raw_issues:
         num = raw["number"]
@@ -2262,6 +2437,7 @@ def assemble_project_state(
         latest_note, milestones, reporter_replied = _extract_task_comments(
             raw.get("comments") or [], issue_author=raw.get("author"),
         )
+        remote_claim = extract_latest_remote_claim(raw.get("comments") or [])
 
         matched_prs = [
             {
@@ -2276,6 +2452,10 @@ def assemble_project_state(
                 "mergedAt": p.get("mergedAt"),
                 "checks": p["checks"],
                 "acRefs": p.get("acRefs") or [],
+                "closesIssueNumbers": p.get("closesIssueNumbers") or [],
+                "files": p.get("files") or [],
+                "heldPaths": p.get("heldPaths") or [],
+                "highRiskPaths": p.get("highRiskPaths") or [],
             }
             for p in prs
             if _pr_matches_issue(p, num, cfg)
@@ -2317,20 +2497,21 @@ def assemble_project_state(
             if bnum != num:
                 body_blocked_nums.append(bnum)
                 if bnum not in blocked_nums:
-                    braw = raw_by_num.get(bnum)
+                    braw = raw_by_num.get(bnum) or resolved_blockers.get(bnum)
+                    default_state = "UNKNOWN" if (braw is None and any_issues_truncated) else "OPEN"
                     blocked_by.append({
                         "number": bnum,
                         "title": (braw.get("title") if braw else f"Issue #{bnum}"),
-                        "state": (braw.get("state") if braw else "OPEN"),
+                        "state": (braw.get("state") if braw else default_state),
                         "source": "body",
                     })
                     blocked_nums.add(bnum)
         for b in blocked_by:
-            braw = raw_by_num.get(b["number"])
+            braw = raw_by_num.get(b["number"]) or resolved_blockers.get(b["number"])
             if braw:
                 b["state"] = braw["state"]
                 b["title"] = braw["title"]
-        open_blockers = [b for b in blocked_by if str(b.get("state") or "OPEN").upper() != "CLOSED"]
+        open_blockers = [b for b in blocked_by if str(b.get("state") or "OPEN").upper() == "OPEN"]
 
         priority = raw.get("projectPriority")
         if not priority:
@@ -2342,25 +2523,26 @@ def assemble_project_state(
 
         ac_ev_refs = set()
         for p in matched_prs:
-            ac_ev_refs.update(p.get("acRefs") or [])
-        num_token = f"#{num}"
+            if p.get("state") in ("OPEN", "MERGED"):
+                ac_ev_refs.update(p.get("acRefs") or [])
         req_id_token = req_doc["id"].upper() if req_doc else None
         has_clean_verify = False
-        for rec in evidence_recent:
+        for rec in evidence_records:
+            if not evidence_matches_issue(rec, issue_num=num, req_id=req_id_token):
+                continue
+            if rec.get("status") != "pass" or rec.get("dirty") is True:
+                continue
+            if rec.get("source") == "verify":
+                has_clean_verify = True
+            ac_ev_refs.add(f"evidence:{rec.get('kind', 'check')}@{str(rec.get('sha') or '')[:8]}")
             summ = str(rec.get("summary") or "")
-            matches_task = (
-                rec.get("issue") == num
-                or num_token in summ
-                or (req_id_token and req_id_token in summ.upper())
-            )
-            if matches_task:
-                if rec.get("source") == "verify" and rec.get("status") == "pass" and rec.get("dirty") is not True:
-                    has_clean_verify = True
-                ac_ev_refs.add(f"evidence:{rec.get('kind', 'check')}@{str(rec.get('sha') or '')[:8]}")
-                for m_ac in AC_REF_RE.finditer(summ):
-                    ac_ev_refs.add(m_ac.group(1).upper())
-        has_green_pr = any((p.get("checks") or {}).get("state") == "pass" for p in matched_prs)
-        ac_ev_backed = has_clean_verify or has_green_pr or bool(ac_ev_refs)
+            for m_ac in AC_REF_RE.finditer(summ):
+                ac_ev_refs.add(m_ac.group(1).upper())
+        has_green_pr = any(
+            p.get("state") in ("OPEN", "MERGED") and (p.get("checks") or {}).get("state") == "pass"
+            for p in matched_prs
+        )
+        ac_ev_backed = has_clean_verify or has_green_pr
         if ac["total"] == 0:
             ac_verif_status = "none"
         elif ac["completed"] == 0:
@@ -2419,6 +2601,7 @@ def assemble_project_state(
             "bodySummary": extract_issue_body_sections(body_text),
             "latestStatusNote": latest_note,
             "milestones": milestones,
+            "remoteClaim": remote_claim,
             "reporterReplied": reporter_replied,
             "linkedPrs": matched_prs,
             "worktree": {
@@ -2449,9 +2632,21 @@ def assemble_project_state(
         pct, source = _compute_task_progress(task_item, in_progress_name)
         bucket = _classify_task_bucket(task_item, in_progress_name)
         completed = (bucket == "completed")
+        issue_closed = str(raw["state"]).upper() == "CLOSED"
         has_open_pr = any(p["state"] == "OPEN" for p in matched_prs)
         has_merged_pr = any(p["state"] == "MERGED" for p in matched_prs)
-        verify_pending = (not completed) and (has_verify_label or (has_merged_pr and not has_open_pr))
+        has_closing_merged_pr = any(
+            p["state"] == "MERGED" and num in (p.get("closesIssueNumbers") or [])
+            for p in matched_prs
+        )
+        has_open_sub_issues = sub_total > 0 and sub_completed < sub_total
+        inferred_verify_pending = (
+            has_merged_pr
+            and not has_open_pr
+            and not has_open_sub_issues
+            and (has_closing_merged_pr or task_item["pendingAcCount"] == 0)
+        )
+        verify_pending = (not completed) and (has_verify_label or inferred_verify_pending)
         is_blocked = (not completed) and (bool(open_blockers) or ("blocked" in label_lows))
         is_frontier = (not completed) and (not is_blocked) and (not raw["assignees"]) and (not is_wayfinder) and (bucket == "todo")
 
@@ -2460,6 +2655,7 @@ def assemble_project_state(
         task_item["progressVerification"] = "closed" if source == "closed" else ac_verif_status
         task_item["bucket"] = bucket
         task_item["completed"] = completed
+        task_item["issueClosed"] = issue_closed
         task_item["verifyPending"] = verify_pending
         task_item["needsHuman"] = (not completed) and needs_human
         task_item["isBlocked"] = is_blocked
@@ -2522,14 +2718,14 @@ def assemble_project_state(
             and rec.get("status") == "pass"
             and rec.get("dirty") is not True
             and r_id_up
-            and r_id_up in str(rec.get("summary") or "").upper()
-            for rec in evidence_recent
+            and text_mentions_id(rec.get("summary") or "", r_id_up)
+            for rec in evidence_records
         )
         r_has_green_pr = any(
             (task_by_num.get(n, {}).get("acVerification") or {}).get("hasGreenPr")
             for n in linked_nums
         )
-        r_backed = r_has_verify or r_has_green_pr or bool(r_ev_refs)
+        r_backed = r_has_verify or r_has_green_pr
         if r_ac.get("total", 0) == 0:
             r_status = "none"
         elif r_ac.get("completed", 0) == 0:
@@ -2604,7 +2800,9 @@ def assemble_project_state(
             "githubAvailable": bool(gh_data.get("available")),
             "githubLimits": gh_data.get("limits") or {},
             "autonomyOn": [k for k, v in autonomy.items() if v is True],
-            "autonomyOff": [k for k, v in autonomy.items() if v is not True],
+            "autonomyOff": [k for k, v in autonomy.items() if isinstance(v, bool) and v is False],
+            "pmMode": autonomy.get("pmMode", "assisted"),
+            "pmMaxMode": (cfg.data.get("pm") or {}).get("maxMode", "assisted"),
         },
         "warnings": warnings,
         "ghData": gh_data,

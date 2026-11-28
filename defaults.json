@@ -136,7 +136,24 @@
   "pm": {
     "staleInProgressDays": 7,
     "staleBacklogDays": 30,
-    "roadmapFile": null
+    "roadmapFile": null,
+    "maxMode": "assisted",
+    "maxConcurrentTasks": 1,
+    "maxTasksPerRun": 5,
+    "budgetMinutes": 120,
+    "claimTtlMinutes": 60,
+    "autoReconcile": false,
+    "p0PreemptsConvergence": false,
+    "requireApprovalFor": [
+      "hold_paths",
+      "high_risk_paths",
+      "dependency_cycle",
+      "triage_conflict",
+      "ready_for_human",
+      "missing_spec",
+      "wayfinder",
+      "priority_tie"
+    ]
   },
   "autonomy": {
     "selfAnswerSpecGates": false,
@@ -144,7 +161,8 @@
     "commitWhenVerified": false,
     "mergeOnGreen": false,
     "unattendedMerge": false,
-    "cleanupWorktreeOnMerge": false
+    "cleanupWorktreeOnMerge": false,
+    "pmMode": "assisted"
   },
   "reviewers": {
     "enabled": true,

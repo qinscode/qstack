@@ -150,17 +150,24 @@ def compute_patch_id(cfg, sha, base_ref=None):
 
 def _patch_id_carry_rejection(cfg, record, target_ctx, current_repo):
     """Return rejection reason if a patch-id review record is out of scope for `target_ctx`, else None."""
-    rec_base = record.get("patchBase")
-    tgt_base = target_ctx.get("patchBase")
-    if rec_base and tgt_base and rec_base != tgt_base:
+    rec_base = (record.get("patchBase") or "").strip()
+    tgt_base = (target_ctx.get("patchBase") or "").strip()
+    if not rec_base or not tgt_base:
+        return "missing patchBase metadata (re-review required)"
+    if rec_base != tgt_base:
         return f"base ref changed ({rec_base} -> {tgt_base})"
-    rec_repo = record.get("repo")
-    if rec_repo and current_repo and rec_repo != current_repo:
-        return f"repo mismatch ({rec_repo} != {current_repo})"
+    rec_repo = (record.get("repo") or "").strip()
+    cur_repo = (current_repo or "").strip()
+    if cur_repo and not rec_repo:
+        return "missing repo metadata (re-review required)"
+    if rec_repo and cur_repo and rec_repo != cur_repo:
+        return f"repo mismatch ({rec_repo} != {cur_repo})"
 
     old_mb = (record.get("mergeBase") or "").strip().lower()
     new_mb = (target_ctx.get("mergeBase") or "").strip().lower()
-    if old_mb and new_mb and old_mb != new_mb:
+    if not old_mb or not new_mb:
+        return "missing mergeBase metadata (re-review required)"
+    if old_mb != new_mb:
         diff_res = run_cmd(["git", "diff", "--name-only", "-z", f"{old_mb}..{new_mb}"], cwd=cfg.cwd)
         if diff_res.returncode != 0:
             return f"prior merge-base {old_mb[:12]} unreachable"

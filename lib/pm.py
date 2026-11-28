@@ -1,37 +1,63 @@
-"""Deterministic project intelligence & portfolio management CLI (`qstack pm`).
+"""Deterministic project intelligence, coordination, and tiered portfolio autonomy CLI (`qstack pm`).
 
 Subcommands:
+  qstack pm brief      single-fetch unified portfolio snapshot (policy, status, graph, trace, next, reconcile, claims)
   qstack pm status     portfolio health, deterministic delivery risks, and backlog hygiene
   qstack pm graph      DAG dependency analysis (cycles, critical path, transitive unblock impact)
   qstack pm trace      end-to-end REQ -> AC -> Test -> Issue -> PR -> Evidence traceability
-  qstack pm next       explainable next-task recommendations with transparent signal breakdown
-  qstack pm reconcile  tiered drift audit (default read-only; --apply runs safe-mechanical only)
+  qstack pm next       explainable, strictly gated, layered convergence-first next-task recommendations
+  qstack pm reconcile  tiered drift audit (default read-only; --apply runs plan-bound safe-mechanical only)
+  qstack pm claim      claim an issue with local TTL lease (+ optional GitHub read-back-verified sync)
+  qstack pm heartbeat  extend an active local issue claim lease
+  qstack pm release    release an active local issue claim lease
+  qstack pm claims     inspect active local claims and active autopilot issue bindings
+  qstack pm cycle      deterministic tiered autonomy control-plane step (observe -> gate -> reconcile -> dispatch)
 
 Standard library only (Python 3.12+ isolated-mode safe). Computes derived state live from
-Git, GitHub, Specs, and local evidence/event logs without duplicating workflow state.
+Git, GitHub, Specs, and local evidence/event logs without duplicating workflow state;
+ephemeral coordination leases live under `<git-common-dir>/qstack/pm/claims/`.
 """
 
 import argparse
 from collections import deque
 import datetime
+import hashlib
 import json
 import os
 import re
 import sys
 
+from lib.autopilot import _list_runs as _list_autopilot_runs, resolve_autopilot_dir
 from lib.board import resolve_repo_slug, update_board_item_fields
-from lib.common import parse_positive_int, run_cmd
-from lib.config import load_trusted_team_config
+from lib.common import file_lock, git, parse_positive_int, read_json, run_cmd, utc_now_iso, write_atomic
+from lib.config import PM_MODES, PM_MODE_RANK, load_trusted_team_config
 from lib.events import compute_stats, emit_event, parse_iso_utc
 from lib.project import (
     AC_REF_RE,
     DONE_STATUS_NAMES,
     _parse_iso_date,
+    _resolve_triage_role_map,
     _safe_pct,
     collect_project_state,
+    evidence_matches_issue,
+    extract_latest_remote_claim,
     resolve_pm_setting,
+    text_mentions_id,
 )
 from lib.worktree import apply_worktree_sweep, scan_worktrees
+
+PM_APPROVAL_SIGNALS = frozenset({
+    "hold_paths",
+    "high_risk_paths",
+    "dependency_cycle",
+    "triage_conflict",
+    "ready_for_human",
+    "missing_spec",
+    "wayfinder",
+    "priority_tie",
+    "truncated_graph",
+    "verify_required_drift",
+})
 
 PRIORITY_SCORES = {"P0": 100, "P1": 75, "P2": 45, "P3": 20, "P4": 5}
 PRIORITY_ALIASES = {"URGENT": "P0", "CRITICAL": "P0", "HIGH": "P1", "MEDIUM": "P2", "LOW": "P3"}
@@ -56,6 +82,416 @@ TEST_FILE_RE = re.compile(
 TEST_DIR_RE = re.compile(r"(?:^|/)(?:tests?|__tests__|spec|specs)(?:/|$)", re.I)
 AC_CODE_RE = re.compile(r"\b(AC-\d+[A-Za-z0-9_-]*)\b", re.I)
 MAX_TEST_SCAN_BYTES = 512 * 1024
+
+
+def resolve_effective_pm_policy(cfg, requested_mode=None):
+    """Resolve effective PM autonomy policy capped by trusted team baseline (`origin/<default>:.claude/qstack.json`)."""
+    try:
+        trusted_data, policy_source = load_trusted_team_config(cfg, fetch=False)
+        trusted_pm = trusted_data.get("pm") or {}
+    except RuntimeError as err:
+        return {
+            "effectiveMode": "advisory",
+            "requestedMode": requested_mode or "advisory",
+            "personalMode": str((cfg.data.get("autonomy") or {}).get("pmMode") or "assisted").strip().lower(),
+            "teamMaxMode": "advisory",
+            "clamped": True,
+            "policySource": f"fail-closed ({err})",
+            "maxConcurrentTasks": 1,
+            "maxTasksPerRun": 1,
+            "budgetMinutes": 60,
+            "claimTtlMinutes": 60,
+            "autoReconcile": False,
+            "p0PreemptsConvergence": False,
+            "requireApprovalFor": sorted(PM_APPROVAL_SIGNALS),
+        }
+
+    team_max = str(trusted_pm.get("maxMode") or "assisted").strip().lower()
+    if team_max not in PM_MODE_RANK:
+        team_max = "advisory"
+    personal_mode = str((cfg.data.get("autonomy") or {}).get("pmMode") or "assisted").strip().lower()
+    if personal_mode not in PM_MODE_RANK:
+        personal_mode = "assisted"
+    if requested_mode is not None and str(requested_mode).strip():
+        req_mode = str(requested_mode).strip().lower()
+        if req_mode not in PM_MODE_RANK:
+            raise ValueError(f"invalid PM mode {requested_mode!r}: must be one of {', '.join(PM_MODES)}")
+    else:
+        req_mode = personal_mode
+
+    effective_mode = team_max if PM_MODE_RANK[req_mode] > PM_MODE_RANK[team_max] else req_mode
+    raw_req_app = trusted_pm.get("requireApprovalFor")
+    req_approval = [s for s in (raw_req_app if isinstance(raw_req_app, list) else []) if s in PM_APPROVAL_SIGNALS]
+
+    def _pos_int(val, fallback):
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            return fallback
+        return val
+
+    return {
+        "effectiveMode": effective_mode,
+        "requestedMode": req_mode,
+        "personalMode": personal_mode,
+        "teamMaxMode": team_max,
+        "clamped": effective_mode != req_mode,
+        "policySource": policy_source,
+        "maxConcurrentTasks": _pos_int(trusted_pm.get("maxConcurrentTasks"), 1),
+        "maxTasksPerRun": _pos_int(trusted_pm.get("maxTasksPerRun"), 5),
+        "budgetMinutes": _pos_int(trusted_pm.get("budgetMinutes"), 120),
+        "claimTtlMinutes": _pos_int(trusted_pm.get("claimTtlMinutes"), 60),
+        "autoReconcile": bool(trusted_pm.get("autoReconcile", False)),
+        "p0PreemptsConvergence": bool(trusted_pm.get("p0PreemptsConvergence", False)),
+        "requireApprovalFor": req_approval,
+    }
+
+
+def resolve_pm_dir(cfg):
+    """Return directory storing ephemeral PM coordination claims (`<git-common-dir>/qstack/pm`)."""
+    env_dir = os.environ.get("QSTACK_PM_DIR", "").strip()
+    if env_dir:
+        return os.path.abspath(os.path.expanduser(env_dir))
+    if cfg.common_dir:
+        return os.path.join(cfg.common_dir, "qstack", "pm")
+    return None
+
+
+def _claims_dir(base_dir):
+    return os.path.join(base_dir, "claims")
+
+
+def _pm_lock(base_dir):
+    return file_lock(os.path.join(base_dir, ".lock"))
+
+
+def _claim_path(base_dir, issue_num):
+    return os.path.join(_claims_dir(base_dir), f"issue-{int(issue_num)}.json")
+
+
+def _default_agent_id(cfg):
+    user = (os.environ.get("USER") or os.environ.get("USERNAME") or "agent").strip()
+    wt_name = os.path.basename(cfg.checkout or cfg.cwd or "repo")
+    return f"{user}@{wt_name}"
+
+
+def _active_autopilot_issue_map(cfg, state=None):
+    """Return `{issue_num: run_summary}` for all non-terminal autopilot runs with an issue number."""
+    out = {}
+    if isinstance(state, dict) and "autopilotRuns" in state:
+        for r in (state.get("autopilotRuns") or []):
+            if r.get("status") in ("running", "paused", "parked") and r.get("issue"):
+                inum = int(r["issue"])
+                out.setdefault(inum, {
+                    "id": r.get("id"),
+                    "status": r.get("status"),
+                    "worktree": r.get("worktree"),
+                    "branch": r.get("branch"),
+                })
+        return out
+    ap_dir = resolve_autopilot_dir(cfg)
+    if not ap_dir or not os.path.isdir(ap_dir):
+        return out
+    for data, _path in _list_autopilot_runs(ap_dir):
+        if data.get("status") in ("running", "paused", "parked") and data.get("issue"):
+            inum = int(data["issue"])
+            out.setdefault(inum, {
+                "id": data.get("id"),
+                "status": data.get("status"),
+                "worktree": data.get("worktree"),
+                "branch": data.get("branch"),
+            })
+    return out
+
+
+def list_pm_claims(cfg, *, include_expired=False, state=None, now_utc=None):
+    """List ephemeral local PM task leases alongside active autopilot issue bindings."""
+    now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    base_dir = resolve_pm_dir(cfg)
+    local_claims = []
+    if base_dir:
+        cdir = _claims_dir(base_dir)
+        if os.path.isdir(cdir):
+            for name in sorted(os.listdir(cdir)):
+                if not name.endswith(".json"):
+                    continue
+                p = os.path.join(cdir, name)
+                try:
+                    rec = read_json(p)
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(rec, dict) or not rec.get("issue"):
+                    continue
+                exp_dt = parse_iso_utc(rec.get("expiresAt"))
+                expired = exp_dt is None or exp_dt <= now
+                item = dict(rec)
+                item["expired"] = expired
+                item["remainingMinutes"] = (
+                    round(max(0.0, (exp_dt - now).total_seconds() / 60.0), 1) if exp_dt else 0.0
+                )
+                if include_expired or not expired:
+                    local_claims.append(item)
+    local_claims.sort(key=lambda c: int(c["issue"]))
+    ap_map = _active_autopilot_issue_map(cfg, state=state)
+    ap_bindings = [
+        {"issue": inum, **info}
+        for inum, info in sorted(ap_map.items())
+    ]
+    occupied_issues = sorted({
+        *(int(c["issue"]) for c in local_claims if not c.get("expired")),
+        *ap_map.keys(),
+    })
+    return {
+        "claims": local_claims,
+        "autopilotBindings": ap_bindings,
+        "activeIssueNumbers": occupied_issues,
+        "activeCount": len(occupied_issues),
+    }
+
+
+def _sync_github_claim(cfg, issue_num, claim, *, force=False):
+    """Two-layer remote GitHub claim: check existing, assign + post lease comment, then read back to detect races."""
+    repo_slug = resolve_repo_slug(cfg)
+    viewer = _resolve_gh_login(cfg, offline=False)
+    if not viewer:
+        raise RuntimeError("could not determine authenticated GitHub login via `gh api user`")
+
+    def _view_issue_claim_state():
+        vres = run_cmd(
+            ["gh", "issue", "view", "--repo", repo_slug, str(issue_num), "--json", "assignees,comments"],
+            cwd=cfg.cwd,
+        )
+        if vres.returncode != 0:
+            raise RuntimeError((vres.stderr or vres.stdout or f"exit {vres.returncode}").strip())
+        vdata = json.loads(vres.stdout or "{}")
+        assignees = [
+            a.get("login")
+            for a in (vdata.get("assignees") or [])
+            if isinstance(a, dict) and a.get("login")
+        ]
+        comments = vdata.get("comments") or []
+        return assignees, comments
+
+    pre_assignees, pre_comments = _view_issue_claim_state()
+    existing_remote = extract_latest_remote_claim(pre_comments)
+    if not force:
+        if existing_remote and existing_remote.get("agentId") != claim["agentId"]:
+            raise RuntimeError(
+                f"issue #{issue_num} already has an active remote claim by '{existing_remote['agentId']}' "
+                f"(expires {existing_remote['expiresAt']})"
+            )
+        other_assignees = [a for a in pre_assignees if a.lower() != viewer.lower()]
+        if other_assignees:
+            raise RuntimeError(
+                f"issue #{issue_num} is already assigned on GitHub to {', '.join(other_assignees)} (pass --force to override)"
+            )
+
+    if not any(a.lower() == viewer.lower() for a in pre_assignees):
+        eres = run_cmd(
+            ["gh", "issue", "edit", "--repo", repo_slug, str(issue_num), "--add-assignee", viewer],
+            cwd=cfg.cwd,
+        )
+        if eres.returncode != 0:
+            raise RuntimeError(f"failed to assign #{issue_num} on GitHub: {(eres.stderr or eres.stdout).strip()}")
+
+    meta = {
+        "issue": int(issue_num),
+        "agentId": claim["agentId"],
+        "viewer": viewer,
+        "claimedAt": claim["claimedAt"],
+        "expiresAt": claim["expiresAt"],
+    }
+    body = (
+        f"<!-- pm:claim {json.dumps(meta, sort_keys=True, separators=(',', ':'))} -->\n"
+        f"Claimed by `{claim['agentId']}` (@{viewer}) until `{claim['expiresAt']}`."
+    )
+    cres = run_cmd(
+        ["gh", "issue", "comment", "--repo", repo_slug, str(issue_num), "--body", body],
+        cwd=cfg.cwd,
+    )
+    if cres.returncode != 0:
+        raise RuntimeError(f"failed to post remote claim comment on #{issue_num}: {(cres.stderr or cres.stdout).strip()}")
+
+    # Read-back verification to catch concurrent remote races.
+    post_assignees, post_comments = _view_issue_claim_state()
+    winner = extract_latest_remote_claim(post_comments)
+    if not force:
+        if winner and winner.get("agentId") != claim["agentId"]:
+            raise RuntimeError(
+                f"concurrent remote claim detected on #{issue_num}: '{winner['agentId']}' won the lease "
+                f"(claimedAt={winner['claimedAt']})"
+            )
+        other_post = [a for a in post_assignees if a.lower() != viewer.lower()]
+        if other_post:
+            raise RuntimeError(
+                f"concurrent GitHub assignee detected on #{issue_num}: {', '.join(other_post)}"
+            )
+    return {"repo": repo_slug, "viewer": viewer, "verified": True}
+
+
+def claim_issue(cfg, issue_num, *, agent_id=None, ttl_minutes=None, sync_github=False, force=False, state=None):
+    """Acquire an ephemeral local lease for `issue_num` (and optionally read-back-verified GitHub claim)."""
+    inum = int(issue_num)
+    base_dir = resolve_pm_dir(cfg)
+    if not base_dir:
+        raise RuntimeError("not inside a git checkout; cannot store PM claims")
+    policy = resolve_effective_pm_policy(cfg)
+    ttl = int(ttl_minutes) if ttl_minutes is not None else policy["claimTtlMinutes"]
+    if ttl < 1:
+        raise ValueError("--ttl-minutes must be >= 1")
+    max_conc = policy["maxConcurrentTasks"]
+    aid = str(agent_id).strip() if agent_id and str(agent_id).strip() else _default_agent_id(cfg)
+    cur_wt = cfg.checkout or cfg.cwd
+    cur_wt_real = os.path.realpath(cur_wt) if cur_wt else ""
+    branch = git("branch", "--show-current", cwd=cfg.cwd) or None
+
+    now_dt = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    exp_iso = (now_dt + datetime.timedelta(minutes=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cpath = _claim_path(base_dir, inum)
+
+    with _pm_lock(base_dir):
+        current = list_pm_claims(cfg, include_expired=False, state=state, now_utc=now_dt)
+        existing = next((c for c in current["claims"] if int(c["issue"]) == inum), None)
+        if existing and not force:
+            same_owner = (
+                existing.get("agentId") == aid
+                or (cur_wt_real and existing.get("worktree") and os.path.realpath(existing["worktree"]) == cur_wt_real)
+            )
+            if not same_owner:
+                raise RuntimeError(
+                    f"issue #{inum} is already claimed by '{existing.get('agentId')}' "
+                    f"(worktree={existing.get('worktree')}, expires={existing.get('expiresAt')}); pass --force to override"
+                )
+        ap_bind = next((b for b in current["autopilotBindings"] if int(b["issue"]) == inum), None)
+        if ap_bind and not force:
+            ap_wt = os.path.realpath(ap_bind["worktree"]) if ap_bind.get("worktree") else ""
+            if not cur_wt_real or not ap_wt or ap_wt != cur_wt_real:
+                raise RuntimeError(
+                    f"issue #{inum} is bound to active autopilot run '{ap_bind.get('id')}' in another worktree ({ap_bind.get('worktree')})"
+                )
+
+        already_counted = inum in current["activeIssueNumbers"]
+        if not already_counted and not force and current["activeCount"] >= max_conc:
+            active_list = ", ".join(f"#{x}" for x in current["activeIssueNumbers"])
+            raise RuntimeError(
+                f"maxConcurrentTasks ({max_conc}) reached (active: {active_list}); "
+                "release/finish a task or pass --force"
+            )
+
+        prev_rev = int((existing or {}).get("revision") or 0)
+        claim_obj = {
+            "issue": inum,
+            "agentId": aid,
+            "worktree": cur_wt,
+            "branch": branch,
+            "pid": os.getpid(),
+            "claimedAt": (existing or {}).get("claimedAt") or now_iso,
+            "heartbeatAt": now_iso,
+            "expiresAt": exp_iso,
+            "ttlMinutes": ttl,
+            "remoteSynced": bool((existing or {}).get("remoteSynced", False)),
+            "revision": prev_rev + 1,
+        }
+        write_atomic(cpath, json.dumps(claim_obj, indent=2, ensure_ascii=False) + "\n")
+
+    remote_info = None
+    if sync_github:
+        try:
+            remote_info = _sync_github_claim(cfg, inum, claim_obj, force=force)
+            with _pm_lock(base_dir):
+                claim_obj["remoteSynced"] = True
+                claim_obj["remoteViewer"] = remote_info["viewer"]
+                claim_obj["revision"] += 1
+                write_atomic(cpath, json.dumps(claim_obj, indent=2, ensure_ascii=False) + "\n")
+        except Exception:
+            with _pm_lock(base_dir):
+                try:
+                    if os.path.isfile(cpath):
+                        os.unlink(cpath)
+                except OSError:
+                    pass
+            raise
+
+    emit_event(cfg, "pm.claim", {
+        "issue": inum,
+        "agentId": aid,
+        "ttlMinutes": ttl,
+        "remoteSynced": claim_obj["remoteSynced"],
+    })
+    return {"claim": claim_obj, "remote": remote_info, "policySource": policy["policySource"]}
+
+
+def heartbeat_issue_claim(cfg, issue_num, *, agent_id=None, ttl_minutes=None, quiet_missing=False):
+    """Extend the TTL lease of an existing local PM claim for `issue_num`."""
+    inum = int(issue_num)
+    base_dir = resolve_pm_dir(cfg)
+    if not base_dir:
+        if quiet_missing:
+            return None
+        raise RuntimeError("not inside a git checkout; cannot locate PM claims")
+    cpath = _claim_path(base_dir, inum)
+    cur_wt_real = os.path.realpath(cfg.checkout or cfg.cwd) if (cfg.checkout or cfg.cwd) else ""
+
+    with _pm_lock(base_dir):
+        if not os.path.isfile(cpath):
+            if quiet_missing:
+                return None
+            raise RuntimeError(f"no active local PM claim found for issue #{inum}")
+        claim = read_json(cpath)
+        if agent_id and str(agent_id).strip() and claim.get("agentId") != str(agent_id).strip():
+            raise RuntimeError(
+                f"issue #{inum} claim belongs to '{claim.get('agentId')}', not '{str(agent_id).strip()}'"
+            )
+        if not agent_id and cur_wt_real and claim.get("worktree") and os.path.realpath(claim["worktree"]) != cur_wt_real:
+            if quiet_missing:
+                return None
+            raise RuntimeError(
+                f"issue #{inum} claim belongs to worktree {claim.get('worktree')}; pass --agent-id to heartbeat across worktrees"
+            )
+        ttl = int(ttl_minutes) if ttl_minutes is not None else int(claim.get("ttlMinutes") or 60)
+        if ttl < 1:
+            raise ValueError("--ttl-minutes must be >= 1")
+        now_dt = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+        claim["heartbeatAt"] = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        claim["expiresAt"] = (now_dt + datetime.timedelta(minutes=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        claim["ttlMinutes"] = ttl
+        claim["revision"] = int(claim.get("revision") or 0) + 1
+        write_atomic(cpath, json.dumps(claim, indent=2, ensure_ascii=False) + "\n")
+        return claim
+
+
+def release_issue_claim(cfg, issue_num, *, agent_id=None, worktree_override=None, force=False, quiet_missing=False):
+    """Release an active local PM claim lease for `issue_num`."""
+    inum = int(issue_num)
+    base_dir = resolve_pm_dir(cfg)
+    if not base_dir:
+        if quiet_missing:
+            return None
+        raise RuntimeError("not inside a git checkout; cannot locate PM claims")
+    cpath = _claim_path(base_dir, inum)
+    check_wt = worktree_override or cfg.checkout or cfg.cwd
+    cur_wt_real = os.path.realpath(check_wt) if check_wt else ""
+
+    with _pm_lock(base_dir):
+        if not os.path.isfile(cpath):
+            if quiet_missing:
+                return None
+            raise RuntimeError(f"no local PM claim found for issue #{inum}")
+        claim = read_json(cpath)
+        if not force:
+            if agent_id and str(agent_id).strip() and claim.get("agentId") != str(agent_id).strip():
+                raise RuntimeError(
+                    f"issue #{inum} claim belongs to '{claim.get('agentId')}', not '{str(agent_id).strip()}' (pass --force to override)"
+                )
+            if not agent_id and cur_wt_real and claim.get("worktree") and os.path.realpath(claim["worktree"]) != cur_wt_real:
+                if quiet_missing:
+                    return None
+                raise RuntimeError(
+                    f"issue #{inum} claim belongs to worktree {claim.get('worktree')} (pass --agent-id or --force to release)"
+                )
+        os.unlink(cpath)
+
+    emit_event(cfg, "pm.release", {"issue": inum, "agentId": claim.get("agentId")})
+    return claim
 
 
 def _normalize_priority(raw):
@@ -128,7 +564,7 @@ def _extract_cycle_path(scc_nodes, downstream):
 
 
 def _find_sccs(nodes, downstream):
-    """Iterative-safe Tarjan SCC algorithm returning list of sorted SCC node lists."""
+    """Iterative Tarjan SCC algorithm returning list of sorted SCC node lists."""
     index = 0
     indices = {}
     lowlink = {}
@@ -136,32 +572,43 @@ def _find_sccs(nodes, downstream):
     on_stack = set()
     sccs = []
 
-    def strongconnect(v):
-        nonlocal index
-        indices[v] = index
-        lowlink[v] = index
+    for root in sorted(nodes):
+        if root in indices:
+            continue
+        call_stack = [(root, sorted(downstream.get(root, ())), 0)]
+        indices[root] = index
+        lowlink[root] = index
         index += 1
-        stack.append(v)
-        on_stack.add(v)
-        for w in sorted(downstream.get(v, ())):
-            if w not in indices:
-                strongconnect(w)
-                lowlink[v] = min(lowlink[v], lowlink[w])
-            elif w in on_stack:
-                lowlink[v] = min(lowlink[v], indices[w])
-        if lowlink[v] == indices[v]:
-            comp = []
-            while True:
-                w = stack.pop()
-                on_stack.remove(w)
-                comp.append(w)
-                if w == v:
-                    break
-            sccs.append(sorted(comp))
-
-    for n in sorted(nodes):
-        if n not in indices:
-            strongconnect(n)
+        stack.append(root)
+        on_stack.add(root)
+        while call_stack:
+            v, neighbors, pos = call_stack[-1]
+            if pos < len(neighbors):
+                w = neighbors[pos]
+                call_stack[-1] = (v, neighbors, pos + 1)
+                if w not in indices:
+                    indices[w] = index
+                    lowlink[w] = index
+                    index += 1
+                    stack.append(w)
+                    on_stack.add(w)
+                    call_stack.append((w, sorted(downstream.get(w, ())), 0))
+                elif w in on_stack:
+                    lowlink[v] = min(lowlink[v], indices[w])
+            else:
+                call_stack.pop()
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    lowlink[parent] = min(lowlink[parent], lowlink[v])
+                if lowlink[v] == indices[v]:
+                    comp = []
+                    while True:
+                        w = stack.pop()
+                        on_stack.remove(w)
+                        comp.append(w)
+                        if w == v:
+                            break
+                    sccs.append(sorted(comp))
     return sccs
 
 
@@ -200,7 +647,16 @@ def build_dependency_graph(state, include_closed=False):
                 continue
             src = b.get("source") or "native"
             if bnum not in all_by_num:
-                if str(b.get("state") or "OPEN").upper() != "CLOSED":
+                bstate = str(b.get("state") or "OPEN").upper()
+                if bstate == "UNKNOWN":
+                    anomalies.append({
+                        "category": "truncated_unknown_blocker",
+                        "severity": "low",
+                        "issueNumber": num,
+                        "blockerNumber": bnum,
+                        "detail": f"Issue #{num} references blocker #{bnum}, whose state is unknown due to GitHub issue truncation.",
+                    })
+                elif bstate != "CLOSED":
                     anomalies.append({
                         "category": "dangling_blocker",
                         "severity": "medium",
@@ -277,12 +733,20 @@ def build_dependency_graph(state, include_closed=False):
     # Critical path on acyclic delivery (non-wayfinder) subgraph.
     dag_nodes = [n for n in active_nums if n not in cyclic_nodes and not active_by_num[n].get("isWayfinder")]
     dag_set = set(dag_nodes)
-    has_estimates = any(
-        isinstance(active_by_num[n].get("projectEstimate"), (int, float))
-        and active_by_num[n]["projectEstimate"] > 0
+    estimated_count = sum(
+        1
         for n in dag_nodes
+        if isinstance(active_by_num[n].get("projectEstimate"), (int, float))
+        and active_by_num[n]["projectEstimate"] > 0
     )
-    weight_basis = "estimate" if has_estimates else "count"
+    unestimated_count = len(dag_nodes) - estimated_count
+    has_estimates = estimated_count > 0
+    if not has_estimates:
+        weight_basis = "count"
+    elif unestimated_count == 0:
+        weight_basis = "estimate"
+    else:
+        weight_basis = "mixed"
 
     def node_weight(n):
         if has_estimates:
@@ -382,14 +846,22 @@ def build_dependency_graph(state, include_closed=False):
         key=lambda x: (-x["unblocksTransitive"], -x["unblocksDirect"], x["number"]),
     )[:10]
 
+    gh_limits = (state.get("project") or {}).get("githubLimits") or {}
+    graph_truncated = any(bool((m or {}).get("truncated")) for m in gh_limits.values())
+
     return {
         "includeClosed": bool(include_closed),
+        "truncated": graph_truncated,
+        "githubLimits": gh_limits,
         "nodeCount": len(nodes_out),
         "edgeCount": len(edges),
         "hasCycles": bool(cycles),
         "cycles": cycles,
         "criticalPath": {
             "weightBasis": weight_basis,
+            "estimatedNodes": estimated_count,
+            "unestimatedNodes": unestimated_count,
+            "defaultWeight": 1.0,
             "length": len(critical_path_nums),
             "totalWeight": critical_weight,
             "nodes": [
@@ -602,7 +1074,10 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
     tasks = state.get("tasks") or []
     task_by_num = {t["number"]: t for t in tasks}
     reqs = (state.get("specs") or {}).get("requirements") or []
-    evidence_recent = (state.get("evidence") or {}).get("recent") or []
+    evidence_obj = state.get("evidence") or {}
+    evidence_records = evidence_obj.get("records")
+    if evidence_records is None:
+        evidence_records = evidence_obj.get("recent") or []
 
     req_filter_up = str(req_filter).strip().upper() if req_filter else None
     seen_issue_nums = set()
@@ -629,25 +1104,38 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
         ac_entries = _extract_ac_entries(ac_src)
         linked_prs = (task.get("linkedPrs") or []) if task else []
         merged_prs = [p for p in linked_prs if p.get("state") == "MERGED"]
-        issue_closed = bool(task and task.get("completed"))
+        issue_truly_closed = bool(task and task.get("issueClosed", str(task.get("state") or "").upper() == "CLOSED"))
+        issue_completed = bool(task and task.get("completed"))
 
-        # Collect evidence records referencing this issue or req.
+        # Collect evidence records referencing this issue or req (via rec['issue'] or exact token boundary).
         item_evidence = []
-        num_tok = f"#{issue_num}" if issue_num else None
-        for rec in evidence_recent:
-            summ = str(rec.get("summary") or "")
-            if (num_tok and num_tok in summ) or (req_id and req_id in summ.upper()):
+        for rec in evidence_records:
+            if evidence_matches_issue(rec, issue_num=issue_num, req_id=req_id):
+                summ = str(rec.get("summary") or "")
+                rec_source = str(rec.get("source") or "manual")
                 item_evidence.append({
                     "kind": rec.get("kind"),
                     "status": rec.get("status"),
+                    "source": rec_source,
                     "sha": str(rec.get("sha") or "")[:12],
                     "dirty": bool(rec.get("dirty")),
-                    "verifiedByTool": bool(rec.get("verifiedByTool")),
+                    "verifiedByTool": rec_source == "verify",
                     "summary": summ[:160],
                 })
         has_clean_pass_evidence = any(
             e.get("status") == "pass" and not e.get("dirty")
             for e in item_evidence
+        )
+        has_tool_verified_pass = any(
+            e.get("verifiedByTool")
+            and e.get("status") == "pass"
+            and not e.get("dirty")
+            and e.get("kind") != "review"
+            for e in item_evidence
+        )
+        has_green_pr_ci = any(
+            p.get("state") in ("OPEN", "MERGED") and (p.get("checks") or {}).get("state") == "pass"
+            for p in linked_prs
         )
 
         traced_acs = []
@@ -670,17 +1158,17 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
 
             pr_hits = []
             for p in linked_prs:
-                p_ac_refs = [r.upper() for r in (p.get("acRefs") or [])]
-                if ac["explicitAcId"] and any(ac_id in r for r in p_ac_refs):
+                p_ac_refs = p.get("acRefs") or []
+                if ac["explicitAcId"] and any(text_mentions_id(r, ac_id) for r in p_ac_refs):
                     pr_hits.append(p["number"])
 
             ev_hits = [
                 f"{e['kind']}@{e['sha']}"
                 for e in item_evidence
-                if ac["explicitAcId"] and ac_id in e["summary"].upper()
+                if ac["explicitAcId"] and text_mentions_id(e["summary"], ac_id)
             ]
 
-            if issue_closed and ac["checked"] is False:
+            if issue_truly_closed and ac["checked"] is False:
                 cov = "unchecked-closed-drift"
                 gaps.append({
                     "kind": "unchecked_closed_ac",
@@ -690,10 +1178,10 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
                     "acId": ac_id,
                     "detail": f"{req_id or f'#{issue_num}'} {ac_id} is unchecked while issue #{issue_num} is CLOSED.",
                 })
-            elif test_hits and (has_clean_pass_evidence or bool(merged_prs) or ac["checked"] is True):
+            elif test_hits and (has_tool_verified_pass or has_green_pr_ci):
                 cov = "verified"
             elif test_hits:
-                cov = "tested"
+                cov = "test-linked"
             elif pr_hits or ev_hits:
                 cov = "pr-only"
                 gaps.append({
@@ -709,7 +1197,7 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
                 if ac["explicitAcId"]:
                     gaps.append({
                         "kind": "untested_ac",
-                        "severity": "medium" if (linked_prs or issue_closed) else "low",
+                        "severity": "medium" if (linked_prs or issue_truly_closed) else "low",
                         "ref": req_id or f"#{issue_num}",
                         "issueNumber": issue_num,
                         "acId": ac_id,
@@ -720,6 +1208,8 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
                 "acId": ac_id,
                 "text": ac["text"],
                 "checked": ac["checked"],
+                "declared": bool(ac["checked"] is True),
+                "delivered": bool(merged_prs),
                 "line": ac["line"],
                 "tests": test_hits,
                 "prNumbers": pr_hits,
@@ -738,7 +1228,7 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
             })
 
         ac_total = len(traced_acs)
-        tested_n = sum(1 for a in traced_acs if a["coverageStatus"] in ("verified", "tested"))
+        tested_n = sum(1 for a in traced_acs if a["coverageStatus"] in ("verified", "test-linked"))
         verified_n = sum(1 for a in traced_acs if a["coverageStatus"] == "verified")
         items.append({
             "reqId": req_id,
@@ -746,14 +1236,16 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
             "issueNumber": issue_num,
             "title": (task["title"] if task else req_doc["title"]),
             "status": (task["boardStatus"] if task else req_doc["status"]),
-            "completed": issue_closed or (bool(req_doc) and req_doc.get("status") == "completed"),
+            "completed": issue_completed or (bool(req_doc) and req_doc.get("status") == "completed"),
             "verifyPending": bool((task and task.get("verifyPending")) or (req_doc and req_doc.get("verifyPending"))),
             "prs": [{"number": p["number"], "state": p["state"], "checks": p["checks"]["state"]} for p in linked_prs],
             "evidenceCount": len(item_evidence),
+            "toolVerifiedPass": has_tool_verified_pass,
             "acTotal": ac_total,
             "acTested": tested_n,
             "acVerified": verified_n,
             "testCoveragePct": _safe_pct(tested_n, ac_total),
+            "verifiedCoveragePct": _safe_pct(verified_n, ac_total),
             "acs": traced_acs,
         })
 
@@ -776,7 +1268,7 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
     all_acs = [a for it in items for a in it["acs"]]
     total_acs = len(all_acs)
     verified_acs = sum(1 for a in all_acs if a["coverageStatus"] == "verified")
-    tested_acs = sum(1 for a in all_acs if a["coverageStatus"] == "tested")
+    test_linked_acs = sum(1 for a in all_acs if a["coverageStatus"] == "test-linked")
     pr_only_acs = sum(1 for a in all_acs if a["coverageStatus"] == "pr-only")
     untested_acs = sum(1 for a in all_acs if a["coverageStatus"] == "untested")
     unchecked_closed_acs = sum(1 for a in all_acs if a["coverageStatus"] == "unchecked-closed-drift")
@@ -788,11 +1280,13 @@ def build_traceability_matrix(cfg, state, issue_filter=None, req_filter=None):
             "tracedItems": len(items),
             "totalAcs": total_acs,
             "verifiedAcs": verified_acs,
-            "testedAcs": tested_acs,
+            "testLinkedAcs": test_linked_acs,
+            "testedAcs": test_linked_acs,
             "prOnlyAcs": pr_only_acs,
             "untestedAcs": untested_acs,
             "uncheckedClosedAcs": unchecked_closed_acs,
-            "testCoveragePct": _safe_pct(verified_acs + tested_acs, total_acs),
+            "testCoveragePct": _safe_pct(verified_acs + test_linked_acs, total_acs),
+            "verifiedCoveragePct": _safe_pct(verified_acs, total_acs),
         },
         "gaps": gaps[:100],
         "items": items,
@@ -808,7 +1302,7 @@ def _resolve_gh_login(cfg, offline=False):
     return None
 
 
-def _recommend_route(task, graph_node):
+def _recommend_route(task, graph_node, role_map=None):
     """Suggest the appropriate native qstack skill/CLI route for a task (advisory only)."""
     num = task["number"]
     linked_prs = task.get("linkedPrs") or []
@@ -824,9 +1318,12 @@ def _recommend_route(task, graph_node):
     if sub_total > 0 and sub_done < sub_total:
         return {"skill": "qstack:execute-plan", "command": f"/qstack:execute-plan #{num}", "why": "multi-ticket spec with open sub-issues"}
     labels_low = {lb["name"].strip().lower() for lb in (task.get("labels") or []) if lb.get("name")}
-    if "needs-triage" in labels_low or ("needs-info" in labels_low and task.get("reporterReplied")):
+    triage_labels = role_map.get("needs_triage", {"needs-triage", "triage"}) if role_map else {"needs-triage", "triage"}
+    info_labels = role_map.get("needs_info", {"needs-info", "more-info", "awaiting-info"}) if role_map else {"needs-info", "more-info", "awaiting-info"}
+    agent_labels = role_map.get("ready_for_agent", {"ready-for-agent", "agent-ready"}) if role_map else {"ready-for-agent", "agent-ready"}
+    if (labels_low & triage_labels) or ((labels_low & info_labels) and task.get("reporterReplied")):
         return {"skill": "qstack:triage", "command": f"/qstack:triage #{num}", "why": "issue requires triage before implementation"}
-    if "ready-for-agent" in labels_low or "agent-ready" in labels_low:
+    if labels_low & agent_labels:
         return {"skill": "qstack:flow", "command": f"flow #{num} (or /qstack:autopilot #{num})", "why": "agent-ready specification"}
     return {"skill": "qstack:flow", "command": f"flow #{num}", "why": f"{task.get('tier', 'medium')}-tier end-to-end delivery"}
 
@@ -839,18 +1336,41 @@ def compute_next_recommendations(
     limit=5,
     assignee=None,
     include_in_progress=True,
+    include_claimed=False,
+    agent_id=None,
+    policy=None,
+    claims_info=None,
     offline=False,
 ):
-    """Compute deterministic, fully explainable next-task recommendations from engineering signals."""
+    """Compute deterministic, strictly gated and layered convergence-first next-task recommendations."""
     tasks = state.get("tasks") or []
+    prs = state.get("prs") or []
     triage = state.get("triage") or {}
-    stale_days = int(resolve_pm_setting(cfg, "staleInProgressDays", 7) or 7)
+    role_map = _resolve_triage_role_map(cfg)
+    eff_policy = policy if policy is not None else resolve_effective_pm_policy(cfg)
+    p0_preempts = bool(eff_policy.get("p0PreemptsConvergence", False))
+    raw_stale = resolve_pm_setting(cfg, "staleInProgressDays", 7)
+    stale_days = int(raw_stale) if raw_stale is not None else 7
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     today = now_utc.date()
 
     node_by_num = {n["number"]: n for n in (graph.get("nodes") or [])}
     ready_agent_nums = {e["number"] for e in (triage.get("readyForAgent") or [])}
     ready_human_nums = {e["number"] for e in (triage.get("readyForHuman") or [])}
+    conflict_by_num = {e["number"]: e for e in (triage.get("conflicts") or [])}
+    wontfix_nums = {e["number"] for e in (triage.get("wontfix") or [])}
+    needs_info_waiting_nums = {e["number"] for e in (triage.get("needsInfoWaiting") or [])}
+
+    cur_wt_real = os.path.realpath(cfg.checkout or cfg.cwd) if (cfg.checkout or cfg.cwd) else ""
+    cur_agent = str(agent_id).strip() if agent_id and str(agent_id).strip() else None
+    local_claims_data = claims_info if claims_info is not None else list_pm_claims(cfg, include_expired=False, state=state, now_utc=now_utc)
+    local_claim_by_issue = {int(c["issue"]): c for c in (local_claims_data.get("claims") or []) if not c.get("expired")}
+    active_autopilot_by_issue = {}
+    for run in (state.get("autopilotRuns") or []):
+        if run.get("status") in ("running", "paused", "parked") and run.get("issue"):
+            inum = int(run["issue"])
+            if inum not in active_autopilot_by_issue:
+                active_autopilot_by_issue[inum] = run
 
     # Detect container parents that already have open actionable child issues in the task set.
     open_nums = {t["number"] for t in tasks if not t.get("completed")}
@@ -868,6 +1388,7 @@ def compute_next_recommendations(
 
     candidates = []
     blocked = []
+    excluded = []
     escalations = []
     decision_frontier = []
 
@@ -880,11 +1401,36 @@ def compute_next_recommendations(
             "issues": cyc["nodes"],
         })
 
+    for p in prs:
+        if p.get("state") != "OPEN":
+            continue
+        if p.get("heldPaths"):
+            escalations.append({
+                "kind": "pr_hold_path",
+                "severity": "high",
+                "prNumber": p["number"],
+                "title": f"PR #{p['number']} ({p['title']}) touches trusted merge.holdPaths",
+                "reason": "Touches held path(s): " + ", ".join(p["heldPaths"][:5]),
+                "paths": p["heldPaths"],
+            })
+        if p.get("highRiskPaths"):
+            escalations.append({
+                "kind": "pr_high_risk_path",
+                "severity": "high",
+                "prNumber": p["number"],
+                "title": f"PR #{p['number']} ({p['title']}) touches trusted merge.highRiskPaths",
+                "reason": "Touches high-risk path(s): " + ", ".join(p["highRiskPaths"][:5]),
+                "paths": p["highRiskPaths"],
+            })
+
+    human_labels = role_map.get("ready_for_human", {"ready-for-human", "needs-human"})
+
     for t in tasks:
-        if t.get("completed"):
+        if t.get("completed") or t.get("issueClosed"):
             continue
         num = t["number"]
         gnode = node_by_num.get(num) or {}
+        labels_low = {lb["name"].strip().lower() for lb in (t.get("labels") or []) if lb.get("name")}
 
         if t.get("isWayfinder"):
             if not gnode.get("isBlocked") and not gnode.get("inCycle") and not t.get("assignees"):
@@ -896,18 +1442,42 @@ def compute_next_recommendations(
                 })
             continue
 
-        if num in ready_human_nums or (t.get("needsHuman") and not t.get("isBlocked") and not gnode.get("inCycle")):
-            labels_low = {lb["name"].strip().lower() for lb in (t.get("labels") or []) if lb.get("name")}
-            if num in ready_human_nums or "ready-for-human" in labels_low or "needs-human" in labels_low:
-                escalations.append({
-                    "kind": "ready_for_human",
-                    "severity": "medium",
-                    "issueNumber": num,
-                    "title": f"#{num} {t['title']}",
-                    "reason": "Marked ready-for-human / needs-human; requires developer action.",
-                })
-                continue
+        # Strict pre-scoring Eligibility Gate:
+        # 1. Conflicting triage state labels -> escalate, never recommend.
+        if num in conflict_by_num:
+            states_str = ", ".join(conflict_by_num[num].get("states") or [])
+            escalations.append({
+                "kind": "triage_label_conflict",
+                "severity": "high",
+                "issueNumber": num,
+                "title": f"#{num} {t['title']}",
+                "reason": f"Conflicting triage state labels ({states_str}); resolve via `/qstack:triage #{num}` first.",
+            })
+            excluded.append({"number": num, "title": t["title"], "reason": "triage_label_conflict"})
+            continue
 
+        # 2. Explicitly rejected / won't fix -> exclude.
+        if num in wontfix_nums or (labels_low & role_map.get("wontfix", set())):
+            excluded.append({"number": num, "title": t["title"], "reason": "wontfix"})
+            continue
+
+        # 3. Waiting on reporter reply (`needs-info` without reply) -> exclude.
+        if num in needs_info_waiting_nums:
+            excluded.append({"number": num, "title": t["title"], "reason": "waiting_for_reporter"})
+            continue
+
+        # 4. Human-only issues -> escalate.
+        if num in ready_human_nums or (labels_low & human_labels):
+            escalations.append({
+                "kind": "ready_for_human",
+                "severity": "medium",
+                "issueNumber": num,
+                "title": f"#{num} {t['title']}",
+                "reason": "Marked ready-for-human / needs-human; requires developer action.",
+            })
+            continue
+
+        # 5. Blocked or cyclic issues -> blocked list.
         if gnode.get("inCycle") or gnode.get("isBlocked") or t.get("isBlocked"):
             blocked.append({
                 "number": num,
@@ -917,6 +1487,53 @@ def compute_next_recommendations(
                 "unblocksTransitive": int(gnode.get("unblocksTransitive") or 0),
             })
             continue
+
+        # 6. Active autopilot run bound to a different worktree -> exclude to prevent concurrent duplicate pickup.
+        ap_run = active_autopilot_by_issue.get(num)
+        if ap_run is not None and not include_claimed:
+            ap_wt_raw = ap_run.get("worktree") or (t.get("worktree") or {}).get("path") or ""
+            ap_wt_real = os.path.realpath(ap_wt_raw) if ap_wt_raw else ""
+            if not cur_wt_real or not ap_wt_real or ap_wt_real != cur_wt_real:
+                excluded.append({
+                    "number": num,
+                    "title": t["title"],
+                    "reason": "active_autopilot_run",
+                    "runId": ap_run.get("id"),
+                    "runStatus": ap_run.get("status"),
+                })
+                continue
+
+        # 7. Active local or remote PM claim held by another agent/worktree -> exclude unless --include-claimed.
+        local_cl = local_claim_by_issue.get(num)
+        remote_cl = t.get("remoteClaim")
+        if not include_claimed:
+            if local_cl is not None:
+                cl_wt_real = os.path.realpath(local_cl["worktree"]) if local_cl.get("worktree") else ""
+                owned_local = (
+                    (cur_agent is not None and local_cl.get("agentId") == cur_agent)
+                    or (cur_agent is None and cur_wt_real and cl_wt_real and cl_wt_real == cur_wt_real)
+                )
+                if not owned_local:
+                    excluded.append({
+                        "number": num,
+                        "title": t["title"],
+                        "reason": "claimed_by_other_agent",
+                        "claimedBy": local_cl.get("agentId"),
+                        "expiresAt": local_cl.get("expiresAt"),
+                    })
+                    continue
+            elif isinstance(remote_cl, dict) and remote_cl.get("agentId"):
+                owned_remote = cur_agent is not None and remote_cl.get("agentId") == cur_agent
+                if not owned_remote:
+                    excluded.append({
+                        "number": num,
+                        "title": t["title"],
+                        "reason": "claimed_by_other_agent",
+                        "claimedBy": remote_cl.get("agentId"),
+                        "expiresAt": remote_cl.get("expiresAt"),
+                        "source": "github-comment",
+                    })
+                    continue
 
         if not include_in_progress and t.get("bucket") == "in_progress":
             continue
@@ -941,7 +1558,7 @@ def compute_next_recommendations(
         linked_prs = t.get("linkedPrs") or []
         open_prs = [p for p in linked_prs if p.get("state") == "OPEN"]
 
-        # Tier 0: Stop-the-bleeding / convergence first.
+        # Tier 0: Stop-the-bleeding / convergence first (strictly outranks lower tiers).
         if any(str(p.get("mergeable") or "").upper() == "CONFLICTING" for p in open_prs):
             signals["prConflict"] = 120
             reasons.append("open PR has merge conflict (converge first)")
@@ -962,7 +1579,7 @@ def compute_next_recommendations(
                 signals["activeInProgress"] = 40
                 reasons.append("already in progress (finish before starting new work)")
 
-        # Tier 1: Explicit human priority & deadlines.
+        # Tier 1/2 scoring signals: Explicit human priority & deadlines.
         prio = _normalize_priority(t.get("priority"))
         if prio and prio in PRIORITY_SCORES:
             signals["priority"] = PRIORITY_SCORES[prio]
@@ -991,7 +1608,7 @@ def compute_next_recommendations(
                 signals["deadlineSoon"] = 15
                 reasons.append(f"{due_label} in {delta_days}d ({due_d.isoformat()})")
 
-        # Tier 2: Dependency leverage.
+        # Dependency leverage.
         if gnode.get("onCriticalPath") and int((graph.get("criticalPath") or {}).get("length") or 0) > 1:
             signals["onCriticalPath"] = 40
             reasons.append("on open dependency critical path")
@@ -1001,7 +1618,7 @@ def compute_next_recommendations(
             signals["unblocksTransitive"] = pts
             reasons.append(f"unblocks {unblocks_t} downstream open issue(s)")
 
-        # Tier 3: Readiness & anti-starvation.
+        # Readiness & anti-starvation.
         if num in ready_agent_nums:
             signals["readyForAgent"] = 25
             reasons.append("labeled ready-for-agent")
@@ -1016,6 +1633,12 @@ def compute_next_recommendations(
             if age_pts > 0:
                 signals["ageDays"] = age_pts
 
+        is_convergence = any(k in signals for k in ("prConflict", "prCiFail", "verifyPending", "staleInProgress")) or (
+            p0_preempts and prio == "P0"
+        )
+        is_active_wip = "activeInProgress" in signals
+        rank_tier = 0 if is_convergence else (1 if is_active_wip else 2)
+        rank_tier_name = ("convergence", "active-wip", "frontier")[rank_tier]
         total_score = sum(signals.values())
         candidates.append({
             "number": num,
@@ -1026,13 +1649,16 @@ def compute_next_recommendations(
             "boardStatus": t.get("boardStatus"),
             "priority": prio,
             "assignees": owners,
+            "hasSpecOrAc": "hasSpecOrAc" in signals,
+            "rankTier": rank_tier,
+            "rankTierName": rank_tier_name,
             "score": total_score,
             "signals": signals,
             "reasons": reasons or ["open unblocked frontier task"],
-            "recommendedRoute": _recommend_route(t, gnode),
+            "recommendedRoute": _recommend_route(t, gnode, role_map=role_map),
         })
 
-    candidates.sort(key=lambda c: (-c["score"], c["number"]))
+    candidates.sort(key=lambda c: (c["rankTier"], -c["score"], c["number"]))
     blocked.sort(key=lambda b: (-int(b["inCycle"]), -b["unblocksTransitive"], b["number"]))
 
     return {
@@ -1042,6 +1668,8 @@ def compute_next_recommendations(
         "candidates": candidates[:limit],
         "blockedCount": len(blocked),
         "blocked": blocked[:10],
+        "excludedCount": len(excluded),
+        "excluded": excluded[:20],
         "decisionFrontier": decision_frontier[:10],
         "triageAttentionCount": int(triage.get("attentionCount") or 0),
         "escalations": escalations,
@@ -1060,14 +1688,18 @@ def build_pm_status(cfg, state, graph, trace, days=30):
     stats = compute_stats(cfg, days=days)
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
-    stale_backlog_days = int(resolve_pm_setting(cfg, "staleBacklogDays", 30) or 30)
-    stale_ip_days = int(resolve_pm_setting(cfg, "staleInProgressDays", 7) or 7)
+    raw_bl = resolve_pm_setting(cfg, "staleBacklogDays", 30)
+    stale_backlog_days = int(raw_bl) if raw_bl is not None else 30
+    raw_ip = resolve_pm_setting(cfg, "staleInProgressDays", 7)
+    stale_ip_days = int(raw_ip) if raw_ip is not None else 7
 
     open_tasks = [t for t in tasks if not t.get("completed")]
     delivery_open = [t for t in open_tasks if not t.get("isWayfinder")]
     open_prs = [p for p in prs if p.get("state") == "OPEN"]
     conflict_prs = [p for p in open_prs if str(p.get("mergeable") or "").upper() == "CONFLICTING"]
     failing_prs = [p for p in open_prs if (p.get("checks") or {}).get("state") == "fail"]
+    hold_prs = [p for p in open_prs if p.get("heldPaths")]
+    high_risk_prs = [p for p in open_prs if p.get("highRiskPaths")]
     removable_wts = [w for w in worktrees if w.get("status") == "REMOVABLE"]
 
     risks = []
@@ -1091,6 +1723,20 @@ def build_pm_status(cfg, state, graph, trace, days=30):
             "kind": "pr_ci_fail",
             "title": f"PR #{p['number']} ({p['title']}) has failing CI checks",
             "evidence": f"{p['checks']['fail']} failing check(s)",
+        })
+    for p in hold_prs:
+        risks.append({
+            "severity": "high",
+            "kind": "pr_hold_path",
+            "title": f"PR #{p['number']} ({p['title']}) touches trusted merge.holdPaths",
+            "evidence": ", ".join(p["heldPaths"][:3]),
+        })
+    for p in high_risk_prs:
+        risks.append({
+            "severity": "high",
+            "kind": "pr_high_risk_path",
+            "title": f"PR #{p['number']} ({p['title']}) touches trusted merge.highRiskPaths",
+            "evidence": ", ".join(p["highRiskPaths"][:3]),
         })
     for d in (drift.get("items") or []):
         if d.get("category") == "stale_in_progress":
@@ -1213,6 +1859,7 @@ def build_pm_status(cfg, state, graph, trace, days=30):
             "graphCycles": len(graph.get("cycles") or []),
             "criticalPathLength": int((graph.get("criticalPath") or {}).get("length") or 0),
             "acTestCoveragePct": (trace.get("summary") or {}).get("testCoveragePct"),
+            "acVerifiedCoveragePct": (trace.get("summary") or {}).get("verifiedCoveragePct"),
             "worktreesRemovable": len(removable_wts),
         },
         "risks": risks,
@@ -1337,6 +1984,31 @@ def build_reconcile_plan(cfg, state, graph, trace):
             cli_hint=f"/qstack:triage #{inum}",
         )
 
+    # 4b. Open PRs touching trusted merge.holdPaths / merge.highRiskPaths (escalate-human).
+    for p in (state.get("prs") or []):
+        if p.get("state") != "OPEN":
+            continue
+        if p.get("heldPaths"):
+            add_item(
+                "escalate-human",
+                "high",
+                "pr_hold_path",
+                f"PR #{p['number']} touches trusted merge.holdPaths ({', '.join(p['heldPaths'][:3])})",
+                "Held paths require explicit human review and merge.",
+                ref=f"PR#{p['number']}",
+                cli_hint=f"qstack hold-check {p['number']}",
+            )
+        if p.get("highRiskPaths"):
+            add_item(
+                "escalate-human",
+                "high",
+                "pr_high_risk_path",
+                f"PR #{p['number']} touches trusted merge.highRiskPaths ({', '.join(p['highRiskPaths'][:3])})",
+                "High-risk paths require human review or populated self-approval record.",
+                ref=f"PR#{p['number']}",
+                cli_hint=f"qstack merge-watch {p['number']} --no-merge",
+            )
+
     # 5. Traceability gaps (verify-required: never auto-check ACs or auto-edit tests).
     for gap in (trace.get("gaps") or []):
         if gap.get("kind") in ("untested_ac", "merged_pr_without_evidence"):
@@ -1353,7 +2025,21 @@ def build_reconcile_plan(cfg, state, graph, trace):
     tier_rank = {"safe-mechanical": 0, "verify-required": 1, "escalate-human": 2}
     sev_rank = {"high": 0, "medium": 1, "low": 2}
     items.sort(key=lambda x: (tier_rank.get(x["tier"], 9), sev_rank.get(x["severity"], 9), x["category"], x.get("issueNumber") or 0))
+    safe_sig = [
+        {
+            "actionKind": x.get("actionKind"),
+            "category": x.get("category"),
+            "issueNumber": x.get("issueNumber"),
+            "path": os.path.realpath(x["meta"]["path"]) if x.get("meta", {}).get("path") else None,
+            "branch": x.get("meta", {}).get("branch"),
+        }
+        for x in items
+        if x["tier"] == "safe-mechanical"
+    ]
+    safe_sig.sort(key=lambda s: (s["actionKind"] or "", s["category"] or "", s["issueNumber"] or 0, s["path"] or ""))
+    plan_digest = hashlib.sha256(json.dumps(safe_sig, sort_keys=True).encode("utf-8")).hexdigest()[:16]
     return {
+        "planDigest": plan_digest,
         "total": len(items),
         "countsByTier": {
             "safe-mechanical": sum(1 for x in items if x["tier"] == "safe-mechanical"),
@@ -1447,23 +2133,50 @@ def apply_reconcile_plan(cfg, state, plan, *, only=None, project_override=None):
                     except (RuntimeError, ValueError) as err:
                         failed.append({"id": it["id"], "category": it["category"], "issueNumber": inum, "error": str(err)})
 
-    # 2. Guarded worktree sweep for REMOVABLE worktrees only.
+    # 2. Guarded worktree sweep strictly scoped to planned REMOVABLE worktree paths.
     if wt_items:
+        planned_wt_by_path = {}
+        for it in wt_items:
+            p = (it.get("meta") or {}).get("path")
+            if p:
+                planned_wt_by_path[os.path.realpath(p)] = it
         try:
             live_entries = scan_worktrees(cfg, fetch=False, worktree_cfg=trusted_data["worktree"])
-            sweep_res = apply_worktree_sweep(cfg, live_entries, worktree_cfg=trusted_data["worktree"])
-            for rem in sweep_res["removed"]:
-                applied.append({
-                    "id": "worktree-sweep",
-                    "category": "removable_worktree",
-                    "detail": f"Removed clean merged worktree `{rem['path']}` (branch={rem.get('branch') or 'detached'})",
-                })
-            for err_item in sweep_res["failed"]:
-                failed.append({
-                    "id": "worktree-sweep",
-                    "category": "removable_worktree",
-                    "error": f"{err_item['path']}: {err_item['error']}",
-                })
+            live_by_path = {os.path.realpath(e["path"]): e for e in live_entries if e.get("path")}
+            scoped_entries = []
+            for real_p, plan_item in planned_wt_by_path.items():
+                live_e = live_by_path.get(real_p)
+                if live_e is None:
+                    skipped.append({
+                        "id": plan_item["id"],
+                        "category": "removable_worktree",
+                        "reason": f"planned worktree no longer present: {(plan_item.get('meta') or {}).get('path')}",
+                    })
+                elif live_e.get("status") != "REMOVABLE":
+                    why = "; ".join(live_e.get("reasons") or []) or str(live_e.get("status"))
+                    skipped.append({
+                        "id": plan_item["id"],
+                        "category": "removable_worktree",
+                        "reason": f"planned worktree is no longer REMOVABLE ({why})",
+                    })
+                else:
+                    scoped_entries.append(live_e)
+            if scoped_entries:
+                sweep_res = apply_worktree_sweep(cfg, scoped_entries, worktree_cfg=trusted_data["worktree"])
+                for rem in sweep_res["removed"]:
+                    pit = planned_wt_by_path.get(os.path.realpath(rem["path"]))
+                    applied.append({
+                        "id": pit["id"] if pit else "worktree-sweep",
+                        "category": "removable_worktree",
+                        "detail": f"Removed clean merged worktree `{rem['path']}` (branch={rem.get('branch') or 'detached'})",
+                    })
+                for err_item in sweep_res["failed"]:
+                    pit = planned_wt_by_path.get(os.path.realpath(err_item["path"]))
+                    failed.append({
+                        "id": pit["id"] if pit else "worktree-sweep",
+                        "category": "removable_worktree",
+                        "error": f"{err_item['path']}: {err_item['error']}",
+                    })
         except RuntimeError as err:
             failed.append({"id": "worktree-sweep", "category": "removable_worktree", "error": str(err)})
 
@@ -1527,14 +2240,20 @@ def _print_status_text(payload):
 
 def _print_graph_text(payload):
     cp = payload["criticalPath"]
-    print(f"Dependency graph: {payload['nodeCount']} node(s), {payload['edgeCount']} edge(s), cycles={len(payload['cycles'])}")
+    trunc_tag = " [TRUNCATED]" if payload.get("truncated") else ""
+    print(f"Dependency graph: {payload['nodeCount']} node(s), {payload['edgeCount']} edge(s), cycles={len(payload['cycles'])}{trunc_tag}")
     if payload["cycles"]:
         print("\nCycles (ESCALATE):")
         for c in payload["cycles"]:
             print(f"  - {c['display']}")
     if cp["nodes"]:
         chain = " -> ".join(f"#{n['number']}" for n in cp["nodes"])
-        print(f"\nCritical path ({cp['length']} node(s), weight={cp['totalWeight']} by {cp['weightBasis']}):")
+        mixed_note = (
+            f"; {cp['unestimatedNodes']}/{cp['estimatedNodes'] + cp['unestimatedNodes']} node(s) defaulted to {cp['defaultWeight']}"
+            if cp.get("weightBasis") == "mixed"
+            else ""
+        )
+        print(f"\nCritical path ({cp['length']} node(s), weight={cp['totalWeight']} by {cp['weightBasis']}{mixed_note}):")
         print(f"  {chain}")
     if payload["bottlenecks"]:
         print("\nTop blockers (by transitive unblock leverage):")
@@ -1553,10 +2272,11 @@ def _print_graph_text(payload):
 def _print_trace_text(payload):
     s = payload["summary"]
     cov = f"{s['testCoveragePct']}%" if s["testCoveragePct"] is not None else "n/a"
+    vcov = f"{s['verifiedCoveragePct']}%" if s.get("verifiedCoveragePct") is not None else "n/a"
     print(
         f"Traceability: {s['tracedItems']} item(s), {s['totalAcs']} AC(s) "
-        f"(verified={s['verifiedAcs']}, tested={s['testedAcs']}, pr-only={s['prOnlyAcs']}, "
-        f"untested={s['untestedAcs']}, unchecked-closed={s['uncheckedClosedAcs']}, testCoverage={cov}; "
+        f"(verified={s['verifiedAcs']}, test-linked={s.get('testLinkedAcs', s['testedAcs'])}, pr-only={s['prOnlyAcs']}, "
+        f"untested={s['untestedAcs']}, unchecked-closed={s['uncheckedClosedAcs']}, testLinkCoverage={cov}, verifiedCoverage={vcov}; "
         f"scanned {payload['scannedTestFiles']} test file(s))"
     )
     for it in payload["items"][:20]:
@@ -1576,7 +2296,8 @@ def _print_next_text(payload):
     )
     for idx, c in enumerate(payload["candidates"], start=1):
         prio = f"[{c['priority']}] " if c.get("priority") else ""
-        print(f"  {idx}. #{c['number']} {prio}{c['title']} (score={c['score']}, bucket={c['bucket']})")
+        tier_tag = f"tier={c['rankTierName']}, " if c.get("rankTierName") else ""
+        print(f"  {idx}. #{c['number']} {prio}{c['title']} ({tier_tag}score={c['score']}, bucket={c['bucket']})")
         print(f"     Why:   {'; '.join(c['reasons'])}")
         print(f"     Route: {c['recommendedRoute']['command']} ({c['recommendedRoute']['why']})")
     if payload["decisionFrontier"]:
@@ -1591,8 +2312,9 @@ def _print_next_text(payload):
 
 def _print_reconcile_text(plan, apply_res=None):
     c = plan["countsByTier"]
+    digest = f" [planDigest={plan['planDigest']}]" if plan.get("planDigest") else ""
     print(
-        f"Reconcile audit: {plan['total']} item(s) "
+        f"Reconcile audit: {plan['total']} item(s){digest} "
         f"(safe-mechanical={c['safe-mechanical']}, verify-required={c['verify-required']}, escalate-human={c['escalate-human']})"
     )
     for tier in ("safe-mechanical", "verify-required", "escalate-human"):
@@ -1617,6 +2339,303 @@ def _print_reconcile_text(plan, apply_res=None):
             print(f"  FAILED:  {f['category']} ({f['error']})")
 
 
+def build_pm_brief(
+    cfg,
+    *,
+    limit=5,
+    days=30,
+    assignee=None,
+    include_in_progress=True,
+    include_claimed=False,
+    agent_id=None,
+    offline=False,
+    project_override=None,
+    requested_mode=None,
+    state=None,
+):
+    """Build a single-fetch unified portfolio brief (policy, status, graph, trace, next, reconcile, claims)."""
+    policy = resolve_effective_pm_policy(cfg, requested_mode=requested_mode)
+    proj_state = state if state is not None else collect_project_state(
+        cfg, offline=offline, project_override=project_override
+    )
+    claims = list_pm_claims(cfg, include_expired=False, state=proj_state)
+    graph = build_dependency_graph(proj_state, include_closed=False)
+    trace = build_traceability_matrix(cfg, proj_state)
+    status = build_pm_status(cfg, proj_state, graph, trace, days=days)
+    nxt = compute_next_recommendations(
+        cfg,
+        proj_state,
+        graph,
+        limit=limit,
+        assignee=assignee,
+        include_in_progress=include_in_progress,
+        include_claimed=include_claimed,
+        agent_id=agent_id,
+        policy=policy,
+        claims_info=claims,
+        offline=offline,
+    )
+    reconcile = build_reconcile_plan(cfg, proj_state, graph, trace)
+    return {
+        "generatedAt": proj_state["generatedAt"],
+        "policy": policy,
+        "status": status,
+        "graph": graph,
+        "trace": trace,
+        "next": nxt,
+        "reconcile": reconcile,
+        "claims": claims,
+    }
+
+
+def run_pm_cycle(
+    cfg,
+    *,
+    requested_mode=None,
+    agent_id=None,
+    limit=5,
+    days=30,
+    assignee=None,
+    apply_reconcile=False,
+    claim_selected=False,
+    sync_github=False,
+    offline=False,
+    project_override=None,
+):
+    """Deterministic PM control-plane cycle: observe -> gate -> guarded reconcile -> capacity-bounded dispatch plan."""
+    policy = resolve_effective_pm_policy(cfg, requested_mode=requested_mode)
+    eff_mode = policy["effectiveMode"]
+    req_app = set(policy.get("requireApprovalFor") or [])
+
+    state = collect_project_state(cfg, offline=offline, project_override=project_override)
+    brief = build_pm_brief(
+        cfg,
+        limit=limit,
+        days=days,
+        assignee=assignee,
+        include_in_progress=True,
+        include_claimed=False,
+        agent_id=agent_id,
+        offline=offline,
+        project_override=project_override,
+        requested_mode=requested_mode,
+        state=state,
+    )
+    graph = brief["graph"]
+    nxt = brief["next"]
+    reconcile_plan = brief["reconcile"]
+    claims = brief["claims"]
+    tasks_by_num = {t["number"]: t for t in (state.get("tasks") or [])}
+
+    # Optional guarded safe-mechanical reconciliation.
+    reconcile_apply = None
+    reconcile_skipped_reason = None
+    if apply_reconcile:
+        if eff_mode == "advisory":
+            reconcile_skipped_reason = "effective mode 'advisory' forbids mutations"
+        elif eff_mode in ("supervised", "autonomous") and not policy["autoReconcile"]:
+            reconcile_skipped_reason = "trusted pm.autoReconcile is false"
+        else:
+            reconcile_apply = apply_reconcile_plan(
+                cfg, state, reconcile_plan, project_override=project_override
+            )
+
+    # Evaluate portfolio-level approval blockers.
+    portfolio_blockers = []
+    if "dependency_cycle" in req_app and graph.get("hasCycles"):
+        portfolio_blockers.append({
+            "signal": "dependency_cycle",
+            "detail": f"{len(graph['cycles'])} circular dependency cycle(s) must be resolved first",
+        })
+    if "truncated_graph" in req_app and graph.get("truncated"):
+        portfolio_blockers.append({
+            "signal": "truncated_graph",
+            "detail": "GitHub issue set is truncated; dependency graph may be incomplete",
+        })
+
+    candidates = list(nxt.get("candidates") or [])
+    if (
+        "priority_tie" in req_app
+        and len(candidates) >= 2
+        and candidates[0]["rankTier"] == candidates[1]["rankTier"]
+        and candidates[0]["score"] == candidates[1]["score"]
+        and candidates[0]["rankTier"] >= 2
+    ):
+        portfolio_blockers.append({
+            "signal": "priority_tie",
+            "detail": (
+                f"Top frontier candidates #{candidates[0]['number']} and #{candidates[1]['number']} "
+                f"are tied (tier={candidates[0]['rankTierName']}, score={candidates[0]['score']})"
+            ),
+        })
+
+    verify_drift_issues = {
+        it["issueNumber"]
+        for it in (reconcile_plan.get("items") or [])
+        if it.get("tier") == "verify-required" and it.get("issueNumber")
+    }
+
+    def _candidate_approval_blockers(cand):
+        blockers = []
+        num = cand["number"]
+        task = tasks_by_num.get(num) or {}
+        open_prs = [p for p in (task.get("linkedPrs") or []) if p.get("state") == "OPEN"]
+        if "hold_paths" in req_app and any(p.get("heldPaths") for p in open_prs):
+            blockers.append({"signal": "hold_paths", "issueNumber": num, "detail": f"#{num} has open PR touching trusted merge.holdPaths"})
+        if "high_risk_paths" in req_app and any(p.get("highRiskPaths") for p in open_prs):
+            blockers.append({"signal": "high_risk_paths", "issueNumber": num, "detail": f"#{num} has open PR touching trusted merge.highRiskPaths"})
+        if "missing_spec" in req_app and not cand.get("hasSpecOrAc") and cand["rankTier"] >= 2:
+            blockers.append({"signal": "missing_spec", "issueNumber": num, "detail": f"#{num} has no linked spec or acceptance criteria"})
+        if "verify_required_drift" in req_app and num in verify_drift_issues:
+            blockers.append({"signal": "verify_required_drift", "issueNumber": num, "detail": f"#{num} has unresolved verify-required drift"})
+        return blockers
+
+    active_count = int(claims.get("activeCount") or 0)
+    available_slots = max(0, policy["maxConcurrentTasks"] - active_count)
+    dispatch_limit = min(available_slots, policy["maxTasksPerRun"])
+
+    selected = []
+    candidate_blockers = []
+    claimed_results = []
+
+    if eff_mode == "advisory":
+        action = "advise"
+    elif eff_mode == "assisted":
+        action = "recommend"
+        selected = candidates[:1]
+    else:
+        if portfolio_blockers:
+            action = "escalate"
+        elif not candidates:
+            has_esc = bool(nxt.get("escalations")) or bool(nxt.get("decisionFrontier"))
+            action = "escalate" if has_esc else "idle"
+        elif dispatch_limit <= 0:
+            action = "at_capacity"
+        else:
+            eligible_for_dispatch = []
+            for idx_c, cand in enumerate(candidates):
+                cblock = _candidate_approval_blockers(cand)
+                if cblock:
+                    if idx_c == 0:
+                        candidate_blockers.extend(cblock)
+                    continue
+                eligible_for_dispatch.append(cand)
+                if len(eligible_for_dispatch) >= dispatch_limit:
+                    break
+            if candidate_blockers and not eligible_for_dispatch:
+                action = "escalate"
+            elif candidate_blockers and eff_mode == "supervised":
+                action = "escalate"
+            elif not eligible_for_dispatch:
+                action = "idle"
+            else:
+                action = "dispatch"
+                selected = eligible_for_dispatch
+                if claim_selected:
+                    for cand in selected:
+                        cres = claim_issue(
+                            cfg,
+                            cand["number"],
+                            agent_id=agent_id,
+                            sync_github=sync_github,
+                            state=state,
+                        )
+                        claimed_results.append(cres)
+
+    all_blockers = [*portfolio_blockers, *candidate_blockers]
+    emit_event(cfg, "pm.cycle", {
+        "effectiveMode": eff_mode,
+        "action": action,
+        "selectedIssues": [c["number"] for c in selected],
+        "claimedIssues": [r["claim"]["issue"] for r in claimed_results],
+        "blockerCount": len(all_blockers),
+        "availableSlots": available_slots,
+    })
+    return {
+        "generatedAt": brief["generatedAt"],
+        "policy": policy,
+        "action": action,
+        "capacity": {
+            "maxConcurrentTasks": policy["maxConcurrentTasks"],
+            "maxTasksPerRun": policy["maxTasksPerRun"],
+            "activeCount": active_count,
+            "availableSlots": available_slots,
+        },
+        "approvalBlockers": all_blockers,
+        "selected": selected,
+        "claimed": claimed_results,
+        "reconcile": {
+            "planDigest": reconcile_plan.get("planDigest"),
+            "countsByTier": reconcile_plan.get("countsByTier"),
+            "applied": reconcile_apply,
+            "skippedReason": reconcile_skipped_reason,
+        },
+        "escalations": nxt.get("escalations") or [],
+        "decisionFrontier": nxt.get("decisionFrontier") or [],
+        "health": brief["status"]["health"],
+    }
+
+
+def _print_claims_text(payload):
+    print(
+        f"Active PM occupancy: {payload['activeCount']} issue(s) "
+        f"(local claims={len(payload['claims'])}, autopilot bindings={len(payload['autopilotBindings'])})"
+    )
+    for c in payload["claims"]:
+        st = "EXPIRED" if c.get("expired") else f"{c.get('remainingMinutes')}m left"
+        rem = " [github]" if c.get("remoteSynced") else ""
+        print(f"  - #{c['issue']} agent={c['agentId']} ({st}){rem} worktree={c.get('worktree')}")
+    for b in payload["autopilotBindings"]:
+        print(f"  - #{b['issue']} autopilot={b['id']} [{b['status']}] worktree={b.get('worktree')}")
+
+
+def _print_brief_text(payload):
+    pol = payload["policy"]
+    clamp = f" (clamped from {pol['requestedMode']})" if pol.get("clamped") else ""
+    print(
+        f"PM Brief | mode={pol['effectiveMode']}{clamp} (team max={pol['teamMaxMode']}, "
+        f"maxConcurrent={pol['maxConcurrentTasks']}, policy={pol['policySource']})\n"
+    )
+    _print_status_text(payload["status"])
+    print()
+    _print_next_text(payload["next"])
+    print()
+    _print_reconcile_text(payload["reconcile"])
+    if payload["claims"]["activeCount"]:
+        print()
+        _print_claims_text(payload["claims"])
+
+
+def _print_cycle_text(payload):
+    pol = payload["policy"]
+    cap = payload["capacity"]
+    print(
+        f"PM Cycle => {payload['action'].upper()} "
+        f"(mode={pol['effectiveMode']}/{pol['teamMaxMode']}, slots={cap['availableSlots']}/{cap['maxConcurrentTasks']})"
+    )
+    if payload["approvalBlockers"]:
+        print("\nApproval blockers (require human confirmation):")
+        for b in payload["approvalBlockers"]:
+            print(f"  - [{b['signal']}] {b['detail']}")
+    if payload["selected"]:
+        print("\nSelected work orders:")
+        for c in payload["selected"]:
+            print(f"  - #{c['number']} {c['title']} (tier={c['rankTierName']}, score={c['score']}) -> {c['recommendedRoute']['command']}")
+    if payload["claimed"]:
+        print("\nClaimed leases:")
+        for r in payload["claimed"]:
+            cl = r["claim"]
+            print(f"  - #{cl['issue']} agent={cl['agentId']} expires={cl['expiresAt']}")
+    rec = payload["reconcile"]
+    if rec.get("applied"):
+        print(
+            f"\nReconcile applied: {len(rec['applied']['applied'])} applied, "
+            f"{len(rec['applied']['skipped'])} skipped, {len(rec['applied']['failed'])} failed"
+        )
+    elif rec.get("skippedReason"):
+        print(f"\nReconcile skipped: {rec['skippedReason']}")
+
+
 def _add_common_flags(p):
     p.add_argument("--offline", action="store_true", help="skip GitHub queries and inspect local repo state only")
     p.add_argument("--project", help="override GitHub Project number")
@@ -1626,6 +2645,16 @@ def _add_common_flags(p):
 def cmd_pm(cfg, args):
     parser = argparse.ArgumentParser(prog="qstack pm", allow_abbrev=False)
     sub = parser.add_subparsers(dest="subcmd")
+
+    p_brief = sub.add_parser("brief", help="single-fetch unified portfolio brief (policy, status, graph, trace, next, reconcile, claims)", allow_abbrev=False)
+    _add_common_flags(p_brief)
+    p_brief.add_argument("--limit", type=int, default=5, help="maximum recommendations to return (default: 5)")
+    p_brief.add_argument("--days", type=int, default=30, help="event telemetry lookback window in days (default: 30)")
+    p_brief.add_argument("--assignee", help="filter recommendations by assignee login, 'me', 'unassigned', or 'all'")
+    p_brief.add_argument("--exclude-in-progress", action="store_true", help="exclude tasks already In Progress")
+    p_brief.add_argument("--include-claimed", action="store_true", help="include tasks currently claimed by other agents")
+    p_brief.add_argument("--agent-id", help="current agent identifier for claim ownership matching")
+    p_brief.add_argument("--mode", choices=PM_MODES, help="request a PM autonomy mode (strictly capped by trusted pm.maxMode)")
 
     p_status = sub.add_parser("status", help="portfolio health, delivery risks, and backlog hygiene", allow_abbrev=False)
     _add_common_flags(p_status)
@@ -1646,11 +2675,49 @@ def cmd_pm(cfg, args):
     p_next.add_argument("--limit", type=int, default=5, help="maximum recommendations to return (default: 5)")
     p_next.add_argument("--assignee", help="filter by assignee login, 'me', 'unassigned', or 'all'")
     p_next.add_argument("--exclude-in-progress", action="store_true", help="exclude tasks already In Progress")
+    p_next.add_argument("--include-claimed", action="store_true", help="include tasks currently claimed by other agents")
+    p_next.add_argument("--agent-id", help="current agent identifier for claim ownership matching")
 
     p_rec = sub.add_parser("reconcile", help="tiered drift audit and guarded safe-mechanical reconciliation", allow_abbrev=False)
     _add_common_flags(p_rec)
     p_rec.add_argument("--apply", action="store_true", help="execute allowlisted safe-mechanical actions only (board, worktree)")
     p_rec.add_argument("--only", help="comma-separated subset of safe-mechanical kinds: board,worktree")
+    p_rec.add_argument("--plan-digest", help="require live safe-mechanical planDigest to match a prior dry-run before applying")
+
+    p_claim = sub.add_parser("claim", help="claim an issue with a local TTL lease (+ optional GitHub sync)", allow_abbrev=False)
+    p_claim.add_argument("issue", help="GitHub issue number (e.g. 42 or #42)")
+    p_claim.add_argument("--agent-id", help="unique agent/worker identifier")
+    p_claim.add_argument("--ttl-minutes", type=int, help="lease duration in minutes (default: trusted pm.claimTtlMinutes)")
+    p_claim.add_argument("--sync-github", action="store_true", help="also assign @me and post read-back-verified pm:claim comment on GitHub")
+    p_claim.add_argument("--force", action="store_true", help="override existing claim or maxConcurrentTasks cap")
+    p_claim.add_argument("--json", dest="as_json", action="store_true")
+
+    p_hb = sub.add_parser("heartbeat", help="extend an active local issue claim lease", allow_abbrev=False)
+    p_hb.add_argument("issue", help="GitHub issue number")
+    p_hb.add_argument("--agent-id", help="owning agent identifier")
+    p_hb.add_argument("--ttl-minutes", type=int, help="new lease duration in minutes")
+    p_hb.add_argument("--json", dest="as_json", action="store_true")
+
+    p_rel = sub.add_parser("release", help="release a local issue claim lease", allow_abbrev=False)
+    p_rel.add_argument("issue", help="GitHub issue number")
+    p_rel.add_argument("--agent-id", help="owning agent identifier")
+    p_rel.add_argument("--force", action="store_true", help="release even if owned by another agent/worktree")
+    p_rel.add_argument("--json", dest="as_json", action="store_true")
+
+    p_claims = sub.add_parser("claims", help="list active local PM claims and active autopilot issue bindings", allow_abbrev=False)
+    p_claims.add_argument("--include-expired", action="store_true", help="include expired local claim files")
+    p_claims.add_argument("--json", dest="as_json", action="store_true")
+
+    p_cycle = sub.add_parser("cycle", help="deterministic tiered autonomy cycle controller", allow_abbrev=False)
+    _add_common_flags(p_cycle)
+    p_cycle.add_argument("--mode", choices=PM_MODES, help="request PM autonomy mode (strictly capped by trusted pm.maxMode)")
+    p_cycle.add_argument("--agent-id", help="agent/worker identifier for claim ownership and claiming")
+    p_cycle.add_argument("--limit", type=int, default=5, help="maximum candidates to evaluate (default: 5)")
+    p_cycle.add_argument("--days", type=int, default=30, help="event telemetry lookback window in days (default: 30)")
+    p_cycle.add_argument("--assignee", help="filter candidates by assignee")
+    p_cycle.add_argument("--apply-reconcile", action="store_true", help="apply safe-mechanical reconcile when allowed by effective mode & trusted pm.autoReconcile")
+    p_cycle.add_argument("--claim", dest="claim_selected", action="store_true", help="atomically claim selected work order(s) when action == dispatch")
+    p_cycle.add_argument("--sync-github", action="store_true", help="pair --claim with read-back-verified GitHub claim sync")
 
     try:
         ns = parser.parse_args(args)
@@ -1666,6 +2733,99 @@ def cmd_pm(cfg, args):
         return 1
 
     try:
+        if ns.subcmd == "brief":
+            if ns.limit < 1 or ns.days < 1:
+                raise ValueError("--limit and --days must be >= 1")
+            payload = build_pm_brief(
+                cfg,
+                limit=ns.limit,
+                days=ns.days,
+                assignee=ns.assignee,
+                include_in_progress=not ns.exclude_in_progress,
+                include_claimed=ns.include_claimed,
+                agent_id=ns.agent_id,
+                offline=ns.offline,
+                project_override=ns.project,
+                requested_mode=ns.mode,
+            )
+            if ns.as_json:
+                json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+                print()
+            else:
+                _print_brief_text(payload)
+            return 0
+
+        if ns.subcmd == "claims":
+            payload = list_pm_claims(cfg, include_expired=ns.include_expired)
+            if ns.as_json:
+                json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+                print()
+            else:
+                _print_claims_text(payload)
+            return 0
+
+        if ns.subcmd == "claim":
+            issue_num = parse_positive_int(ns.issue, "issue")
+            payload = claim_issue(
+                cfg,
+                issue_num,
+                agent_id=ns.agent_id,
+                ttl_minutes=ns.ttl_minutes,
+                sync_github=ns.sync_github,
+                force=ns.force,
+            )
+            if ns.as_json:
+                json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+                print()
+            else:
+                cl = payload["claim"]
+                rem = " + GitHub verified" if cl.get("remoteSynced") else ""
+                print(f"Claimed #{cl['issue']} as '{cl['agentId']}' until {cl['expiresAt']}{rem}")
+            return 0
+
+        if ns.subcmd == "heartbeat":
+            issue_num = parse_positive_int(ns.issue, "issue")
+            cl = heartbeat_issue_claim(cfg, issue_num, agent_id=ns.agent_id, ttl_minutes=ns.ttl_minutes)
+            if ns.as_json:
+                json.dump({"claim": cl}, sys.stdout, indent=2, ensure_ascii=False)
+                print()
+            else:
+                print(f"Heartbeat #{cl['issue']} ('{cl['agentId']}') extended until {cl['expiresAt']}")
+            return 0
+
+        if ns.subcmd == "release":
+            issue_num = parse_positive_int(ns.issue, "issue")
+            cl = release_issue_claim(cfg, issue_num, agent_id=ns.agent_id, force=ns.force)
+            if ns.as_json:
+                json.dump({"released": cl}, sys.stdout, indent=2, ensure_ascii=False)
+                print()
+            else:
+                print(f"Released claim on #{cl['issue']} (was '{cl['agentId']}')")
+            return 0
+
+        if ns.subcmd == "cycle":
+            if ns.limit < 1 or ns.days < 1:
+                raise ValueError("--limit and --days must be >= 1")
+            payload = run_pm_cycle(
+                cfg,
+                requested_mode=ns.mode,
+                agent_id=ns.agent_id,
+                limit=ns.limit,
+                days=ns.days,
+                assignee=ns.assignee,
+                apply_reconcile=ns.apply_reconcile,
+                claim_selected=ns.claim_selected,
+                sync_github=ns.sync_github,
+                offline=ns.offline,
+                project_override=ns.project,
+            )
+            if ns.as_json:
+                json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+                print()
+            else:
+                _print_cycle_text(payload)
+            return 0
+
         if ns.subcmd == "status":
             if ns.days < 1:
                 raise ValueError("--days must be >= 1")
@@ -1713,6 +2873,8 @@ def cmd_pm(cfg, args):
                 limit=ns.limit,
                 assignee=ns.assignee,
                 include_in_progress=not ns.exclude_in_progress,
+                include_claimed=ns.include_claimed,
+                agent_id=ns.agent_id,
                 offline=ns.offline,
             )
             if ns.as_json:
@@ -1737,6 +2899,18 @@ def cmd_pm(cfg, args):
             plan = build_reconcile_plan(cfg, state, graph, trace)
             apply_res = None
             if ns.apply:
+                if ns.plan_digest and plan.get("planDigest") != ns.plan_digest.strip().lower():
+                    msg = (
+                        f"reconcile plan drifted since dry-run "
+                        f"(expected planDigest={ns.plan_digest.strip().lower()}, live={plan.get('planDigest')}); "
+                        "re-run `qstack pm reconcile` to inspect the updated plan"
+                    )
+                    if ns.as_json:
+                        json.dump({"ok": False, "error": msg, "plan": plan, "applied": None}, sys.stdout, indent=2, ensure_ascii=False)
+                        print()
+                    else:
+                        print(f"qstack: {msg}", file=sys.stderr)
+                    return 1
                 apply_res = apply_reconcile_plan(cfg, state, plan, only=only_kinds, project_override=ns.project)
             out = {"plan": plan, "applied": apply_res}
             if ns.as_json:

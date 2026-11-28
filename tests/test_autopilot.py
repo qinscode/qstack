@@ -925,6 +925,112 @@ class AutopilotTest(unittest.TestCase):
         self.assertEqual(doc_bad.returncode, 1)
         self.assertIn("FAIL  merge.verifyCommands.test", doc_bad.stdout)
 
+    def test_v0121_security_hardening_legacy_patch_id_predicate_snapshot_squash_merge_and_corrupt_sweep(self):
+        bare = os.path.join(self.tmp.name, "v0121-origin.git")
+        git_run(self.tmp.name, "init", "--bare", "-q", "-b", "main", bare)
+        git_run(self.repo, "remote", "set-url", "origin", bare)
+        self.write_text("app.py", "def f():\n    return 1\n")
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "merge": {"method": "squash", "requireEvidence": ["review"], "carryReviewOnPatchId": True},
+            "worktree": {"dir": ".worktree", "linked": [], "copied": [], "regenerable": ["node_modules"]},
+        })
+        git_run(self.repo, "add", "app.py", ".claude/qstack.json")
+        git_run(self.repo, "commit", "-q", "-m", "chore: baseline")
+        git_run(self.repo, "push", "-q", "-u", "origin", "main")
+
+        # 1. Legacy patch-id record missing `mergeBase` fails closed (rejected instead of bypassing overlap checks)!
+        git_run(self.repo, "checkout", "-q", "-b", "feat/legacy-pid")
+        self.write_text("app.py", "def f():\n    return 2\n")
+        git_run(self.repo, "add", "app.py")
+        git_run(self.repo, "commit", "-q", "-m", "feat: return 2")
+        rec = json.loads(run(["evidence", "record", "--kind", "review", "--summary", "old", "--json"], self.repo, self.home).stdout)["entry"]
+        ev_path = os.path.join(self.repo, ".git", "qstack", "evidence.jsonl")
+        # Rewrite evidence entry without `mergeBase` and rebase onto a new main commit.
+        legacy = dict(rec)
+        legacy.pop("mergeBase", None)
+        with open(ev_path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(legacy) + "\n")
+        git_run(self.repo, "checkout", "-q", "main")
+        self.write_text("other.txt", "bump\n")
+        git_run(self.repo, "add", "other.txt")
+        git_run(self.repo, "commit", "-q", "-m", "chore: other")
+        git_run(self.repo, "push", "-q", "origin", "main")
+        git_run(self.repo, "checkout", "-q", "feat/legacy-pid")
+        git_run(self.repo, "rebase", "-q", "origin/main")
+        chk_legacy = run(["evidence", "check", "--require", "review", "--json"], self.repo, self.home)
+        self.assertEqual(chk_legacy.returncode, 1)
+        self.assertIn("missing mergeBase metadata", json.loads(chk_legacy.stdout)["patchIdRejected"]["review"])
+        git_run(self.repo, "checkout", "-q", "main")
+
+        # 2. Cross-worktree per-issue dedup in `autopilot start` & predicateCmd pre/post snapshot binding!
+        wt1 = os.path.join(self.repo, ".worktree", "55-first")
+        wt2 = os.path.join(self.repo, ".worktree", "55-second")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "55-first", wt1, "origin/main")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "55-second", wt2, "origin/main")
+
+        dirty_pred = f'{sys.executable} -c "open(\'mutated.tmp\', \'w\').write(\'dirty\')"'
+        s1 = json.loads(run([
+            "autopilot", "start", "--goal", "Fix #55", "--predicate", "clean",
+            "--predicate-cmd", dirty_pred, "--issue", "55", "--json",
+        ], wt1, self.home).stdout)
+        # Second worktree targeting the same issue #55 must be refused without --force!
+        dup = run(["autopilot", "start", "--goal", "Dup #55", "--predicate", "clean", "--issue", "55"], wt2, self.home)
+        self.assertEqual(dup.returncode, 1)
+        self.assertIn("issue #55 already has active autopilot run", dup.stderr)
+
+        # Predicate command mutating the tree during tick MUST fail closed (`treeMutated: True`)!
+        t_mut = run([
+            "autopilot", "tick", "--summary", "check", "--outcome", "verified",
+            "--evidence", "x", "--predicate-met", "--json",
+        ], wt1, self.home)
+        self.assertEqual(t_mut.returncode, 1)
+        tm_data = json.loads(t_mut.stdout)
+        self.assertTrue(tm_data["predicateCmdCheck"]["treeMutated"])
+        self.assertFalse(tm_data["predicateCmdCheck"]["passed"])
+        os.unlink(os.path.join(wt1, "mutated.tmp"))
+        # Finish also rejects a mutating predicateCmd!
+        f_mut = run(["autopilot", "finish", "--outcome", "completed", "--summary", "done", "--json"], wt1, self.home)
+        self.assertEqual(f_mut.returncode, 1)
+        self.assertTrue(json.loads(f_mut.stdout)["predicateCmdCheck"]["treeMutated"])
+        os.unlink(os.path.join(wt1, "mutated.tmp"))
+        self.assertEqual(run(["autopilot", "finish", "--outcome", "aborted", "--summary", "abort"], wt1, self.home).returncode, 0)
+
+        # 3. Squash-merged branch after worktree removal succeeds in `finish --outcome completed`,
+        #    while a later failed tick (regression) prevents reusing an earlier passing tick!
+        wt_sq = os.path.join(self.repo, ".worktree", "77-squash")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "77-squash", wt_sq, "origin/main")
+        clean_pred = f'{sys.executable} -c "import os, sys; sys.exit(0 if os.path.exists(\'sq.txt\') else 1)"'
+        sq_run = json.loads(run([
+            "autopilot", "start", "--goal", "Squash feature", "--predicate", "sq.txt",
+            "--predicate-cmd", clean_pred, "--issue", "77", "--json",
+        ], wt_sq, self.home).stdout)["run"]
+        self.write_text("sq.txt", "v1\n", base=wt_sq)
+        git_run(wt_sq, "add", "sq.txt")
+        git_run(wt_sq, "commit", "-q", "-m", "feat: add sq.txt")
+        self.assertEqual(run([
+            "autopilot", "tick", "--summary", "pass", "--outcome", "verified", "--evidence", "sq", "--predicate-met",
+        ], wt_sq, self.home).returncode, 0)
+        # Squash-merge 77-squash into main and delete worktree!
+        git_run(self.repo, "merge", "--squash", "77-squash")
+        git_run(self.repo, "commit", "-q", "-m", "feat: squash #77")
+        git_run(self.repo, "push", "-q", "origin", "main")
+        git_run(self.repo, "worktree", "remove", wt_sq)
+        fin_sq = run(["autopilot", "finish", "--run", sq_run["id"], "--outcome", "completed", "--summary", "squashed", "--json"], self.repo, self.home)
+        self.assertEqual(fin_sq.returncode, 0, fin_sq.stdout + fin_sq.stderr)
+        self.assertIn("squash/rebase patch-id", json.loads(fin_sq.stdout)["predicateCmdCheck"]["mergedInto"])
+
+        # 4. Corrupt autopilot manifest makes `worktree sweep` fail closed (wt2 protected as KEEP)!
+        corrupt_path = os.path.join(self.repo, ".git", "qstack", "autopilot", "runs", "corrupt.json")
+        with open(corrupt_path, "w", encoding="utf-8") as fh:
+            fh.write("{not valid json")
+        sw = json.loads(run(["worktree", "sweep", "--json"], self.repo, self.home).stdout)
+        ent2 = next(e for e in sw["worktrees"] if os.path.realpath(e["path"]) == os.path.realpath(wt2))
+        self.assertEqual(ent2["status"], "KEEP")
+        self.assertTrue(any("fail-closed" in r for r in ent2["reasons"]))
+        os.unlink(corrupt_path)
+
 
 if __name__ == "__main__":
     unittest.main()
