@@ -16,7 +16,7 @@
 - `docs/sdd-guide.md` — Manual 7-stage SDD workflow guide (`qstack:sdd`, `write-spec`, `write-plan`, `execute-plan`) and Manual → Guided → Autonomous progression.
 - `hooks/hooks.json` — Claude Code `SessionStart` hook (`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" session-context`).
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` — Plugin and marketplace manifests for Claude Code and Codex.
-- `evals/` — Zero-dependency A/B benchmarking and evaluation framework (`cli.py`, `runner.py`, `sandbox.py`, `adapters.py`, `graders.py`, `extra_graders.py`, `extra_mock.py`, `schema.py`, `stats.py`, `report.py`, `compare.py`, `suites/`, `README.md`, `LESSONS.md`).
+- `evals/` — Zero-dependency A/B benchmarking and evaluation framework (`cli.py`, `runner.py`, `sandbox.py`, `adapters.py`, `graders.py`, `extra_graders.py`, `extra_mock.py`, `deliverable_mock.py`, `runtime_probe.py`, `harvest.py`, `tbench_bridge.py`, `schema.py`, `stats.py`, `report.py`, `compare.py`, `probes/`, `suites/`, `README.md`, `LESSONS.md`).
 - `tests/` — Standard-library `unittest` suite (`fake_gh.py` + `test_*.py`).
 - `examples/dust-iq/` — Reference real-world monorepo `.claude/qstack.json` and `qstack.local.json`.
 
@@ -32,7 +32,7 @@
      2. `<checkout>/.claude/qstack.json` (team config; falls back to `mainCheckout` in worktrees)
      3. `~/.claude/qstack.json` (personal global; overridable via `QSTACK_USER_FILE`)
      4. `<mainCheckout>/.claude/qstack.local.json` (personal per-repo)
-   - Personal layers (3 & 4) may only set `autonomy`, `reviewers`, and `pace`. Team guardrails (e.g., `merge.agentMerge: "never"`, `merge.holdPaths`, `merge.highRiskPaths`) must never be weakened by personal config.
+   - Personal layers (3 & 4) may only set `autonomy`, `reviewers`, and `pace`. Team guardrails (e.g., `merge.agentMerge: "never"`, `merge.holdPaths`, `merge.highRiskPaths`, `pm.maxMode`) must never be weakened by personal config.
    - `null` means capability absent—skip cleanly instead of guessing. Unknown keys must emit stderr warnings.
 
 3. **Deterministic CLI over prose**
@@ -55,7 +55,7 @@
   - Must have `disable-model-invocation: true` in `SKILL.md` AND `allow_implicit_invocation: false` in `agents/openai.yaml`: `autopilot`, `project-manager`, `write-spec`, `write-plan`, `execute-plan`, `triage`, `wayfinder`, `handoff`, `reframe`.
   - Must also have `allow_implicit_invocation: false` in `agents/openai.yaml`: `sdd`, `flow`, `arena`, `swarm`.
 - `${CLAUDE_PLUGIN_ROOT}` is expanded by Claude Code in skill bodies and hook commands, **not** in prompts sent to subagents or external reviewer CLIs—always pass resolved absolute paths.
-- Keep versions synchronized across `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `README.md` (`**Status:**` and release history), as enforced by `test_plugin_version_matches_readme`.
+- Keep versions synchronized across `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `plugins/qstack-dashboard/.claude-plugin/plugin.json`, `plugins/qstack-dashboard/.codex-plugin/plugin.json`, `package.json`, and `README.md` (`**Status:**` and release history), as enforced by `test_plugin_version_matches_readme`.
 
 ## Benchmarking & Evals (`evals/`)
 
@@ -108,4 +108,4 @@ Test modules (for targeted debugging when needed):
 - `tests/test_v091.py` — auto cross-vendor reviewers, priority resolution, and `reviewers setup`.
 - `tests/test_v092.py` — upstream skill check/diff/three-way sync and multi-runtime `qstack upgrade`.
 - `tests/test_installer.py` — `lib/tui` widgets/width/color degradation, `qstack install` interactive/flag/dry-run/JSON flows, `qstack init` interactive & `--smart`, `reviewers setup` TUI, and `install.sh` bootstrap checks.
-- `tests/test_pm.py` — core `lib/project.py` extraction, `qstack pm` (`status`, `graph`, `trace`, `next`, `reconcile` dry-run & guarded `safe-mechanical` `--apply`), `pm.*` config/doctor checks.
+- `tests/test_pm.py` — core `lib/project.py` extraction, `qstack pm` (`brief`, `status`, `graph`, `trace`, `next`, `reconcile` dry-run & `--plan-digest` guarded `safe-mechanical` `--apply`, `claim`/`heartbeat`/`release`/`claims`, `cycle`), tiered `pm.maxMode`/`autonomy.pmMode` clamping, and `pm.*` config/doctor checks.

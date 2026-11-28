@@ -3,7 +3,9 @@
 How far the agent goes without asking is a personal choice, so it lives in the personal sections of
 the configuration (`~/.claude/qstack.json` for every project, `<main checkout>/.claude/qstack.local.json`
 for one). The team file may set defaults, and caps what a personal file can turn on
-(`merge.agentMerge: "never"` forces `mergeOnGreen` off). Every switch defaults to `false`.
+(`merge.agentMerge: "never"` forces `mergeOnGreen` and `unattendedMerge` off; `pm.maxMode` clamps
+`autonomy.pmMode`). Every boolean switch defaults to `false`, and `autonomy.pmMode` defaults to
+`"assisted"`.
 
 A switch that is off never removes the step: the agent does the work up to the outward or
 irreversible part, shows what it would do, and waits for the developer.
@@ -99,3 +101,23 @@ Applies ONLY to explicit `qstack:autopilot` runs (invoked via `qstack merge-watc
   5. every trusted `merge.requireEvidence` kind has a clean (`dirty: false`) `pass` entry for the PR's pinned `headRefOid` (with clean `review` evidence optionally carried across a clean rebase via `git patch-id --stable` when trusted `merge.carryReviewOnPatchId` is `true`).
 
 Prose instructions in chat ("going to bed", "keep going") never relax a team guardrail (`merge.agentMerge`, `holdPaths`, `highRiskPaths`, `requireEvidence`) or override `autonomy.unattendedMerge: false`.
+
+## `autonomy.pmMode`
+
+Applies ONLY to explicit `qstack:project-manager` / `qstack pm cycle` runs. Effective PM autonomy
+is `min(autonomy.pmMode, trusted pm.maxMode)` read from `origin/<defaultBranch>:.claude/qstack.json`:
+
+- **`advisory`:** read-only portfolio analysis and recommendations; zero mutations, zero dispatch.
+- **`assisted` (default):** present portfolio brief & ranked next-work recommendations, then wait
+  for the developer's explicit confirmation before running `qstack pm reconcile --apply` or
+  dispatching implementation.
+- **`supervised`:** may auto-apply `safe-mechanical` reconciliation (only when trusted
+  `pm.autoReconcile: true`) and claim/dispatch eligible tasks within trusted capacity and budget
+  caps (`maxConcurrentTasks`, `maxTasksPerRun`, `budgetMinutes`), pausing whenever any configured
+  `pm.requireApprovalFor` escalation trigger fires.
+- **`autonomous`:** runs bounded dispatch cycles within trusted capacity/budget caps while still
+  obeying `merge.agentMerge`, `merge.holdPaths`, `merge.highRiskPaths`, `merge.requireEvidence`,
+  `autonomy.unattendedMerge`, and hard escalations.
+
+A personal `autonomy.pmMode` higher than trusted `pm.maxMode` is clamped down with a warning, and
+chat instructions never override `pm.maxMode` or `pm.requireApprovalFor`.

@@ -185,7 +185,7 @@
 
 **推荐工程分工策略**：
 
-- **高交互开发、需求梳理与复杂设计（`grilling`、`to-spec`、Medium/Large 交互式排障）**：优先选用 **Claude Opus 5.5 (High)**，充分利用其 `16s` 级 P50 响应速度与克制的工具路径，同时依赖 `qstack` 的 **Deterministic CLI first** 规则与 Hook 强制补齐 `hold-check` / `merge-watch` / `evidence` 留痕。
+- **高交互开发、需求梳理与复杂设计（`grilling`、`write-spec`、Medium/Large 交互式排障）**：优先选用 **Claude Opus 5.5 (High)**，充分利用其 `16s` 级 P50 响应速度与克制的工具路径，同时依赖 `qstack` 的 **Deterministic CLI first** 规则与 Hook 强制补齐 `hold-check` / `merge-watch` / `evidence` 留痕。
 - **后台自动化流水线、收尾合入巡检与大规模批量任务（`merge-watch`、`swarm`、多 PR 批处理、全量回归评测）**：优先选用 **Gemini 4 Neon (XHigh)**，兼具 `$0.156`/PR 的低成本、极低 Small 档税率与最高机械 CLI 合规率。
 - **跨模型独立评审（`peer-review-code` / `arena`）**：将二者配对使用（例如 Opus 负责主实现、Gemini 或 Codex 负责独立交叉审稿），以不同模型谱系打破单一模型的盲点。
 

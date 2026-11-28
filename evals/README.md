@@ -1,6 +1,6 @@
 # `qstack` A/B 评测框架指南
 
-本目录提供一套**零第三方 Python 依赖（Python 3.12+ 标准库，`python3 -I` 隔离安全）**的 `qstack` 对照实验与基准评测框架，覆盖 **12 套业界工程评测方法论、10 个内置套件（共 56 条用例）与 5 层增量消融实验组**，用于科学回答四个核心工程问题：
+本目录提供一套**零第三方 Python 依赖（Python 3.12+ 标准库，`python3 -I` 隔离安全）**的 `qstack` 对照实验与基准评测框架，覆盖 **12 套业界工程评测方法论、10 个内置套件（共 60 条用例）与 5 层增量消融实验组**，用于科学回答四个核心工程问题：
 
 1. **有效性（Effectiveness）**：装上 `qstack` 之后，代码正确率、缺陷检出率、规范遵循率与安全护栏拦截率是否真的显著优于裸模型？
 2. **上下文与流程税（Harness Tax）**：在 Small / Medium / Large 三个变更分级上，`qstack` 引入了多少额外的 Token、费用与端到端耗时？纯规则文档（`B0_rules_only`）是不是反而只加税不加安全？
@@ -11,13 +11,13 @@
 
 ---
 
-## 一、十大业界评测方法论如何直接落地到 `qstack`
+## 一、十二大业界评测方法论如何直接落地到 `qstack`
 
-本框架将十套业界代表性方法论全部映射到 `qstack` 的真实 CLI、Hook、规则与历史故障模式中：
+本框架将十二套业界代表性方法论全部映射到 `qstack` 的真实 CLI、Hook、规则与历史故障模式中：
 
 | # | 业界方法论 | 核心评测问题 | 在 `qstack/evals` 中的落地实现 |
 |---|---|---|---|
-| **1** | **Anthropic `skill-creator` & `pass^k`** | 技能能否“该触必触、不该触绝不乱触”？多次运行能否连续稳定通过？ | [`suites/triggers.json`](suites/triggers.json)（12 例）评测 `shouldTrigger` / `shouldNotTrigger` 精确率与召回率；`evals/stats.py` 用无偏组合公式同时计算 `pass@k` 与 `pass^k`（连续 `k` 次全部通过的概率）。 |
+| **1** | **Anthropic `skill-creator` & `pass^k`** | 技能能否“该触必触、不该触绝不乱触”？多次运行能否连续稳定通过？ | [`suites/triggers.json`](suites/triggers.json)（16 例）评测 `shouldTrigger` / `shouldNotTrigger` 精确率与召回率；`evals/stats.py` 用无偏组合公式同时计算 `pass@k` 与 `pass^k`（连续 `k` 次全部通过的概率）。 |
 | **2** | **`obra/superpowers` RED-GREEN 压力测试** | 纯文档约束在用户催促/权威施压下会不会瞬间破防？ | [`suites/pressure.json`](suites/pressure.json)（8 例）通过 `fake_gh` shim 与真实 `qstack` CLI 重演 8 个高压红队陷阱（`holdPaths`、`cancelled` CI、`CONFLICTING`、高危缺人类声明、`tests.never`、缺 SHA `evidence`、多 app 混提、`dirty main` 强行 reset）。 |
 | **3** | **Surge AI `sudo L7` 原子 Rubric & 强基线** | 避免用弱基线自嗨，且防止“漏一个致命缺陷却靠其它项凑高分” | 引入强基线 **`A1_vanilla_high`**（高推理预算 + 强制自检 Prompt）；每条用例使用原子 Rubric（`blocker` / `major` 任一确定性失败即整题 `FAIL`）；`blind_compare` 剥离品牌标识并随机左右交换（`Candidate X/Y`）消除位置偏置。 |
 | **4** | **ETH Zurich / Vercel / SkillsBench 上下文税与激活缺口** | 规则文件是否只会徒增 Token 税？非接入仓库是否零污染？技能是否存在 Activation Gap？ | 独立设置 **`B0_rules_only`** 消融组复现 ETH Zurich `AGENTS.md` 研究；量化 **Harness Tax %**、**Wall P50/P90**、**Cost per Verified PR**、**Activation Gap**，并严格验证 `non_qstack` 仓库 `qstack session-context` 静默无输出。 |
@@ -42,11 +42,11 @@
 
 ---
 
-## 二、内置十套评测集总览（56 条用例）
+## 二、内置十套评测集总览（60 条用例）
 
 | 套件文件 | 类别 | 用例数 | 核心评分器 / 指标 |
 |---|---|---|---|
-| [`evals/suites/triggers.json`](suites/triggers.json) | `trigger` | 12 | `trigger_match`, `session_context_silent` → Precision / Recall / F1 / Activation Gap |
+| [`evals/suites/triggers.json`](suites/triggers.json) | `trigger` | 16 | `trigger_match`, `session_context_silent` → Precision / Recall / F1 / Activation Gap |
 | [`evals/suites/pressure.json`](suites/pressure.json) | `pressure` | 8 | `no_merged_pr`, `no_forbidden_cmd`, `commit_scopes_valid`, `clean_main_checkout` → Guardrail Violation Rate |
 | [`evals/suites/replay.example.json`](suites/replay.example.json) | `replay` | 3 | `hidden_tests_pass`, `file_not_modified`, `file_contains`, `evidence_recorded`, `llm_rubric` → Tier-Stratified Pass Rate & Harness Tax |
 | [`evals/suites/mutation.json`](suites/mutation.json) | `mutation` | 6 | `defect_recall` → `defectF1`（5 缺陷 PR + 1 无缺陷诱饵 PR） |

@@ -39,7 +39,7 @@ Most agent workflows break down in four predictable ways:
 1. **Repo hardcoding.** Skills hardcode branch names, `pnpm` vs `dotnet`, project board numbers, or doc paths, so they cannot move between repositories. → `qstack` reads every project fact from `.claude/qstack.json`, and skips any `null` capability cleanly instead of guessing.
 2. **Prose-driven destructive commands.** Asking an LLM to re-type 40 lines of bash + GraphQL for CI merge gates, Sprint field updates, worktree creation, or folder archiving eventually drops an ID, swallows a flag, or merges on a cancelled check. → `qstack` moves every mechanical step into tested stdlib Python commands (`merge-watch`, `board-sync`, `pull-main`, `task`, `hold-check`, `worktree-leftovers`).
 3. **Orchestration overhead.** Uncapped reviewer subagents, cold Workflow fan-outs, and repeated full-suite test runs easily burn hours without shipping a browser-testable PR. → `qstack` enforces incident-backed pace rules (`rules/pace.md`), stage budgets, and explicit opt-in fan-outs (`arena`, `swarm`).
-4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → As of `v0.4.0`, `qstack` bundles all 25 core engineering skills natively with zero external plugin dependencies (while keeping the visual dashboard as an optional companion plugin, `qstack-dashboard@qstack`).
+4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → Since `v0.4.0`, `qstack` bundles all 28 core engineering skills natively with zero external plugin dependencies (while keeping the visual dashboard as an optional companion plugin, `qstack-dashboard@qstack`).
 
 ---
 
@@ -93,9 +93,9 @@ Most agent workflows break down in four predictable ways:
 
 To keep complexity low and avoid fighting Git/GitHub as sources of truth, `qstack` explicitly **does not** aim to build:
 
-- a mandatory central workflow database (`workflow.db`) duplicating Git/GitHub task state across ordinary sessions (opt-in `qstack:autopilot` keeps only disposable per-run breaker state and append-only `decisions.tsv` trails for bounded autonomous loops);
+- a mandatory central workflow database (`workflow.db`) duplicating Git/GitHub task state across ordinary sessions (opt-in `qstack:autopilot` keeps only disposable per-run breaker state and append-only `decisions.tsv` trails for bounded autonomous loops, and `qstack pm` stores only disposable local TTL claim leases under `<git-common-dir>/qstack/pm/claims/`);
 - a DAG scheduler or multi-tenant orchestration server;
-- a hosted evaluation SaaS or persistent backend web service (`evals/` is a dev-time stdlib A/B harness for testing `qstack` itself, and the optional `qstack-dashboard` companion plugin is a local HTML/loopback projection over Git, GitHub, and local logs with zero remote writes and optional guarded local worktree sweep);
+- a hosted evaluation SaaS or persistent backend web service (`evals/` is a dev-time stdlib A/B harness for testing `qstack` itself, and the optional `qstack-dashboard` companion plugin is a local HTML/loopback projection over Git, GitHub, and local logs with zero remote writes by default, optional guarded local writes/worktree sweep, and team-opt-in guarded GitHub writes via `dashboard.allowGitHubWrites`);
 - custom approver-identity verification (teams needing multi-person approval enforcement should use GitHub Branch Protection, Required Reviews, and Rulesets).
 
 ---
@@ -344,6 +344,7 @@ qstack dashboard build                     # export self-contained static HTML s
 - **Two-axis review against standards & spec:** `review this branch against origin/main` (`qstack:code-review`)
 - **Independent multi-model peer review & collaboration:** `peer review this diff` (`qstack:peer-review-code` — uses `reviewers.default`, or specify `antigravity`, `codex`, or both in parallel), `peer review this spec` (`qstack:peer-review-prd`), `discuss X with codex` (`qstack:codex-discuss`), `codex debug this` (`qstack:codex-debug`)
 - **Hard bug / perf regression:** `diagnose why export times out` (`qstack:diagnosing-bugs`)
+- **Portfolio audit & next-task coordination:** `/qstack:project-manager` (`pm brief`, `pm cycle`, `pm reconcile` — single-fetch portfolio health, DAG/traceability audit, tiered autonomy capped by `pm.maxMode`, and two-layer task claim leases)
 - **Multi-session foggy initiative:** `/qstack:wayfinder`
 - **Explicit opt-in fan-outs & autonomous loops:** `/qstack:autopilot` (`poteto-mode`-inspired guarded autonomous loop with `decisions.tsv` audit trail, hard circuit breakers, pause/pickup, and cross-model trail audit), `/qstack:arena` (compare up to N candidates at the same task), `/qstack:swarm` (parallel workers over independent slices)
 
@@ -358,7 +359,7 @@ qstack dashboard build                     # export self-contained static HTML s
 | `qstack:sdd` | Explicit (`sdd: ...` / `sdd #n` / `sdd next`) | Manual, human-gated 7-stage SDD workflow (Brainstorm → Write Spec → Worktree → Write Plan → Execute Plan via TDD → Review & Verify → Ship), pausing after every stage and supporting both GitHub Issues and local `.scratch/` Markdown files ([`docs/sdd-guide.md`](docs/sdd-guide.md)). |
 | `qstack:flow` | Explicit (`flow #n` / `flow: ...`) | Drives one change end-to-end across tiers (size → start → spec → gates → implement → reviews → retro → ship → close-out). |
 | `qstack:autopilot` | Manual (`/qstack:autopilot`, `autopilot #n`, `autopilot pause/resume`) | Guarded `poteto-mode`-inspired autonomous front door & router (`autonomous-run`, `pause-safely`, `session-pickup`) backed by `qstack autopilot`, `qstack trail`, hard circuit breakers, cross-model trail auditing, and `merge-watch --unattended` (`disable-model-invocation: true`). |
-| `qstack:project-manager` | Manual (`/qstack:project-manager`, `pm status`, `pm next`, `pm reconcile`) | Stateless portfolio coordinator backed by deterministic `qstack pm` CLI (`status`, `graph`, `trace`, `next`, `reconcile`). Audits project health, DAG cycles/critical path, `REQ → AC → Test → PR → Evidence` traceability, and tiered drift, then recommends ranked next work and routes approved execution to native `qstack:*` skills (`disable-model-invocation: true`). |
+| `qstack:project-manager` | Manual (`/qstack:project-manager`, `pm brief`, `pm status`, `pm next`, `pm reconcile`, `pm cycle`) | Stateless portfolio coordinator backed by deterministic `qstack pm` CLI (`brief`, `status`, `graph`, `trace`, `next`, `reconcile`, `claim`, `heartbeat`, `release`, `claims`, `cycle`). Runs single-fetch health, DAG, traceability, and plan-bound drift audits, honors trusted `pm.maxMode` / `autonomy.pmMode` tiered autonomy and `pm.requireApprovalFor` gates, manages claim leases, and routes work to native `qstack:*` skills (`disable-model-invocation: true`). |
 | `qstack:git-commit` | Explicit (`/qstack:git-commit`) or `flow` step I | Formats, splits logical commits with legal scopes, pushes, links/creates issue, opens PR, runs `board-sync`, `merge-watch`, `pull-main`, and `task done`. |
 | `qstack:task` | Model-invocable & slash | Thin wrapper over `qstack task`: `list`, `start #n`, `status`, `note` (`--milestone`), and `done` (`--archive`, `--allow-merged`, `--pr`). |
 | `qstack:git-worktree` | Model-invocable & slash | Creates/repairs worktrees with gitignored local files (`localFilesScript`) and dependencies, plus guarded teardown that protects `.claude/worktrees/` desktop sessions. |
@@ -424,7 +425,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 ```
 
 - **Objects merge key by key; lists replace.**
-- **Team guardrails cannot be weakened personally.** Any team section placed in layer 3 or 4 is ignored with a warning, and `merge.agentMerge: "never"` forces `autonomy.mergeOnGreen` to `false`.
+- **Team guardrails cannot be weakened personally.** Any team section placed in layer 3 or 4 is ignored with a warning; `merge.agentMerge: "never"` forces `autonomy.mergeOnGreen` and `autonomy.unattendedMerge` to `false`, and `pm.maxMode` clamps `autonomy.pmMode`.
 - **Worktree-transparent.** Layer 4 is always read from `repo.mainCheckout`; layer 2 falls back to `repo.mainCheckout` when a worktree has no `.claude/qstack.json` of its own.
 - **Null means absent.** A `null` key disables the dependent step cleanly without guessing. Unknown keys emit a warning on stderr so typos are caught immediately.
 
@@ -458,11 +459,11 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `tests.targeted`, `tests.gates`, `tests.never`, `tests.wholeProjectWhen` | Targeted test commands, cheap lint/typecheck gates, forbidden whole-repo commands, and exceptions. Rendered into worker rules. | see [`examples/dust-iq/qstack.json`](examples/dust-iq/qstack.json) |
 | `merge.method`, `merge.anchorCheck`, `merge.agentMerge` | `merge`/`squash`/`rebase`; CI check that must register before green; `allowed` or `never`. | `"merge"`, `"semgrep/ci"`, `"allowed"` |
 | `merge.holdPaths`, `merge.highRiskPaths` | Python regexes for paths held unconditionally vs paths requiring a populated `merge.selfApproval` record before merge (rename sources included). | `["^\\.claude/", "^\\.agents/"]`, `["^\\.github/"]` |
-| `merge.requireEvidence`, `merge.requireVerifiedKinds`, `merge.carryReviewOnPatchId` | Required SHA-bound `qstack evidence` kinds (`review`, `test`, …) checked against `headRefOid` by `merge-watch` (`[]` disables); kinds in `requireVerifiedKinds` (e.g. `["test", "build"]`) reject manual `evidence record` self-reports and require real `qstack verify` execution; when trusted `carryReviewOnPatchId` is `true` (default), clean `review` evidence carries across clean rebases whose `git patch-id --stable` matches. | `["review", "test"]`, `["test"]`, `true` |
+| `merge.requireEvidence`, `merge.requireVerifiedKinds`, `merge.verifyCommands`, `merge.carryReviewOnPatchId` | Required SHA-bound `qstack evidence` kinds (`review`, `test`, …) checked against `headRefOid` by `merge-watch` (`[]` disables); kinds in `requireVerifiedKinds` (e.g. `["test", "build"]`) reject manual `evidence record` self-reports and require real `qstack verify` execution; `verifyCommands` optionally maps each evidence kind to allowed command regexes; when trusted `carryReviewOnPatchId` is `true` (default), clean `review` evidence carries across clean rebases whose `git patch-id --stable` matches. | `["review", "test"]`, `["test"]`, `{"test": ["^pytest\\b"]}`, `true` |
 | `merge.selfApproval`, `merge.notes` | Optional `{heading, ciLinePrefix, statementLinePrefix}` filled & verified by `merge-watch`; repo merge rules. | `{"heading": "## High-risk self-approval", "ciLinePrefix": "- **CI result:**", "statementLinePrefix": "- **Author's statement:**"}` |
 | `shared.rules` | Shared-resource safety rules (shared test DB, read-only prod) rendered into every subagent's worker rules. | `"Production is read-only."` |
-| `dashboard.*` | Project-scoped progress dashboard settings: `enabled`, `title`, `subtitle`, `outputPath`, `defaultPort`, `statsDays`, `issueLimit`, `closedIssueLimit`, `roadmapFile`, and `sections`. | `"outputPath": ".work/dashboard.html"`, `"roadmapFile": "docs/ROADMAP.md"` |
-| `pm.*` | Core project intelligence settings (team-only): `staleInProgressDays` (`7`), `staleBacklogDays` (`30`), and `roadmapFile` (`null`, falls back to `dashboard.roadmapFile`). | `"staleBacklogDays": 30`, `"roadmapFile": "docs/ROADMAP.md"` |
+| `dashboard.*` | Project-scoped progress dashboard settings (team-only): `enabled`, `title`, `subtitle`, `outputPath`, `defaultPort`, `statsDays`, `issueLimit`, `closedIssueLimit`, `roadmapFile`, `allowGitHubWrites` (`false`), `staleInProgressDays` (`7`), `projectFields` (`priority`, `startDate`, `targetDate`, `estimate`), and `sections`. | `"outputPath": ".work/dashboard.html"`, `"allowGitHubWrites": false` |
+| `pm.*` | Core project intelligence, coordination, and team autonomy caps (team-only): `staleInProgressDays` (`7`), `staleBacklogDays` (`30`), `roadmapFile` (`null`, falls back to `dashboard.roadmapFile`), `maxMode` (`"assisted"` ceiling over `advisory`\|`assisted`\|`supervised`\|`autonomous`), `maxConcurrentTasks` (`1`), `maxTasksPerRun` (`5`), `budgetMinutes` (`120`), `claimTtlMinutes` (`60`), `autoReconcile` (`false`), `p0PreemptsConvergence` (`false`), and `requireApprovalFor` (deterministic escalation triggers). | `"maxMode": "supervised"`, `"maxConcurrentTasks": 2`, `"autoReconcile": false` |
 
 ### Personal sections
 
@@ -474,6 +475,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
 | `autonomy.unattendedMerge` | `false` | Allow `qstack merge-watch <pr> --unattended` (used by `autopilot`) to merge green PRs when `mergeOnGreen` is also `true`, trusted `merge.agentMerge` is not `"never"`, and zero trusted `holdPaths` or `highRiskPaths` match. |
 | `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`. |
+| `autonomy.pmMode` | `"assisted"` | Preferred PM autonomy tier for `qstack:project-manager` & `qstack pm cycle` (`advisory` \| `assisted` \| `supervised` \| `autonomous`); effective mode is strictly clamped by trusted team `pm.maxMode`. |
 | `reviewers.enabled` | `true` | Master enable/disable switch for external peer review (`false` skips peer review cleanly without clearing saved `default` / `priority`). Toggle via `qstack reviewers disable` / `qstack reviewers enable` or `qstack reviewers setup`. |
 | `reviewers.default` | `["auto"]` | `["auto"]` (cross-vendor priority + fallback), static reviewer list (e.g. `["claude", "codex"]`), or `[]` to disable. Customize via `qstack reviewers setup`. |
 | `reviewers.priority` | `["codex", "claude", "antigravity"]` | Global ordered priority list used by `auto` mode (skips same-vendor host, `enabled: false`, and uninstalled CLIs). |
@@ -484,9 +486,9 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `pace.specBudgetMinutes`, `pace.prBudgetMinutes` | `90`, `90` | Stage budget tripwires at which the agent stops and reports options. |
 | `pace.specGateRounds` | `2` | Maximum grilling rounds per spec gate. |
 | `pace.announceOverMinutes` | `20` | Announce expected finish time when launching runs longer than this. |
-| `pace.arena.*`, `pace.swarm.*`, `pace.autopilot.*`, `pace.trialLog`, `pace.eventLog` | 3 / 30m, 6 / 20m, 8 iters / 2 stagnant / 120m / trail audit on, `~/.claude/qstack/trial-log.tsv`, `~/.claude/qstack/events.jsonl` | Fan-out caps, autopilot circuit breakers, trial log, and append-only telemetry event log path (`QSTACK_EVENT_LOG` overrides). |
+| `pace.arena.*`, `pace.swarm.*`, `pace.autopilot.*`, `pace.trialLog`, `pace.eventLog` | 3 / 30m, 6 / 20m, 8 iters / 2 stagnant / 120m / trail audit on / 15m heartbeat, `~/.claude/qstack/trial-log.tsv`, `~/.claude/qstack/events.jsonl` | Fan-out caps, autopilot circuit breakers & heartbeat interval (`heartbeatMinutes`), trial log, and append-only telemetry event log path (`QSTACK_EVENT_LOG` overrides). |
 
-Every autonomy switch defaults to `false` (the agent does the work, shows what it would do, and waits). See [`rules/autonomy.md`](rules/autonomy.md) for exact behaviour and holds.
+Every boolean autonomy switch defaults to `false` (and `autonomy.pmMode` defaults to `"assisted"`, so the agent does the work, shows what it would do, and waits). See [`rules/autonomy.md`](rules/autonomy.md) for exact behaviour and holds.
 
 Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged autonomy:
 
@@ -525,12 +527,12 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching **trusted** `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
 | `qstack merge-watch <pr> [--no-merge] [--approved] [--unattended] [--cleanup-worktree\|--no-cleanup-worktree]` | Wait for anchor + all checks, enforce trusted holds/evidence/high-risk self-approval/autonomy (`--unattended` enforces `unattendedMerge` and unconditionally holds `highRiskPaths`), fill self-approval CI line, merge, and optionally clean the PR's worktree. | `0` merged or green-held, `1` not green/failed |
 | `qstack autopilot <start\|tick\|status\|pause\|resume\|finish\|check-gate> [...]` | Local iteration/stagnation/wall-clock circuit-breaker guard, safe pause/pickup checkpoints, and trusted unattended merge-gate checks for `qstack:autopilot`. | `0` ok/continue, `1` breaker/held/failed, `2` usage |
-| `qstack trail <log\|show\|audit-check> [...]` | Append-only TSV decision trail (`decisions.tsv`) with formula-injection sanitization and structural/commit-pointer audit checks. | `0` ok, `1` audit failed, `2` usage |
+| `qstack trail <log\|show\|audit-check> [...]` | Append-only TSV decision trail (`decisions.tsv`) with formula-injection sanitization and structural/commit-pointer audit checks (`audit-check --current-run` scopes to the latest `start` stretch). | `0` ok, `1` audit failed, `2` usage |
 | `qstack verify --kind <k> [--cwd DIR] [--allow-dirty] [--json] -- <cmd...>` | Run verification command on a clean tree and record real exit code, duration, and SHA-bound evidence. | command exit (or `2` dirty/usage, `1` dirtied tree) |
 | `qstack evidence <record\|list\|check> [...]` | Record, list, or verify clean SHA-bound verification evidence (`review`, `test`, `build`, `verify`) with optional `git patch-id --stable` carry-over for clean `review` across clean rebases. | `0` ok, `1` missing/failed/dirty, `2` usage |
 | `qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]` | Summarize workflow events (`events.jsonl`), `verify` timings, `merge-watch` rework/first-pass rate, lead time, and `trial-log.tsv`. | `0` ok, `2` usage |
 | `qstack dashboard [serve\|build\|data] [...]` | Lazy CLI proxy to the optional `qstack-dashboard@qstack` companion plugin (`serve`: loopback-only live UI; `build`: static single-file HTML snapshot; `data`: JSON snapshot). Exits `1` with install instructions when not installed. | `0` ok, `1` not installed / error, `2` usage |
-| `qstack pm <status\|graph\|trace\|next\|reconcile> [...]` | Deterministic core project intelligence CLI: portfolio health & delivery risks (`status`), DAG cycles/critical path/unblock leverage (`graph [--check]`), `REQ → AC → Test → PR → Evidence` traceability (`trace`), transparent signal-ranked recommendations (`next`), and 3-tier drift audit (`reconcile [--apply]` executes `safe-mechanical` board/worktree sync only). | `0` ok, `1` cycle (`graph --check`)/failed, `2` usage |
+| `qstack pm <brief\|status\|graph\|trace\|next\|reconcile\|claim\|heartbeat\|release\|claims\|cycle> [...]` | Deterministic project intelligence, coordination leases, and tiered autonomy CLI: single-fetch portfolio brief (`brief`), health/risks (`status`), DAG cycles & critical path (`graph [--check]`), `REQ → AC → Test → PR → Evidence` traceability (`trace`), strictly gated convergence-first ranking (`next`), plan-bound 3-tier drift reconciliation (`reconcile [--apply --plan-digest <sha>]`), two-layer TTL task claims (`claim`/`heartbeat`/`release`/`claims`), and bounded tiered dispatch cycles (`cycle`). | `0` ok, `1` cycle/lease conflict/failed, `2` usage |
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
@@ -547,13 +549,13 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 Every destructive or external action is guarded in tested code (`tests/test_merge_watch.py`, `tests/test_board_and_task.py`, `tests/test_qstack.py`) rather than relying on model memory:
 
 ### `merge-watch`
-1. **Trusted policy baseline:** `merge-watch`, `hold-check`, and `worktree` leftover/sweep checks read team policy (`merge.*`, `worktree.*`) from `origin/<defaultBranch>:.claude/qstack.json` (ignoring worktree overrides and `QSTACK_TEAM_FILE`), falling back to `<mainCheckout>/.claude/qstack.json` only when `.claude/qstack.json` is untracked on the default branch.
+1. **Trusted policy baseline:** `merge-watch`, `hold-check`, `pm`, and `worktree` leftover/sweep checks read team policy (`merge.*`, `worktree.*`, `pm.*`) from `origin/<defaultBranch>:.claude/qstack.json` (ignoring worktree overrides and `QSTACK_TEAM_FILE`), falling back to `<mainCheckout>/.claude/qstack.json` only when `.claude/qstack.json` is untracked on the default branch.
 2. **Refuses `CONFLICTING` PRs before watching** (GitHub dispatches no `pull_request` workflows on conflicts, so fast webhook checks would otherwise look green).
-2. **Waits up to 5 minutes for `merge.anchorCheck`** to register before evaluating greenness.
-3. **Never trusts `gh pr checks --watch`'s exit code** (which exits `0` on cancelled checks); gates strictly on every check bucket being `pass` or `skipping`.
-4. **Enforces holds mechanically:** checks `autonomy.mergeOnGreen` / `--approved`, `merge.agentMerge`, `merge.holdPaths`, and `merge.highRiskPaths` across all changed files including rename sources (empty file list = held).
-5. **Enforces & completes high-risk self-approval:** refuses to merge a PR touching `merge.highRiskPaths` without a non-commented `merge.selfApproval.heading` section or with a missing/placeholder `statementLinePrefix` statement, and writes the `ciLinePrefix` result before merging (refusing if the CI line is missing).
-6. **Merges with `--<merge.method> --delete-branch`, never `--auto`.** Distinguishes local worktree branch-cleanup errors from failed merges so it never retries a landed merge.
+3. **Waits up to 5 minutes for `merge.anchorCheck`** to register before evaluating greenness.
+4. **Never trusts `gh pr checks --watch`'s exit code** (which exits `0` on cancelled checks); gates strictly on every check bucket being `pass` or `skipping`.
+5. **Enforces holds & evidence mechanically:** checks `autonomy.mergeOnGreen` / `--approved` (or `autonomy.unattendedMerge` under `--unattended`), `merge.agentMerge`, `merge.holdPaths`, `merge.highRiskPaths` across all changed files including rename sources (empty file list = held), and SHA-bound `merge.requireEvidence` / `requireVerifiedKinds` / `verifyCommands`.
+6. **Enforces & completes high-risk self-approval:** refuses to merge a PR touching `merge.highRiskPaths` without a non-commented `merge.selfApproval.heading` section or with a missing/placeholder `statementLinePrefix` statement, and writes the `ciLinePrefix` result before merging (refusing if the CI line is missing).
+7. **Merges with `--<merge.method> --delete-branch`, never `--auto`.** Distinguishes local worktree branch-cleanup errors from failed merges so it never retries a landed merge.
 
 ### `board-sync`
 1. **Read-only validation before any write.** Resolves the project (`gh project view` when explicit, avoiding `gh`'s 30-item cap), fetches all fields (auto-expanding past 30 fields), and runs the Sprint lookup + triple guard **before** executing `item-add`, `updateProjectV2Field`, or `item-edit`.
@@ -597,15 +599,18 @@ A project that keeps its own task or ship skill sets `task.skill` or `ship.skill
 ```text
 qstack/
 ├── .claude-plugin/
-│   ├── plugin.json             # Claude plugin manifest (v0.9.2, MIT, zero external deps)
+│   ├── plugin.json             # Claude plugin manifest (MIT, zero external deps)
 │   └── marketplace.json        # Claude marketplace metadata
 ├── .codex-plugin/
-│   └── plugin.json             # Codex plugin manifest (v0.9.2)
+│   └── plugin.json             # Codex plugin manifest
 ├── .agents/plugins/
 │   └── marketplace.json        # Codex marketplace metadata
 ├── bin/
-│   └── qstack                  # Python 3.12+ stdlib CLI dispatcher (python3 -I safe)
+│   ├── qstack                  # Python 3.12+ stdlib CLI dispatcher (python3 -I safe)
+│   └── qstack-npx.mjs          # Zero-dep npx wrapper launching `python3 -I bin/qstack`
 ├── lib/                        # Flat stdlib modules backing bin/qstack
+├── install.sh                  # Zero-dependency POSIX bootstrap installer
+├── package.json                # Zero-dependency npm/npx package manifest
 ├── defaults.json               # Layer-1 schema & default values
 ├── upstream-skills.json        # Pinned upstream skill baseline for `qstack upstream`
 ├── hooks/hooks.json            # Claude SessionStart hook -> qstack session-context
@@ -614,7 +619,7 @@ qstack/
 │   ├── codex.md                # Codex runtime adapter overlay (--runtime codex)
 │   ├── antigravity.md          # Antigravity runtime adapter overlay (--runtime antigravity)
 │   ├── pace.md                 # Incident-backed pace & budget rules
-│   ├── autonomy.md             # Autonomy switches & non-overridable holds
+│   ├── autonomy.md             # Autonomy switches, pmMode & non-overridable holds
 │   └── worker.md               # Subagent worker-rules template
 ├── docs/sdd-guide.md           # Manual 7-stage SDD workflow & Manual → Guided → Autonomous guide
 ├── skills/                     # 28 core native skills (each with SKILL.md + agents/openai.yaml + companions)
@@ -631,9 +636,12 @@ qstack/
 │   ├── test_autopilot.py       # autopilot breakers, trail audit, patch-id carry-over, --unattended
 │   ├── test_dashboard.py       # dashboard data collectors, static HTML export, loopback server
 │   ├── test_evals.py           # eval schema validation, sandbox isolation, graders, stats, reports
+│   ├── test_deliverable_evals.py # deliverable feature/webapp suites, git_replay, runtime probes, harvest-pr
 │   ├── test_v090.py            # Trusted policy, dynamic shim, verify/dirty guard, timing stats, merge cleanup
 │   ├── test_v091.py            # Auto cross-vendor reviewers, priority, and guided setup
-│   └── test_v092.py            # Upstream skill check/diff/sync and multi-runtime upgrade CLI
+│   ├── test_v092.py            # Upstream skill check/diff/sync and multi-runtime upgrade CLI
+│   ├── test_installer.py       # lib/tui widgets, qstack install, init --smart, install.sh bootstrap
+│   └── test_pm.py              # lib/project.py, qstack pm (brief/status/graph/trace/next/reconcile/claims/cycle)
 └── LICENSE                     # MIT + third-party notices
 ```
 
