@@ -389,7 +389,7 @@ class QstackTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("FAIL  reviewers.default: unknown reviewer backend 'bogus'", out.stdout)
 
-    def test_plugin_version_matches_readme(self):
+    def test_plugin_version_is_synchronized(self):
         plugin = json.loads(read(os.path.join(ROOT, ".claude-plugin", "plugin.json")))
         codex_plugin = json.loads(read(os.path.join(ROOT, ".codex-plugin", "plugin.json")))
         claude_market = json.loads(read(os.path.join(ROOT, ".claude-plugin", "marketplace.json")))
@@ -405,9 +405,16 @@ class QstackTest(unittest.TestCase):
         self.assertTrue(any(p.get("name") == "qstack-dashboard" for p in (marketplace.get("plugins") or [])))
         self.assertTrue(any(p.get("name") == "qstack" for p in (claude_market.get("plugins") or [])))
         self.assertTrue(any(p.get("name") == "qstack-dashboard" for p in (claude_market.get("plugins") or [])))
+        package = json.loads(read(os.path.join(ROOT, "package.json")))
+        self.assertEqual(package["version"], ver)
         readme = read(os.path.join(ROOT, "README.md"))
         self.assertIn(f"**Status:** `v{ver}`", readme)
-        self.assertIn(f"- **`v{ver}`", readme)
+        # The newest CHANGELOG.md entry is the version being released (AGENTS.md -> Releases).
+        changelog = read(os.path.join(ROOT, "CHANGELOG.md"))
+        entries = [line for line in changelog.splitlines() if line.startswith("- **`v")]
+        self.assertTrue(entries, "CHANGELOG.md has no release entries")
+        self.assertTrue(entries[0].startswith(f"- **`v{ver}` ("), entries[0][:40])
+        self.assertNotIn("- **`v", readme, "release entries belong in CHANGELOG.md, not README.md")
 
     def test_tree_snapshot_detects_double_edit_staged_and_untracked_nested(self):
         self.write(".claude/qstack.json", {"version": 1})

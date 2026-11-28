@@ -25,6 +25,7 @@
     "upstream-skills.json",
     "install.sh",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "!**/__pycache__/**",
     "!**/*.pyc"

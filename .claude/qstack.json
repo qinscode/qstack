@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "repo": {
+    "slug": "qinscode/qstack",
+    "defaultBranch": "main"
+  },
+  "docs": {
+    "workflow": "AGENTS.md",
+    "codingStandards": "AGENTS.md"
+  },
+  "spec": {
+    "mediumTemplate": null
+  },
+  "worktree": {
+    "dir": ".worktree",
+    "regenerable": [
+      "__pycache__",
+      ".DS_Store"
+    ]
+  },
+  "commit": {
+    "notes": [
+      "Conventional commits: `type(scope): summary`. The scope is the area changed (`cli`, `merge`, `pm`, `skills`, `evals`, `dashboard`, `ci`, `release`); repository-wide docs take no scope.",
+      "A PR that changes shipped behaviour carries its own version bump and CHANGELOG.md entry (AGENTS.md -> Releases); docs, tests, CI and evals-only PRs do not bump."
+    ]
+  },
+  "ship": {
+    "prTemplate": null,
+    "issueTemplatesDir": null
+  },
+  "tests": {
+    "targeted": [
+      {
+        "name": "Python",
+        "paths": "bin/**, lib/**, plugins/**, evals/**, tests/**",
+        "command": "python3 -m unittest tests/test_<module>.py -v",
+        "note": "Only when debugging a CI failure or when asked; CI runs every module on each PR."
+      }
+    ],
+    "gates": [
+      {
+        "name": "Eval suite schema",
+        "paths": "evals/**",
+        "command": "python3 -I evals/cli.py validate"
+      }
+    ],
+    "never": [
+      {
+        "command": "python3 -m unittest discover -s tests",
+        "why": "the whole suite; the `unit-core` and `unit-evals` CI jobs run it on every PR"
+      }
+    ]
+  },
+  "merge": {
+    "method": "merge",
+    "anchorCheck": "Core unit tests (Python 3.12)",
+    "agentMerge": "allowed",
+    "holdPaths": [
+      "^\\.claude/",
+      "^\\.agents/",
+      "(^|/)(AGENTS|CLAUDE)\\.md$",
+      "^\\.github/",
+      "^rules/",
+      "^hooks/",
+      "^defaults\\.json$",
+      "^lib/(merge|config)\\.py$"
+    ],
+    "notes": [
+      "Never push to `main` directly: `claude plugin update` installs whatever `main` holds, so every commit there must have passed CI on a PR first.",
+      "`--merge` only, never `gh pr merge --auto`: `main` has no required status checks, so `--auto` would merge with checks still pending."
+    ]
+  }
+}
