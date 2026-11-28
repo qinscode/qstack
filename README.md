@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.14.0` (2026-11-28) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.14.1` (2026-11-28) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -151,9 +151,13 @@ Launch the zero-dependency interactive terminal installer (`qstack install`) to 
 
 ```bash
 # Via npx (zero npm dependencies; requires Node 18+ and Python 3.12+):
-npx github:qinscode/qstack
-npx github:qinscode/qstack --dry-run
-npx github:qinscode/qstack doctor
+npx qstack
+npx qstack --dry-run
+npx qstack doctor
+
+# Or install globally via npm:
+npm install -g qstack
+qstack install
 
 # From a local clone:
 ./install.sh
@@ -162,13 +166,13 @@ qstack install
 qstack install --dry-run
 qstack install --yes --runtimes claude,codex --with-dashboard --autonomy balanced
 
-# First-time bootstrap on a fresh machine (private repo via gh, or public git):
-gh api repos/qinscode/qstack/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+# First-time bootstrap on a fresh machine (without Node/npm):
+curl -fsSL https://raw.githubusercontent.com/qinscode/qstack/main/install.sh | sh
 ```
 
 ### First-time install (manual per-runtime)
 
-Each developer installs the plugin once (the repository is private, so you need read access via `gh auth login` or an SSH key with no passphrase prompt):
+Each developer installs the plugin once:
 
 ```bash
 claude plugin marketplace add qinscode/qstack
@@ -661,7 +665,7 @@ claude plugin validate .
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `claude plugin marketplace add qinscode/qstack` fails | Private repo git auth not configured | Run `gh auth login` (or load an SSH key with no passphrase prompt) and verify read access to `qinscode/qstack`. |
+| `claude plugin marketplace add qinscode/qstack` fails | GitHub network or git authentication issue | Check network access to `https://github.com/qinscode/qstack` (or run `gh auth login` / verify SSH access if git rewrites HTTPS to SSH). |
 | `merge-watch` prints `anchor check '...' never registered` | Workflows didn't dispatch (billing, outage, conflict) or wrong check name | Check PR mergeability and GitHub Actions; verify `merge.anchorCheck` matches the exact check name from `gh pr checks <pr>`. |
 | `merge-watch` prints `GREEN - not merged: it changes paths...` | PR touched a path matching `merge.holdPaths` (including rename sources) | Expected safety hold — review and merge manually. |
 | `task done --allow-merged` fails after `merge-watch` deleted the worktree | Running inside a removed directory or from `main` without identifying the PR | Run from `cfg.repo.mainCheckout`: `qstack task done --issue <N> --allow-merged --pr <M> --archive`. |

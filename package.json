@@ -1,6 +1,6 @@
 {
-  "name": "@qinscode/qstack",
-  "version": "0.14.0",
+  "name": "qstack",
+  "version": "0.14.1",
   "description": "Self-contained, configurable issue-to-merged-PR workflow plugin and interactive CLI installer for coding agents (Claude Code, Codex, Antigravity).",
   "license": "MIT",
   "type": "module",
@@ -32,7 +32,14 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/qinscode/qstack.git"
+    "url": "git+https://github.com/qinscode/qstack.git"
+  },
+  "homepage": "https://github.com/qinscode/qstack#readme",
+  "bugs": {
+    "url": "https://github.com/qinscode/qstack/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "keywords": [
     "qstack",
