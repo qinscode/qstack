@@ -491,7 +491,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack sources` | Show every config layer path and whether it was read or absent. | `0` |
 | `qstack doctor [--probe] [--probe-timeout S]` | Validate config paths, regexes, sprint format, skills, CLIs, and worktrees (`--probe` live-tests default reviewers). | `0` ok, `1` any `FAIL` |
 | `qstack install [--yes] [--dry-run] [--json] [...]` | Interactive TUI & deterministic installer for Claude/Codex/Antigravity, optional `qstack-dashboard`, personal preferences, repo init, and `doctor`. | `0` ok, `1` cancelled/failed, `2` usage |
-| `qstack init [--yes] [--smart] [--interactive]` | Write starter `.claude/qstack.json` (interactive onboarding wizard on TTY; `--smart` auto-fills slug/branch/existing docs; never overwrites). | `0` created, `1` exists/cancelled |
+| `qstack init [--yes] [--smart] [--force] [--interactive]` | Write or reconfigure `.claude/qstack.json` (interactive onboarding wizard on TTY; `--smart` auto-fills slug/branch/existing docs; `--force` overwrites non-interactively). | `0` created/updated, `1` exists/cancelled |
 | `qstack worker-rules [--print]` | Render `<git common dir>/qstack/worker-rules.md` for subagents and print its path. | `0` ok, `1` not in git |
 | `qstack session-context [--runtime claude\|codex\|antigravity] [--format text\|codex-hook\|antigravity-hook]` | Emit compact SessionStart rules (`codex` / `antigravity` append runtime adapters and emit hook JSON). | `0` |
 | `qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]` | Install self-healing `~/.local/bin/qstack` shim and idempotently register `SessionStart` in `~/.codex/hooks.json`. | `0` ok, `1` error |

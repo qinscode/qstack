@@ -233,7 +233,7 @@ def cmd_sources(cfg, _args):
     return 0
 
 
-def _interactive_init_wizard(cfg, no_color=False):
+def _interactive_init_wizard(cfg, no_color=False, exists=False):
     from lib.adapters import get_plugin_version
     from lib.installer import _build_team_starter, detect_repo_profile
     from lib.tui import TUI, Choice, TuiCancelled
@@ -241,23 +241,41 @@ def _interactive_init_wizard(cfg, no_color=False):
     repo_root = cfg.main_checkout or cfg.checkout
     profile = detect_repo_profile(repo_root)
     ui = TUI(force_color=False if no_color else None, force_plain=bool(no_color), total_steps=4)
-    ui.hero(get_plugin_version(), "PROJECT ONBOARDING · .claude/qstack.json")
+    ui.hero(
+        get_plugin_version(),
+        "PROJECT ONBOARDING · .claude/qstack.json",
+        mode_badge="RECONFIGURE" if exists else None,
+    )
     ui.intro("QSTACK INIT", tag=profile["slug"] or os.path.basename(repo_root or "."))
 
     docs_found = ", ".join(f"{k}={v}" for k, v in profile["docs"].items()) or "none detected"
     stack_found = ", ".join(profile["stack"]) or "generic"
+    scan_rows = [
+        ("Checkout", repo_root or "(unknown)"),
+        ("Repo / Branch", f"{profile['slug'] or '(unset)'} ({profile['defaultBranch']})"),
+        ("Stack", stack_found),
+        ("Existing Docs", docs_found),
+    ]
+    if exists:
+        scan_rows.append(("Team Config", ui.theme.amber(f"{cfg.team_path} (exists — overwrite on confirm)")))
     ui.note_card(
         "Repository Scan",
-        [
-            ("Checkout", repo_root or "(unknown)"),
-            ("Repo / Branch", f"{profile['slug'] or '(unset)'} ({profile['defaultBranch']})"),
-            ("Stack", stack_found),
-            ("Existing Docs", docs_found),
-        ],
-        tone="accent",
+        scan_rows,
+        tone="warn" if exists else "accent",
     )
 
     try:
+        if exists:
+            proceed = ui.confirm(
+                "Existing .claude/qstack.json found. Reconfigure and overwrite?",
+                default=True,
+                subtitle="Your current file stays untouched until final confirmation.",
+                yes_label="Yes, reconfigure",
+                no_label="Keep existing",
+            )
+            if not proceed:
+                raise TuiCancelled()
+
         ui.step_header(1, "Starter Template", "Auto-fill detected repository facts or start blank.")
         template_mode = ui.select_one(
             "Choose starter template",
@@ -342,20 +360,21 @@ def _interactive_init_wizard(cfg, no_color=False):
             overrides=overrides or None,
         )
         confirm = ui.confirm(
-            f"Write {cfg.team_path}?",
+            f"Overwrite {cfg.team_path}?" if exists else f"Write {cfg.team_path}?",
             default=True,
-            yes_label="Write config",
+            subtitle="Replaces existing .claude/qstack.json." if exists else "",
+            yes_label="Overwrite config" if exists else "Write config",
             no_label="Cancel",
         )
         if not confirm:
             raise TuiCancelled()
     except (TuiCancelled, KeyboardInterrupt, EOFError):
-        ui.outro("Init cancelled — no file was written.", tone="warn")
+        ui.outro("Init cancelled — existing file unchanged." if exists else "Init cancelled — no file was written.", tone="warn")
         return 1
 
     write_atomic(cfg.team_path, json.dumps(starter, indent=2, ensure_ascii=False) + "\n")
     ui.note_card(
-        "Created Team Config",
+        "Updated Team Config" if exists else "Created Team Config",
         [
             ("File", cfg.team_path),
             ("Next 1", "qstack doctor          (validate paths, regexes & CLIs)"),
@@ -363,7 +382,7 @@ def _interactive_init_wizard(cfg, no_color=False):
         ],
         tone="ok",
     )
-    ui.outro("Repository initialized.", tone="ok")
+    ui.outro("Repository config overwritten." if exists else "Repository initialized.", tone="ok")
     return 0
 
 
@@ -371,6 +390,7 @@ def cmd_init(cfg, args):
     parser = argparse.ArgumentParser(prog="qstack init", allow_abbrev=False)
     parser.add_argument("--yes", "-y", "--defaults", dest="yes", action="store_true", help="write starter without prompts")
     parser.add_argument("--smart", action="store_true", help="pre-fill detected repo slug, default branch, and existing docs")
+    parser.add_argument("--force", "-f", action="store_true", help="overwrite an existing .claude/qstack.json")
     parser.add_argument("--interactive", action="store_true", help="launch interactive repository setup wizard")
     parser.add_argument("--no-color", action="store_true", help="disable ANSI colors")
     try:
@@ -381,13 +401,15 @@ def cmd_init(cfg, args):
     if not cfg.checkout:
         print("qstack: not inside a git checkout", file=sys.stderr)
         return 1
-    if os.path.exists(cfg.team_path):
-        print(f"qstack: {cfg.team_path} already exists; not overwritten", file=sys.stderr)
-        return 1
 
+    exists = os.path.exists(cfg.team_path)
     want_interactive = (not ns.yes and not ns.smart) and (ns.interactive or (sys.stdin.isatty() and sys.stdout.isatty()))
     if want_interactive:
-        return _interactive_init_wizard(cfg, no_color=ns.no_color)
+        return _interactive_init_wizard(cfg, no_color=ns.no_color, exists=exists)
+
+    if exists and not ns.force:
+        print(f"qstack: {cfg.team_path} already exists; not overwritten (pass --force to overwrite)", file=sys.stderr)
+        return 1
 
     if ns.smart:
         from lib.installer import _build_team_starter, detect_repo_profile

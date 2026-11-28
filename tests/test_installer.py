@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 import os
 import pty
+import re
 import select
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 
@@ -26,6 +30,7 @@ from lib.tui import (  # noqa: E402
     Theme,
     pad_visible,
     strip_ansi,
+    truncate_ansi_visible,
     truncate_visible,
     visible_len,
 )
@@ -63,9 +68,10 @@ def run_qstack(args, cwd, home, extra_env=None, stdin=None):
     )
 
 
-def run_in_pty(cmd, cwd, env, key_steps, timeout=15.0):
+def run_in_pty(cmd, cwd, env, key_steps, timeout=15.0, cols=100, rows=32):
     """Spawn a process attached to a real POSIX PTY and feed timed keystroke steps."""
     master_fd, slave_fd = pty.openpty()
+    fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -155,6 +161,19 @@ class TuiEngineTest(unittest.TestCase):
         self.assertEqual(len(card_lines), 4)
         widths = {visible_len(ln) for ln in card_lines}
         self.assertEqual(len(widths), 1, f"Card border misaligned: {card_lines}")
+
+    def test_truncate_ansi_visible_preserves_color_and_bounds_width(self):
+        t = Theme("truecolor")
+        styled = f"{t.cyan('▸ ◉ Smart starter (Recommended)', bold=True)} {t.slate('pre-fill detected slug, branch, and existing docs')}"
+        clipped = truncate_ansi_visible(styled, 40)
+        self.assertLessEqual(visible_len(clipped), 40)
+        self.assertTrue(strip_ansi(clipped).endswith("…"))
+        self.assertIn("\x1b[0m", clipped)
+
+        cjk_styled = t.amber("中文选项说明非常长用来验证窄屏截断对齐")
+        cjk_clipped = truncate_ansi_visible(cjk_styled, 15)
+        self.assertLessEqual(visible_len(cjk_clipped), 15)
+        self.assertTrue(strip_ansi(cjk_clipped).endswith("…"))
 
     def test_line_mode_fallback_widgets(self):
         inp = io.StringIO("2\n1,3\nclaude,codex,antigravity\nn\ncustom-val\n")
@@ -421,10 +440,120 @@ class InstallerCliTest(unittest.TestCase):
         self.assertNotIn("dashboard", cfg_data)
         self.assertNotIn("autonomy", cfg_data)
 
-        # Re-running init still refuses to overwrite.
+        # Non-interactive re-run without --force still refuses to overwrite.
         again = run_qstack(["init", "--smart"], self.repo, self.home)
         self.assertEqual(again.returncode, 1)
         self.assertIn("already exists", again.stderr)
+
+        # `--force` explicitly overwrites non-interactively.
+        forced = run_qstack(["init", "--smart", "--force"], self.repo, self.home)
+        self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+        with open(os.path.join(self.repo, ".claude", "qstack.json"), encoding="utf-8") as fh:
+            rebuilt = json.load(fh)
+        self.assertEqual(rebuilt["merge"]["method"], "merge")
+        self.assertEqual(rebuilt["repo"]["slug"], "acme/widgets")
+
+        # Interactive re-run on an existing file prompts to reconfigure & overwrites on confirm.
+        reconf_in = "\n".join([
+            "y",      # confirm reconfigure
+            "1",      # smart starter
+            "3",      # rebase merge
+            "skip",   # skip targeted tests
+            "n",      # skip board
+            "y",      # confirm overwrite
+        ]) + "\n"
+        reconf = run_qstack(["init", "--interactive", "--no-color"], self.repo, self.home, stdin=reconf_in)
+        self.assertEqual(reconf.returncode, 0, reconf.stdout + reconf.stderr)
+        self.assertIn("Repository config overwritten.", reconf.stdout)
+        with open(os.path.join(self.repo, ".claude", "qstack.json"), encoding="utf-8") as fh:
+            overwritten = json.load(fh)
+        self.assertEqual(overwritten["merge"]["method"], "rebase")
+
+        # Interactive re-run cancelled on first prompt leaves existing file intact.
+        cancel_reconf = run_qstack(["init", "--interactive", "--no-color"], self.repo, self.home, stdin="n\n")
+        self.assertEqual(cancel_reconf.returncode, 1)
+        with open(os.path.join(self.repo, ".claude", "qstack.json"), encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["merge"]["method"], "rebase")
+
+    def test_init_narrow_pty_arrow_redraw_leaves_no_duplicate_lines_or_staircase(self):
+        """Regression test: repeated ↑/↓ presses in a narrow PTY must redraw in-place without ghost lines or staircase offset."""
+        env = dict(os.environ, HOME=self.home, TERM="xterm-256color")
+        for key in RUNTIME_ENV_KEYS:
+            env.pop(key, None)
+
+        # Use a 72-column PTY (narrower than the full Smart starter hint line) and press ↓/↑ 6 times before Esc.
+        rc, raw = run_in_pty(
+            [sys.executable, "-I", QSTACK, "init"],
+            cwd=self.repo,
+            env=env,
+            cols=72,
+            rows=30,
+            key_steps=[
+                ("Choose starter template", b"\x1b[B"),
+                ("", b"\x1b[A"),
+                ("", b"\x1b[B"),
+                ("", b"\x1b[A"),
+                ("", b"\x1b[B"),
+                ("", b"\x1b[A"),
+                ("", b"\x1b"),  # Esc cancel cleanly clears active menu
+            ],
+        )
+        self.assertEqual(rc, 1, strip_ansi(raw))
+
+        # Replay VT cursor moves (\r, \n, \x1b[nA, \x1b[J) on a 72-col virtual screen to verify final display!
+        screen: list[str] = [""]
+        row, col = 0, 0
+        i = 0
+        n = len(raw)
+        csi_re = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
+        while i < n:
+            ch = raw[i]
+            if ch == "\x1b":
+                m = csi_re.match(raw, i)
+                if m:
+                    params, cmd = m.group(1), m.group(2)
+                    if cmd == "A":
+                        delta = int(params) if params.isdigit() else 1
+                        row = max(0, row - delta)
+                    elif cmd == "J":
+                        screen[row] = screen[row][:col]
+                        screen = screen[: row + 1]
+                    elif cmd == "K":
+                        screen[row] = ""
+                    i = m.end()
+                    continue
+                i += 1
+                continue
+            if ch == "\r":
+                col = 0
+                i += 1
+                continue
+            if ch == "\n":
+                row += 1
+                while len(screen) <= row:
+                    screen.append("")
+                # Keep col as real terminal does when ONLCR is off (detects missing \r!)
+                i += 1
+                continue
+            # Write printable character at (row, col), wrapping at 72 cols.
+            while len(screen) <= row:
+                screen.append("")
+            line = screen[row]
+            if col > len(line):
+                line += " " * (col - len(line))
+            screen[row] = line[:col] + ch + line[col + 1:]
+            col += 1
+            if col >= 72:
+                row += 1
+                col = 0
+            i += 1
+
+        final_screen = "\n".join(screen)
+        self.assertNotIn("Choose starter template", final_screen, f"Ghost prompt left on screen:\n{final_screen}")
+        self.assertIn("Init cancelled", final_screen)
+        # Ensure the cancelling outro sits at column 0 (no staircase drift!).
+        outro_line = next(ln for ln in screen if "Init cancelled" in ln)
+        self.assertTrue(outro_line.startswith("└"), f"Staircase drift on outro line: {outro_line!r}")
 
     def test_reviewers_setup_real_pty_tui(self):
         env = dict(os.environ, HOME=self.home, TERM="xterm-256color")

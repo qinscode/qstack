@@ -78,7 +78,7 @@ def visible_len(text: str) -> int:
 
 
 def truncate_visible(text: str, max_cols: int, ellipsis: str = "…") -> str:
-    """Truncate text (preserving plain readability if ANSI-free) to fit within max_cols."""
+    """Truncate text (stripping ANSI when truncating) to fit within max_cols."""
     if max_cols <= 0:
         return ""
     if visible_len(text) <= max_cols:
@@ -95,6 +95,41 @@ def truncate_visible(text: str, max_cols: int, ellipsis: str = "…") -> str:
         out.append(ch)
         width += w
     return "".join(out) + (ellipsis if max_cols >= ell_w else "")
+
+
+def truncate_ansi_visible(text: str, max_cols: int, ellipsis: str = "…") -> str:
+    """Truncate ANSI-styled text to <= max_cols display cells while preserving colors and resetting SGR."""
+    if max_cols <= 0:
+        return ""
+    if visible_len(text) <= max_cols:
+        return text
+    ell_w = visible_len(ellipsis)
+    target = max(0, max_cols - ell_w)
+    out: list[str] = []
+    width = 0
+    has_ansi = False
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "\x1b":
+            m = ANSI_RE.match(text, i)
+            if m:
+                out.append(m.group(0))
+                has_ansi = True
+                i = m.end()
+                continue
+        ch = text[i]
+        w = char_width(ch)
+        if width + w > target:
+            break
+        out.append(ch)
+        width += w
+        i += 1
+    if has_ansi:
+        out.append("\x1b[0m")
+    if max_cols >= ell_w:
+        out.append(ellipsis)
+    return "".join(out)
 
 
 def pad_visible(text: str, target_cols: int) -> str:
@@ -413,7 +448,8 @@ class LiveSpinner:
             elapsed = time.monotonic() - self._start
             suffix = f" {self.ui.theme.slate(self.detail)}" if self.detail else ""
             timer = self.ui.theme.slate(f"({elapsed:.1f}s)")
-            line = f"{self.ui.theme.rail('│')}  {self.ui.theme.cyan(frame)}  {self.label}{suffix} {timer}"
+            raw_line = f"{self.ui.theme.rail('│')}  {self.ui.theme.cyan(frame)}  {self.label}{suffix} {timer}"
+            line = truncate_ansi_visible(raw_line, max(16, self.ui.term_cols() - 1))
             self.ui._write(f"\r\x1b[2K{line}")
             self.ui._flush()
             idx += 1
@@ -449,12 +485,16 @@ class TUI:
         self.total_steps = total_steps
         self.current_step = 0
 
-    def cols(self) -> int:
+    def term_cols(self) -> int:
+        """Actual terminal width in columns (unclamped to card max, safe minimum 24)."""
         try:
             width = shutil.get_terminal_size((84, 24)).columns
         except OSError:
             width = 84
-        return max(48, min(96, width))
+        return max(24, width)
+
+    def cols(self) -> int:
+        return min(96, self.term_cols())
 
     def _write(self, text: str):
         self.stdout.write(text)
@@ -628,22 +668,25 @@ class TUI:
     def _clear_drawn_lines(self, count: int):
         if count <= 0:
             return
-        self._write(f"\x1b[{count}A\r\x1b[J")
+        self._write(f"\r\x1b[{count}A\r\x1b[J")
         self._flush()
 
     def _render_block(self, lines: list[str], prev_count: int) -> int:
+        max_w = max(16, self.term_cols() - 1)
+        fitted = [truncate_ansi_visible(ln, max_w) for ln in lines]
         if prev_count > 0:
-            self._write(f"\x1b[{prev_count}A\r\x1b[J")
-        self._write("\n".join(lines) + "\n")
+            self._write(f"\r\x1b[{prev_count}A\r\x1b[J")
+        self._write("\r\n".join(fitted) + "\r\n")
         self._flush()
-        return len(lines)
+        return len(fitted)
 
     def _run_raw(self, render_fn, on_key_fn):
         fd = self.stdin.fileno()
         old_attrs = termios.tcgetattr(fd)
         drawn = 0
         try:
-            tty.setraw(fd)
+            # Use cbreak (not raw) so terminal output post-processing (OPOST/ONLCR) and ISIG stay intact.
+            tty.setcbreak(fd)
             self._write("\x1b[?25l")  # hide cursor
             self._flush()
             while True:
@@ -652,14 +695,21 @@ class TUI:
                 key = _read_key(fd)
                 if key == "CTRL_C":
                     self._clear_drawn_lines(drawn)
+                    drawn = 0
                     raise KeyboardInterrupt()
                 if key == "EOF":
                     self._clear_drawn_lines(drawn)
+                    drawn = 0
                     raise EOFError("end of input")
                 done, result = on_key_fn(key)
                 if done:
                     self._clear_drawn_lines(drawn)
+                    drawn = 0
                     return result
+        except (TuiCancelled, KeyboardInterrupt, EOFError):
+            if drawn > 0:
+                self._clear_drawn_lines(drawn)
+            raise
         finally:
             self._write("\x1b[?25h")  # restore cursor
             self._flush()

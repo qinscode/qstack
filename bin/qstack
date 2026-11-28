@@ -10,8 +10,8 @@ Usage (run from any checkout or worktree of the project):
   qstack install [--yes] [--dry-run] [--json] [...]
                                 interactive TUI & deterministic installer for Claude, Codex, Antigravity,
                                 optional qstack-dashboard, personal preferences, and repo onboarding
-  qstack init [--yes] [--interactive]
-                                write a starter .claude/qstack.json (interactive wizard on TTY; never overwrites)
+  qstack init [--yes] [--smart] [--force] [--interactive]
+                                write or reconfigure .claude/qstack.json (interactive wizard on TTY; --force to overwrite non-interactively)
   qstack worker-rules           render the worker rules for subagents; prints the file's path
   qstack session-context [--runtime claude|codex|antigravity] [--format text|codex-hook|antigravity-hook]
                                 the always-on rules a SessionStart hook injects

@@ -470,7 +470,7 @@ def _default_plan_from_flags(ns, env: dict) -> dict:
     autonomy_preset = ns.autonomy or "keep"
 
     if ns.do_init is not None:
-        init_repo = bool(ns.do_init and env["repo"]["path"] and not env["repo"]["hasTeamConfig"])
+        init_repo = bool(ns.do_init and env["repo"]["path"] and (ns.force_init or not env["repo"]["hasTeamConfig"]))
     else:
         init_repo = False
 
@@ -491,6 +491,7 @@ def _default_plan_from_flags(ns, env: dict) -> dict:
         "autonomyPreset": autonomy_preset,
         "initRepo": init_repo,
         "initSmart": True,
+        "forceInit": bool(ns.force_init),
         "runDoctor": run_doctor,
     }
 
@@ -624,12 +625,24 @@ def _collect_interactive_plan(ui: TUI, ns, env: dict) -> dict:
     # Step 4: Project Repository Onboarding
     init_repo = False
     init_smart = True
+    force_init = bool(ns.force_init)
     run_doctor = False
     has_team = bool(repo_path and os.path.isfile(os.path.join(repo_path, TEAM_FILE)))
     if repo_path:
         ui.step_header(4, "Project Repository Setup", f"Target checkout: {repo_path}")
         if has_team:
-            ui.step_done("Team config (.claude/qstack.json)", "Already present — preserved (never overwritten)")
+            init_choice = ui.select_one(
+                "Existing .claude/qstack.json detected — keep or overwrite?",
+                [
+                    Choice("keep", "Keep existing .claude/qstack.json (Recommended)", badge="safe", badge_tone="ok"),
+                    Choice("smart", "Overwrite with smart auto-detected config", badge="overwrite", badge_tone="warn"),
+                    Choice("blank", "Overwrite with minimal starter template", badge="overwrite", badge_tone="warn"),
+                ],
+                default="smart" if ns.force_init else "keep",
+            )
+            init_repo = init_choice in ("smart", "blank")
+            init_smart = init_choice == "smart"
+            force_init = init_repo
         else:
             init_choice = ui.select_one(
                 "Initialize .claude/qstack.json for this repository?",
@@ -668,6 +681,7 @@ def _collect_interactive_plan(ui: TUI, ns, env: dict) -> dict:
         "autonomyPreset": autonomy_preset,
         "initRepo": init_repo,
         "initSmart": init_smart,
+        "forceInit": force_init,
         "runDoctor": run_doctor,
     }
     ui.step_header(5, "Launch Plan Review", "Verify every change before execution.")
@@ -713,7 +727,7 @@ def _render_plan_card(ui: TUI, plan: dict, env: dict, dry_run: bool = False):
     if plan["repoPath"]:
         repo_actions = []
         if plan["initRepo"]:
-            repo_actions.append("init .claude/qstack.json")
+            repo_actions.append("overwrite .claude/qstack.json" if plan.get("forceInit") else "init .claude/qstack.json")
         if "antigravity" in plan["runtimes"]:
             repo_actions.append("sync .agents/skills + hooks")
         if plan["runDoctor"]:
@@ -910,15 +924,18 @@ def _execute_plan(cfg: Config, plan: dict, env: dict, ui: TUI | None, dry_run: b
         team_file = os.path.join(plan["repoPath"], TEAM_FILE)
 
         def _do_init_repo():
-            if os.path.exists(team_file):
+            exists = os.path.exists(team_file)
+            if exists and not plan.get("forceInit"):
                 return "skipped", f"{team_file} already exists (preserved)"
             repo_cfg = Config(cwd=plan["repoPath"])
             profile = detect_repo_profile(plan["repoPath"]) if plan.get("initSmart") else None
             starter = _build_team_starter(repo_cfg, repo_profile=profile, smart=bool(plan.get("initSmart")))
+            verb = "overwrite" if exists else "write"
+            done_verb = "overwrote" if exists else "created"
             if dry_run:
-                return "dry-run", f"write {team_file}"
+                return "dry-run", f"{verb} {team_file}"
             write_atomic(team_file, json.dumps(starter, indent=2, ensure_ascii=False) + "\n")
-            return "ok", f"created {team_file}"
+            return "ok", f"{done_verb} {team_file}"
 
         add_action("init-repo", "Initialize repository .claude/qstack.json", _do_init_repo)
 
@@ -1042,6 +1059,7 @@ def cmd_install(cfg: Config, args: list[str]) -> int:
     parser.add_argument("--reviewers", choices=("auto", "off", "keep"), default=None, help="personal peer-reviewer mode")
     parser.add_argument("--scope", choices=("user", "project"), default=None, help="personal config write target")
     parser.add_argument("--init", dest="do_init", action="store_true", default=None, help="initialize .claude/qstack.json if missing")
+    parser.add_argument("--force-init", dest="force_init", action="store_true", help="allow overwriting an existing .claude/qstack.json when --init is set")
     parser.add_argument("--no-init", dest="do_init", action="store_false", help="skip initializing .claude/qstack.json")
     parser.add_argument("--doctor", dest="run_doctor", action="store_true", default=None, help="run qstack doctor after install")
     parser.add_argument("--no-doctor", dest="run_doctor", action="store_false", help="skip running qstack doctor")
