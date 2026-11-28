@@ -553,6 +553,39 @@ class PostMergeCleanupTest(V090TestBase):
         self.assertEqual(chk_ok.returncode, 0, chk_ok.stdout + chk_ok.stderr)
         self.assertTrue(json.loads(chk_ok.stdout)["ok"])
 
+        # 4. If HEAD moves during `qstack verify`, fail closed: bind fail/dirty evidence to head_before
+        #    and never issue a clean pass for the new HEAD!
+        head_before = git(wt, "rev-parse", "HEAD").lower()
+        move_script = (
+            "import subprocess; "
+            "subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', "
+            "'commit', '--allow-empty', '-q', '-m', 'sneaky mid-verify commit'], check=True)"
+        )
+        ver_moved = run_qstack(
+            ["verify", "--kind", "test", "--cwd", wt, "--json", "--", sys.executable, "-c", move_script],
+            cwd=self.repo,
+            home=self.home,
+        )
+        head_after = git(wt, "rev-parse", "HEAD").lower()
+        self.assertNotEqual(head_before, head_after)
+        self.assertEqual(ver_moved.returncode, 1)
+        self.assertIn("HEAD moved during verify", ver_moved.stderr)
+        vm_data = json.loads(ver_moved.stdout)
+        self.assertTrue(vm_data["headMoved"])
+        self.assertEqual(vm_data["headBefore"], head_before)
+        self.assertEqual(vm_data["headAfter"], head_after)
+        self.assertEqual(vm_data["entry"]["sha"], head_before)
+        self.assertEqual(vm_data["entry"]["status"], "fail")
+        self.assertTrue(vm_data["entry"]["dirty"])
+        # The new HEAD must NOT satisfy `evidence check`!
+        chk_new = run_qstack(
+            ["evidence", "check", "--sha", head_after, "--require", "test", "--require-verified", "--json"],
+            cwd=wt,
+            home=self.home,
+        )
+        self.assertEqual(chk_new.returncode, 1)
+        self.assertEqual(json.loads(chk_new.stdout)["missing"], ["test"])
+
 
 if __name__ == "__main__":
     unittest.main()

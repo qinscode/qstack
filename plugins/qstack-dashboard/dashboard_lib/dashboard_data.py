@@ -3275,18 +3275,42 @@ def _assemble_project_snapshot(
                     priority = pm.group(1).upper()
                     break
 
-        # AC -> PR / Evidence traceability refs.
+        # AC -> PR / Evidence traceability refs and verification backing status.
         ac_ev_refs = set()
         for p in matched_prs:
             ac_ev_refs.update(p.get("acRefs") or [])
         num_token = f"#{num}"
         req_id_token = req_doc["id"].upper() if req_doc else None
+        has_clean_verify = False
         for rec in evidence_recent:
             summ = str(rec.get("summary") or "")
-            if num_token in summ or (req_id_token and req_id_token in summ.upper()):
+            matches_task = (
+                rec.get("issue") == num
+                or num_token in summ
+                or (req_id_token and req_id_token in summ.upper())
+            )
+            if matches_task:
+                if rec.get("source") == "verify" and rec.get("status") == "pass" and rec.get("dirty") is not True:
+                    has_clean_verify = True
                 ac_ev_refs.add(f"evidence:{rec.get('kind', 'check')}@{str(rec.get('sha') or '')[:8]}")
                 for m_ac in AC_REF_RE.finditer(summ):
                     ac_ev_refs.add(m_ac.group(1).upper())
+        has_green_pr = any((p.get("checks") or {}).get("state") == "pass" for p in matched_prs)
+        ac_ev_backed = has_clean_verify or has_green_pr or bool(ac_ev_refs)
+        if ac["total"] == 0:
+            ac_verif_status = "none"
+        elif ac["completed"] == 0:
+            ac_verif_status = "pending"
+        elif ac_ev_backed:
+            ac_verif_status = "evidenced"
+        else:
+            ac_verif_status = "declared"
+        ac_verification = {
+            "status": ac_verif_status,
+            "hasCleanVerify": has_clean_verify,
+            "hasGreenPr": has_green_pr,
+            "evidenceRefCount": len(ac_ev_refs),
+        }
 
         sub_list = list(raw.get("subIssuesList") or [])
         if sub_total == 0 and sub_list:
@@ -3326,6 +3350,7 @@ def _assemble_project_snapshot(
             "acInheritedFromSpec": ac_inherited,
             "pendingAcCount": max(0, ac["total"] - ac["completed"]),
             "acEvidenceRefs": sorted(ac_ev_refs)[:20],
+            "acVerification": ac_verification,
             "bodySummary": extract_issue_body_sections(body_text),
             "latestStatusNote": latest_note,
             "milestones": milestones,
@@ -3367,6 +3392,7 @@ def _assemble_project_snapshot(
 
         task_item["progressPct"] = pct
         task_item["progressSource"] = source
+        task_item["progressVerification"] = "closed" if source == "closed" else ac_verif_status
         task_item["bucket"] = bucket
         task_item["completed"] = completed
         task_item["verifyPending"] = verify_pending
@@ -3421,6 +3447,41 @@ def _assemble_project_snapshot(
 
     # Re-populate reverse `parent` -> `subIssuesList` links from fetched child issues when GraphQL omitted `subIssues`.
     task_by_num = {t["number"]: t for t in tasks}
+    for req_item in specs_data.get("requirements") or []:
+        r_ac = req_item.get("acceptanceCriteria") or {"total": 0, "completed": 0}
+        r_id_up = str(req_item.get("id") or "").upper()
+        r_ev_refs = list(req_item.get("acEvidenceRefs") or [])
+        linked_nums = [lk.get("number") for lk in (req_item.get("linkedIssues") or []) if lk.get("number")]
+        r_has_verify = any(
+            (task_by_num.get(n, {}).get("acVerification") or {}).get("hasCleanVerify")
+            for n in linked_nums
+        ) or any(
+            rec.get("source") == "verify"
+            and rec.get("status") == "pass"
+            and rec.get("dirty") is not True
+            and r_id_up
+            and r_id_up in str(rec.get("summary") or "").upper()
+            for rec in evidence_recent
+        )
+        r_has_green_pr = any(
+            (task_by_num.get(n, {}).get("acVerification") or {}).get("hasGreenPr")
+            for n in linked_nums
+        )
+        r_backed = r_has_verify or r_has_green_pr or bool(r_ev_refs)
+        if r_ac.get("total", 0) == 0:
+            r_status = "none"
+        elif r_ac.get("completed", 0) == 0:
+            r_status = "pending"
+        elif r_backed:
+            r_status = "evidenced"
+        else:
+            r_status = "declared"
+        req_item["acVerification"] = {
+            "status": r_status,
+            "hasCleanVerify": r_has_verify,
+            "hasGreenPr": r_has_green_pr,
+            "evidenceRefCount": len(r_ev_refs),
+        }
     for t in tasks:
         par = t.get("parent")
         if isinstance(par, dict) and par.get("number") in task_by_num:

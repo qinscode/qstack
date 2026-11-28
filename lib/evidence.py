@@ -20,6 +20,25 @@ from lib.events import emit_event
 KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 PATCH_ID_CARRY_KINDS = ("review",)
+DEPENDENCY_MANIFEST_NAMES = frozenset({
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    "pyproject.toml",
+    "poetry.lock",
+    "uv.lock",
+    "requirements.txt",
+    "Pipfile.lock",
+    "Cargo.toml",
+    "Cargo.lock",
+    "go.mod",
+    "go.sum",
+    "Gemfile.lock",
+    "composer.lock",
+})
 
 
 def resolve_evidence_path(cfg):
@@ -64,24 +83,25 @@ def resolve_base_ref(cfg, explicit_base=None):
     return None, None
 
 
-def compute_patch_id(cfg, sha, base_ref=None):
-    """Compute `(patch_id, base_ref_name)` for `<base>...<sha>` using `git patch-id --stable`.
+def compute_patch_context(cfg, sha, base_ref=None):
+    """Compute patch-id, base ref, merge-base SHA, and changed file list for `<base>...<sha>`.
 
-    Returns `(None, None)` when `sha` is not a local commit, has no resolvable base, equals
+    Returns `None` when `sha` is not a local commit, has no resolvable base, equals
     its base, or produces an empty diff.
     """
     commit_sha = git("rev-parse", "--verify", f"{sha}^{{commit}}", cwd=cfg.cwd)
     if not commit_sha:
-        return None, None
+        return None
     commit_sha = commit_sha.lower()
 
     ref_name, base_sha = resolve_base_ref(cfg, explicit_base=base_ref)
     if not base_sha or base_sha == commit_sha:
-        return None, None
+        return None
 
     merge_base = git("merge-base", base_sha, commit_sha, cwd=cfg.cwd)
     if not merge_base or merge_base.lower() == commit_sha:
-        return None, None
+        return None
+    merge_base = merge_base.lower()
 
     diff_res = subprocess.run(
         ["git", "diff", "--binary", f"{merge_base}..{commit_sha}"],
@@ -89,7 +109,7 @@ def compute_patch_id(cfg, sha, base_ref=None):
         capture_output=True,
     )
     if diff_res.returncode != 0 or not diff_res.stdout.strip():
-        return None, None
+        return None
 
     pid_res = subprocess.run(
         ["git", "patch-id", "--stable"],
@@ -98,14 +118,61 @@ def compute_patch_id(cfg, sha, base_ref=None):
         capture_output=True,
     )
     if pid_res.returncode != 0:
-        return None, None
+        return None
     first_line = pid_res.stdout.decode("utf-8", errors="replace").strip().splitlines()
     if not first_line:
-        return None, None
+        return None
     token = first_line[0].split()[0].strip().lower()
     if not HEX_SHA_RE.fullmatch(token):
+        return None
+
+    names_res = run_cmd(["git", "diff", "--name-only", "-z", f"{merge_base}..{commit_sha}"], cwd=cfg.cwd)
+    changed_files = sorted({p for p in names_res.stdout.split("\x00") if p}) if names_res.returncode == 0 else []
+    return {
+        "patchId": token,
+        "patchBase": ref_name,
+        "mergeBase": merge_base,
+        "changedFiles": changed_files,
+    }
+
+
+def compute_patch_id(cfg, sha, base_ref=None):
+    """Compute `(patch_id, base_ref_name)` for `<base>...<sha>` using `git patch-id --stable`.
+
+    Returns `(None, None)` when `sha` is not a local commit, has no resolvable base, equals
+    its base, or produces an empty diff.
+    """
+    ctx = compute_patch_context(cfg, sha, base_ref=base_ref)
+    if not ctx:
         return None, None
-    return token, ref_name
+    return ctx["patchId"], ctx["patchBase"]
+
+
+def _patch_id_carry_rejection(cfg, record, target_ctx, current_repo):
+    """Return rejection reason if a patch-id review record is out of scope for `target_ctx`, else None."""
+    rec_base = record.get("patchBase")
+    tgt_base = target_ctx.get("patchBase")
+    if rec_base and tgt_base and rec_base != tgt_base:
+        return f"base ref changed ({rec_base} -> {tgt_base})"
+    rec_repo = record.get("repo")
+    if rec_repo and current_repo and rec_repo != current_repo:
+        return f"repo mismatch ({rec_repo} != {current_repo})"
+
+    old_mb = (record.get("mergeBase") or "").strip().lower()
+    new_mb = (target_ctx.get("mergeBase") or "").strip().lower()
+    if old_mb and new_mb and old_mb != new_mb:
+        diff_res = run_cmd(["git", "diff", "--name-only", "-z", f"{old_mb}..{new_mb}"], cwd=cfg.cwd)
+        if diff_res.returncode != 0:
+            return f"prior merge-base {old_mb[:12]} unreachable"
+        base_changed = [p for p in diff_res.stdout.split("\x00") if p]
+        patch_files = set(target_ctx.get("changedFiles") or [])
+        overlap = sorted(patch_files.intersection(base_changed))
+        if overlap:
+            return f"base modified overlapping file(s): {', '.join(overlap[:3])}"
+        dep_hits = sorted(p for p in base_changed if os.path.basename(p) in DEPENDENCY_MANIFEST_NAMES)
+        if dep_hits:
+            return f"base modified dependency manifest(s): {', '.join(dep_hits[:3])}"
+    return None
 
 
 def sha_matches(record_sha, target_sha):
@@ -195,7 +262,11 @@ def record_evidence(
             "(dirty records do not satisfy merge-watch)"
         )
 
-    patch_id, patch_base = compute_patch_id(cfg, resolved_sha, base_ref=base_ref)
+    patch_ctx = compute_patch_context(cfg, resolved_sha, base_ref=base_ref)
+    patch_id = patch_ctx["patchId"] if patch_ctx else None
+    patch_base = patch_ctx["patchBase"] if patch_ctx else None
+    merge_base = patch_ctx["mergeBase"] if patch_ctx else None
+    changed_files = patch_ctx["changedFiles"] if patch_ctx else None
     branch = git("branch", "--show-current", cwd=cfg.cwd) or None
     issue = issue_number_from_branch_name(branch)
     entry = {
@@ -203,6 +274,8 @@ def record_evidence(
         "sha": resolved_sha,
         "patchId": patch_id,
         "patchBase": patch_base,
+        "mergeBase": merge_base,
+        "changedFiles": changed_files,
         "kind": clean_kind,
         "status": clean_status,
         "source": source,
@@ -237,15 +310,44 @@ def record_evidence(
     return entry, path
 
 
-def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=None, verified_kinds=None):
+def _command_satisfies_policy(kind, record, verify_commands_map):
+    """Return True when `kind` has no command policy or `record['command']` matches a configured regex."""
+    patterns = (verify_commands_map or {}).get(kind) or []
+    if not patterns:
+        return True
+    cmd = record.get("command")
+    if not isinstance(cmd, str) or not cmd.strip():
+        return False
+    for pat in patterns:
+        if not isinstance(pat, str) or not pat.strip():
+            continue
+        try:
+            if re.search(pat, cmd):
+                return True
+        except re.error:
+            return False
+    return False
+
+
+def check_evidence(
+    cfg,
+    sha=None,
+    required=None,
+    base_ref=None,
+    allow_patch_id=None,
+    verified_kinds=None,
+    verify_commands=None,
+):
     """Verify each required evidence kind has a clean, latest 'pass' entry bound to `sha`.
 
     When `allow_patch_id` (defaulting to `merge.carryReviewOnPatchId`) is True, kinds in
     `PATCH_ID_CARRY_KINDS` (`review`) may inherit a clean latest record whose `patchId`
-    matches the current commit's stable branch patch-id whenever no exact-SHA record exists.
+    matches the current commit's stable branch patch-id whenever no exact-SHA record exists
+    and the base branch has not diverged across overlapping files or dependency manifests.
     Any kind listed in `verified_kinds` (defaulting to `merge.requireVerifiedKinds`) must
     additionally originate from `qstack verify` (`source == "verify"`), rejecting manual
-    self-reported `qstack evidence record` entries.
+    self-reported `qstack evidence record` entries. Any kind configured in `verify_commands`
+    (defaulting to `merge.verifyCommands`) must match at least one allowed command regex.
     """
     resolved_sha = resolve_sha(cfg, sha)
     merge_cfg = cfg.data.get("merge") or {}
@@ -256,17 +358,27 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
         if verified_kinds is not None
         else set(merge_cfg.get("requireVerifiedKinds") or [])
     )
+    verify_cmds_map = (
+        dict(verify_commands)
+        if verify_commands is not None
+        else dict(merge_cfg.get("verifyCommands") or {})
+    )
 
     all_records = read_evidence_records(cfg)
     exact_records = [r for r in all_records if sha_matches(r.get("sha"), resolved_sha)]
 
     need_patch_id = carry_enabled and any(k in PATCH_ID_CARRY_KINDS for k in req_list)
-    target_patch_id, patch_base = compute_patch_id(cfg, resolved_sha, base_ref=base_ref) if need_patch_id else (None, None)
+    target_ctx = compute_patch_context(cfg, resolved_sha, base_ref=base_ref) if need_patch_id else None
+    target_patch_id = target_ctx["patchId"] if target_ctx else None
+    patch_base = target_ctx["patchBase"] if target_ctx else None
+    current_repo = (cfg.data.get("repo") or {}).get("slug")
 
     missing = []
     failed = []
     dirty = []
     unverified = []
+    unmatched_command = []
+    patch_id_rejected = {}
     latest = {}
     matched_by = {}
     for kind in req_list:
@@ -281,12 +393,22 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
                 dirty.append(kind)
             elif kind in verified_set and last.get("source") != "verify":
                 unverified.append(kind)
+            elif not _command_satisfies_policy(kind, last, verify_cmds_map):
+                unmatched_command.append(kind)
             continue
 
-        if carry_enabled and kind in PATCH_ID_CARRY_KINDS and target_patch_id:
+        if carry_enabled and kind in PATCH_ID_CARRY_KINDS and target_patch_id and target_ctx:
             carried = [r for r in all_records if r.get("kind") == kind and r.get("patchId") == target_patch_id]
-            if carried:
-                last = carried[-1]
+            eligible = []
+            last_reject = None
+            for rec in carried:
+                rej = _patch_id_carry_rejection(cfg, rec, target_ctx, current_repo)
+                if rej is None:
+                    eligible.append(rec)
+                else:
+                    last_reject = rej
+            if eligible:
+                last = eligible[-1]
                 latest[kind] = last
                 matched_by[kind] = f"patch-id:{str(last.get('sha') or '')[:12]}"
                 if last.get("status") != "pass":
@@ -295,7 +417,11 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
                     dirty.append(kind)
                 elif kind in verified_set and last.get("source") != "verify":
                     unverified.append(kind)
+                elif not _command_satisfies_policy(kind, last, verify_cmds_map):
+                    unmatched_command.append(kind)
                 continue
+            if last_reject:
+                patch_id_rejected[kind] = last_reject
 
         missing.append(kind)
         latest[kind] = None
@@ -305,14 +431,18 @@ def check_evidence(cfg, sha=None, required=None, base_ref=None, allow_patch_id=N
         "sha": resolved_sha,
         "patchId": target_patch_id,
         "patchBase": patch_base,
+        "mergeBase": target_ctx["mergeBase"] if target_ctx else None,
         "carryReviewOnPatchId": carry_enabled,
         "required": req_list,
         "requireVerifiedKinds": sorted(verified_set),
-        "ok": not missing and not failed and not dirty and not unverified,
+        "verifyCommands": verify_cmds_map,
+        "ok": not missing and not failed and not dirty and not unverified and not unmatched_command,
         "missing": missing,
         "failed": failed,
         "dirty": dirty,
         "unverified": unverified,
+        "unmatchedCommand": unmatched_command,
+        "patchIdRejected": patch_id_rejected,
         "latest": latest,
         "matchedBy": matched_by,
     }
@@ -473,6 +603,11 @@ def cmd_evidence(cfg, args):
                         problems.append("dirty tree: " + ", ".join(result["dirty"]))
                     if result.get("unverified"):
                         problems.append("manual self-report rejected (run `qstack verify`): " + ", ".join(result["unverified"]))
+                    if result.get("unmatchedCommand"):
+                        problems.append("command does not match merge.verifyCommands: " + ", ".join(result["unmatchedCommand"]))
+                    if result.get("patchIdRejected"):
+                        rej_parts = [f"{k}: {why}" for k, why in result["patchIdRejected"].items()]
+                        problems.append("patch-id carry rejected (" + "; ".join(rej_parts) + ")")
                     print(f"FAIL: evidence check failed for {result['sha'][:12]} ({'; '.join(problems)})")
             return 0 if result["ok"] else 1
     except ValueError as err:
@@ -524,9 +659,11 @@ def cmd_verify(cfg, args):
     if not resolve_evidence_path(target_cfg):
         print("qstack: not inside a git checkout; cannot locate qstack evidence ledger", file=sys.stderr)
         return 1
-    if git("rev-parse", "--verify", "HEAD", cwd=git_root) is None:
+    head_before_raw = git("rev-parse", "--verify", "HEAD", cwd=git_root)
+    if head_before_raw is None:
         print("qstack: cannot verify on an unborn HEAD; create an initial commit first", file=sys.stderr)
         return 2
+    head_before = head_before_raw.lower()
 
     target_cfg.emit_warnings()
     dirty_before = is_working_tree_dirty(git_root)
@@ -557,35 +694,48 @@ def cmd_verify(cfg, args):
         if stderr_text:
             sys.stderr.write(stderr_text)
 
+    head_after_raw = git("rev-parse", "--verify", "HEAD", cwd=git_root)
+    head_after = head_after_raw.lower() if head_after_raw else None
+    head_moved = head_after != head_before
+
     dirty_after = is_working_tree_dirty(git_root)
-    dirty = dirty_before or dirty_after
-    status = "pass" if exit_code == 0 else "fail"
+    dirty = dirty_before or dirty_after or head_moved
+    status = "fail" if head_moved else ("pass" if exit_code == 0 else "fail")
     if ns.summary and ns.summary.strip():
         summary = ns.summary.strip()
     else:
         shown_cmd = cmd_str if len(cmd_str) <= 120 else cmd_str[:117] + "..."
         summary = f"{shown_cmd} -> exit {exit_code} ({duration_ms}ms)"
+    if head_moved:
+        summary = f"HEAD moved during verify ({head_before[:12]} -> {(head_after or 'none')[:12]}): {summary}"
 
     entry, path = record_evidence(
         target_cfg,
         kind=ns.kind,
         summary=summary,
+        sha=head_before,
         status=status,
         command=cmd_str,
         source="verify",
-        allow_dirty=(ns.allow_dirty or dirty_after),
+        allow_dirty=(ns.allow_dirty or dirty_after or head_moved),
         exit_code=exit_code,
         duration_ms=duration_ms,
         dirty_override=dirty,
     )
 
     dirtied_during_run = dirty_after and not dirty_before and not ns.allow_dirty
-    if dirtied_during_run:
+    if head_moved:
+        print(
+            f"qstack: error: HEAD moved during verify ({head_before[:12]} -> {(head_after or 'none')[:12]}); "
+            f"recorded fail evidence for {head_before[:12]} (excluded from merge-watch)",
+            file=sys.stderr,
+        )
+    elif dirtied_during_run:
         print(
             "qstack: warning: verification command modified the working tree; recorded with dirty=true (excluded from merge-watch)",
             file=sys.stderr,
         )
-    effective_exit = 1 if (dirtied_during_run and exit_code == 0) else exit_code
+    effective_exit = 1 if ((head_moved or dirtied_during_run) and exit_code == 0) else exit_code
 
     if ns.as_json:
         json.dump({
@@ -595,6 +745,9 @@ def cmd_verify(cfg, args):
             "effectiveExitCode": effective_exit,
             "durationMs": duration_ms,
             "dirty": dirty,
+            "headBefore": head_before,
+            "headAfter": head_after,
+            "headMoved": head_moved,
             "stdout": stdout_text,
             "stderr": stderr_text,
         }, sys.stdout, indent=2, ensure_ascii=False)

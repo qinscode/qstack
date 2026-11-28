@@ -244,6 +244,8 @@
       acQueueEmpty: "No pending acceptance criteria match the current filter.",
       acEditableTag: "Local Markdown",
       acGithubTag: "GitHub Issue",
+      acVerifEvidenced: "Verified evidence",
+      acVerifDeclared: "Manual check (unverified)",
       todosTitle: "Local Project Todos ({o} open · {t} total)",
       todoPlaceholder: "Add a verification item, AC follow-up, or todo...",
       todoRefPlaceholder: "Ref (#4352 / REQ-673)",
@@ -679,6 +681,8 @@
       acQueueEmpty: "当前筛选下暂无待验收 AC 项。",
       acEditableTag: "本地 Markdown",
       acGithubTag: "GitHub Issue",
+      acVerifEvidenced: "有验证证据",
+      acVerifDeclared: "人工声明（无自动证据）",
       todosTitle: "项目本地待办（未完成 {o} / 总计 {t}）",
       todoPlaceholder: "添加一条待验收事项、AC 跟进或待办...",
       todoRefPlaceholder: "关联 (#4352 / REQ-673)",
@@ -2397,11 +2401,23 @@
 
     if (task.acceptanceCriteria && task.acceptanceCriteria.total > 0) {
       const inheritedSpecPath = task.acInheritedFromSpec && task.reqDoc ? task.reqDoc.path : null;
+      const acVerif = task.acVerification || {};
+      const verifPill =
+        acVerif.status === "evidenced"
+          ? el("span", { className: "pill pill-ok" }, tr("acVerifEvidenced"))
+          : acVerif.status === "declared"
+            ? el("span", { className: "pill pill-warn" }, tr("acVerifDeclared"))
+            : null;
       sections.push(
         el(
           "div",
           null,
-          el("h2", { className: "detail-section-title" }, tr("acSection", { c: task.acceptanceCriteria.completed, t: task.acceptanceCriteria.total })),
+          el(
+            "div",
+            { className: "task-card-meta", style: { marginBottom: "6px", justifyContent: "space-between" } },
+            el("h2", { className: "detail-section-title", style: { margin: 0 } }, tr("acSection", { c: task.acceptanceCriteria.completed, t: task.acceptanceCriteria.total })),
+            verifPill
+          ),
           el(
             "ul",
             { className: "checklist" },
@@ -2690,11 +2706,23 @@
       );
     }
     if (req.acceptanceCriteria && req.acceptanceCriteria.total > 0) {
+      const rAcVerif = req.acVerification || {};
+      const rVerifPill =
+        rAcVerif.status === "evidenced"
+          ? el("span", { className: "pill pill-ok" }, tr("acVerifEvidenced"))
+          : rAcVerif.status === "declared"
+            ? el("span", { className: "pill pill-warn" }, tr("acVerifDeclared"))
+            : null;
       body.push(
         el(
           "div",
           null,
-          el("h2", { className: "detail-section-title" }, tr("specAcSec", { c: req.acceptanceCriteria.completed, t: req.acceptanceCriteria.total })),
+          el(
+            "div",
+            { className: "task-card-meta", style: { marginBottom: "6px", justifyContent: "space-between" } },
+            el("h2", { className: "detail-section-title", style: { margin: 0 } }, tr("specAcSec", { c: req.acceptanceCriteria.completed, t: req.acceptanceCriteria.total })),
+            rVerifPill
+          ),
           el(
             "ul",
             { className: "checklist" },
@@ -4286,6 +4314,7 @@
         id: `#${t.number}`,
         title: t.title,
         statusPill: t.verifyPending ? el("span", { className: "pill pill-warn" }, tr("specsVerifyPending")) : pillForStatus(t.boardStatus, t.completed),
+        acVerificationStatus: (t.acVerification || {}).status || null,
         url: t.url,
         cliCmd: `qstack task status --issue ${t.number}`,
         filePath: null,
@@ -4314,6 +4343,7 @@
             id: r.id,
             title: r.title,
             statusPill: pillForSpecStatus(r),
+            acVerificationStatus: (r.acVerification || {}).status || null,
             url: r.linkedIssue ? r.linkedIssue.url : null,
             cliCmd: r.linkedIssue ? `qstack task status --issue ${r.linkedIssue.number}` : null,
             filePath: r.path,
@@ -4333,6 +4363,7 @@
             id: r.id,
             title: r.title,
             statusPill: pillForSpecStatus(r),
+            acVerificationStatus: (r.acVerification || {}).status || null,
             url: r.linkedIssue ? r.linkedIssue.url : null,
             cliCmd: r.linkedIssue ? `qstack task status --issue ${r.linkedIssue.number}` : null,
             filePath: r.path,
@@ -4773,6 +4804,11 @@
                   "div",
                   { className: "task-card-meta" },
                   el("span", { className: g.editable ? "pill pill-ok" : "pill" }, g.editableKind === "github" ? tr("githubCheckboxEditableTag") : (g.editable ? tr("acEditableTag") : tr("acGithubTag"))),
+                  g.acVerificationStatus === "evidenced"
+                    ? el("span", { className: "pill pill-ok" }, tr("acVerifEvidenced"))
+                    : g.acVerificationStatus === "declared"
+                      ? el("span", { className: "pill pill-warn" }, tr("acVerifDeclared"))
+                      : null,
                   el("span", { className: "pill pill-warn num" }, tr("acLeft", { n: g.pendingCount })),
                   g.cliCmd ? el("button", { type: "button", className: "btn btn-sm", onClick: () => copyCommand(g.cliCmd, "CLI") }, "CLI") : null,
                   g.url ? el("a", { href: safeHref(g.url), target: "_blank", rel: "noopener noreferrer", className: "btn btn-sm" }, "GitHub") : null,

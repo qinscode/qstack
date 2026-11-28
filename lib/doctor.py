@@ -258,6 +258,29 @@ def cmd_doctor(cfg, args):
             add("FAIL", f"merge.requireVerifiedKinds = {req_verified!r}: must be a list of evidence kind strings (e.g. test, build)")
         elif req_verified:
             add("OK", f"merge.requireVerifiedKinds = {', '.join(req_verified)}")
+    verify_cmds = data["merge"].get("verifyCommands")
+    if verify_cmds is not None:
+        if not isinstance(verify_cmds, dict):
+            add("FAIL", f"merge.verifyCommands = {verify_cmds!r}: must be an object mapping evidence kinds to lists of regex strings")
+        else:
+            vc_bad = False
+            for kind_key, pats in verify_cmds.items():
+                if not isinstance(kind_key, str) or not KIND_RE.fullmatch(kind_key.strip()):
+                    add("FAIL", f"merge.verifyCommands: invalid evidence kind key {kind_key!r}")
+                    vc_bad = True
+                    continue
+                if not isinstance(pats, list) or any(not isinstance(p, str) or not p.strip() for p in pats):
+                    add("FAIL", f"merge.verifyCommands.{kind_key}: must be a list of non-empty regex strings")
+                    vc_bad = True
+                    continue
+                for pat in pats:
+                    try:
+                        re.compile(pat)
+                    except re.error as err:
+                        add("FAIL", f"merge.verifyCommands.{kind_key}: '{pat}' is not a valid regular expression ({err})")
+                        vc_bad = True
+            if verify_cmds and not vc_bad:
+                add("OK", f"merge.verifyCommands configured for: {', '.join(sorted(verify_cmds))}")
     carry_review = data["merge"].get("carryReviewOnPatchId", True)
     if not isinstance(carry_review, bool):
         add("FAIL", f"merge.carryReviewOnPatchId = {carry_review!r}: must be a boolean")

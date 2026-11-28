@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 
-from lib.common import git, parse_positive_int, read_json, run_cmd, utc_now_iso, write_atomic
+from lib.common import file_lock, git, parse_positive_int, read_json, run_cmd, utc_now_iso, write_atomic
 from lib.config import load_trusted_team_config
 from lib.events import emit_event, parse_iso_utc
 from lib.evidence import check_evidence, compute_patch_id, resolve_base_ref
@@ -49,8 +49,57 @@ def _active_map_file(base_dir):
     return os.path.join(base_dir, "active-by-worktree.json")
 
 
+def _autopilot_lock(base_dir):
+    return file_lock(os.path.join(base_dir, ".lock"))
+
+
 def _worktree_key(path):
     return os.path.realpath(path) if path else ""
+
+
+def _require_run_worktree(run_data):
+    """Validate that `run_data['worktree']` still exists, is a valid git checkout, and matches its branch.
+
+    Never falls back to `cfg.cwd` so deleted or switched worktrees fail closed.
+    """
+    run_id = run_data.get("id") or "(unknown)"
+    wt = run_data.get("worktree")
+    if not wt or not os.path.isdir(wt):
+        raise RuntimeError(
+            f"autopilot run '{run_id}' worktree no longer exists: {wt or '(none)'} "
+            f"(recreate the worktree or finalize with `qstack autopilot finish --run {run_id} --outcome aborted`)"
+        )
+    top = git("rev-parse", "--show-toplevel", cwd=wt)
+    if not top or os.path.realpath(top) != os.path.realpath(wt):
+        raise RuntimeError(f"autopilot run '{run_id}' worktree is not a valid git checkout: {wt}")
+    expected_branch = run_data.get("branch")
+    if expected_branch:
+        cur_branch = git("branch", "--show-current", cwd=wt) or ""
+        if cur_branch != expected_branch:
+            raise RuntimeError(
+                f"autopilot run '{run_id}' expects branch '{expected_branch}' in {wt}, "
+                f"found '{cur_branch or '(detached)'}'"
+            )
+    return wt
+
+
+def _commit_merged_into_default(cfg, run_data, commit_sha):
+    """Return `(True, ref_name)` if `commit_sha` is an ancestor of the project's default branch ref."""
+    if not commit_sha or commit_sha == "(unborn)":
+        return False, None
+    check_cwd = cfg.main_checkout or cfg.checkout or cfg.cwd
+    if not check_cwd or not os.path.isdir(check_cwd):
+        return False, None
+    default_branch = (cfg.data.get("repo") or {}).get("defaultBranch") or "main"
+    candidates = []
+    for ref in (f"refs/remotes/origin/{default_branch}", run_data.get("baseRef"), f"refs/heads/{default_branch}"):
+        if ref and ref not in candidates:
+            candidates.append(ref)
+    for ref in candidates:
+        if git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=check_cwd):
+            if run_cmd(["git", "merge-base", "--is-ancestor", commit_sha, ref], cwd=check_cwd).returncode == 0:
+                return True, ref
+    return False, None
 
 
 def _read_active_map(base_dir):
@@ -87,6 +136,7 @@ def _make_run_id(base_dir, goal):
 
 
 def _save_run(base_dir, run_data, set_active=None):
+    run_data["revision"] = int(run_data.get("revision") or 0) + 1
     path = _run_path(base_dir, run_data["id"])
     write_atomic(path, json.dumps(run_data, indent=2, ensure_ascii=False) + "\n")
     active_path = _active_file(base_dir)
@@ -110,6 +160,11 @@ def _save_run(base_dir, run_data, set_active=None):
         if wt_key and active_map.get(wt_key) == run_data["id"]:
             del active_map[wt_key]
             map_changed = True
+        else:
+            stale_keys = [k for k, v in active_map.items() if v == run_data["id"]]
+            for k in stale_keys:
+                del active_map[k]
+                map_changed = True
     if map_changed:
         write_atomic(_active_map_file(base_dir), json.dumps(active_map, indent=2, ensure_ascii=False) + "\n")
     return path
@@ -133,7 +188,7 @@ def _list_runs(base_dir):
     return out
 
 
-def load_run(cfg, run_id=None, required=True, same_worktree_only=False):
+def load_run(cfg, run_id=None, required=True, same_worktree_only=False, allow_unique_resumable=False):
     """Load an explicit or active autopilot run manifest. Returns `(data, path)` or `(None, None)`."""
     base_dir = resolve_autopilot_dir(cfg)
     if not base_dir:
@@ -154,7 +209,12 @@ def load_run(cfg, run_id=None, required=True, same_worktree_only=False):
         if mapped_id:
             path = _run_path(base_dir, mapped_id)
             if os.path.isfile(path):
-                return read_json(path), path
+                mapped_data = read_json(path)
+                if (not same_worktree_only) or (
+                    _worktree_key(mapped_data.get("worktree")) == cur_wt
+                    and mapped_data.get("status") in ("running", "paused", "parked")
+                ):
+                    return mapped_data, path
 
     if same_worktree_only:
         runs = _list_runs(base_dir)
@@ -165,8 +225,15 @@ def load_run(cfg, run_id=None, required=True, same_worktree_only=False):
         ]
         if matching:
             return matching[-1]
+        if allow_unique_resumable:
+            resumable = [item for item in runs if item[0].get("status") in ("paused", "parked")]
+            if len(resumable) == 1:
+                return resumable[0]
+            if len(resumable) > 1:
+                ids = ", ".join(item[0]["id"] for item in resumable)
+                raise RuntimeError(f"multiple paused/parked autopilot runs exist ({ids}); pass --run <id>")
         if required:
-            raise RuntimeError("no active autopilot run found for this worktree")
+            raise RuntimeError("no active autopilot run found for this worktree (pass --run <id> to target another run)")
         return None, None
 
     active_path = _active_file(base_dir)
@@ -331,8 +398,9 @@ def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
                 sha=head,
                 required=req_evidence,
                 base_ref=base_ref,
-                allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)),
+                allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)) and not bool(high_risk),
                 verified_kinds=merge_cfg.get("requireVerifiedKinds") or [],
+                verify_commands=merge_cfg.get("verifyCommands") or {},
             )
             if not ev_res["ok"]:
                 unmet = [
@@ -340,6 +408,7 @@ def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
                     *(f"{k}=fail" for k in ev_res["failed"]),
                     *(f"{k}=dirty" for k in ev_res.get("dirty") or []),
                     *(f"{k}=unverified" for k in ev_res.get("unverified") or []),
+                    *(f"{k}=command" for k in ev_res.get("unmatchedCommand") or []),
                 ]
                 reasons.append(f"missing/failed required evidence for {head[:12]}: {', '.join(unmet)}")
 
@@ -568,13 +637,6 @@ def cmd_autopilot(cfg, args):
             if not goal or not predicate:
                 raise ValueError("--goal and --predicate must be non-empty")
 
-            existing, _ = load_run(cfg, required=False, same_worktree_only=True)
-            if existing and existing.get("status") == "running" and not ns.force:
-                raise RuntimeError(
-                    f"autopilot run '{existing['id']}' is already running in this worktree (branch: {existing.get('branch')}); "
-                    "use `qstack autopilot status`, `pause`, `finish`, or pass --force"
-                )
-
             ap_defaults = (cfg.data.get("pace") or {}).get("autopilot") or {}
             max_iter = ns.max_iterations if ns.max_iterations is not None else int(ap_defaults.get("maxIterations", 8))
             max_stag = ns.max_stagnant if ns.max_stagnant is not None else int(ap_defaults.get("maxStagnant", 2))
@@ -590,63 +652,74 @@ def cmd_autopilot(cfg, args):
                 issue_num = extract_issue_number_from_branch(cfg, branch)
 
             base_ref_name, _ = resolve_base_ref(cfg)
-            run_id = _make_run_id(base_dir, goal)
             trail_path = resolve_trail_path(cfg, explicit_file=ns.trail, issue=issue_num)
-            head, _snap_lines, snap_digest = compute_tree_snapshot(cfg.cwd, exclude_paths=[trail_path])
-            now = utc_now_iso()
-
-            prior_rows, _ = read_trail_rows(trail_path)
-            prior_span = prior_ts_range(prior_rows)
-            start_why = f"Predicate: {predicate}"
-            if prior_span:
-                start_why = f"Prior trail {prior_span}; Predicate: {predicate}"
-            append_trail_row(
-                trail_path,
-                phase="start",
-                decision=f"Start autopilot ({ns.mode}): {goal}",
-                why=start_why,
-                evidence=f"run:{run_id}, commit {head[:12]}" if head != "(unborn)" else f"run:{run_id}",
-                result="open",
-                ts=now,
-            )
-
             merge_policy, policy_reasons = _trusted_merge_policy_summary(cfg)
-            run_data = {
-                "id": run_id,
-                "mode": ns.mode,
-                "status": "running",
-                "goal": goal,
-                "predicate": predicate,
-                "predicateCmd": ns.predicate_cmd.strip() if ns.predicate_cmd else None,
-                "issue": issue_num,
-                "branch": branch or None,
-                "worktree": cfg.checkout,
-                "baseRef": base_ref_name,
-                "trailPath": trail_path,
-                "resumeNotePath": None,
-                "startedAt": now,
-                "updatedAt": now,
-                "endedAt": None,
-                "pausedAt": None,
-                "pausedSeconds": 0.0,
-                "limits": {
-                    "maxIterations": max_iter,
-                    "maxStagnant": max_stag,
-                    "budgetMinutes": budget_m,
-                },
-                "counters": {
-                    "iterations": 0,
-                    "kept": 0,
-                    "reverted": 0,
-                    "stagnantStreak": 0,
-                },
-                "lastHead": head,
-                "lastSnapshotHash": snap_digest,
-                "history": [],
-                "stopReason": None,
-                "trailAuditedBy": None,
-            }
-            _save_run(base_dir, run_data, set_active=True)
+
+            with _autopilot_lock(base_dir):
+                existing, _ = load_run(cfg, required=False, same_worktree_only=True)
+                if existing and existing.get("status") == "running" and not ns.force:
+                    raise RuntimeError(
+                        f"autopilot run '{existing['id']}' is already running in this worktree (branch: {existing.get('branch')}); "
+                        "use `qstack autopilot status`, `pause`, `finish`, or pass --force"
+                    )
+
+                run_id = _make_run_id(base_dir, goal)
+                head, _snap_lines, snap_digest = compute_tree_snapshot(cfg.cwd, exclude_paths=[trail_path])
+                now = utc_now_iso()
+
+                prior_rows, _ = read_trail_rows(trail_path)
+                prior_span = prior_ts_range(prior_rows)
+                start_why = f"Predicate: {predicate}"
+                if prior_span:
+                    start_why = f"Prior trail {prior_span}; Predicate: {predicate}"
+                append_trail_row(
+                    trail_path,
+                    phase="start",
+                    decision=f"Start autopilot ({ns.mode}): {goal}",
+                    why=start_why,
+                    evidence=f"run:{run_id}, commit {head[:12]}" if head != "(unborn)" else f"run:{run_id}",
+                    result="open",
+                    ts=now,
+                )
+
+                run_data = {
+                    "id": run_id,
+                    "revision": 0,
+                    "mode": ns.mode,
+                    "status": "running",
+                    "goal": goal,
+                    "predicate": predicate,
+                    "predicateCmd": ns.predicate_cmd.strip() if ns.predicate_cmd else None,
+                    "issue": issue_num,
+                    "branch": branch or None,
+                    "worktree": cfg.checkout,
+                    "baseRef": base_ref_name,
+                    "trailPath": trail_path,
+                    "resumeNotePath": None,
+                    "startedAt": now,
+                    "updatedAt": now,
+                    "endedAt": None,
+                    "pausedAt": None,
+                    "pausedSeconds": 0.0,
+                    "limits": {
+                        "maxIterations": max_iter,
+                        "maxStagnant": max_stag,
+                        "budgetMinutes": budget_m,
+                    },
+                    "counters": {
+                        "iterations": 0,
+                        "kept": 0,
+                        "reverted": 0,
+                        "stagnantStreak": 0,
+                    },
+                    "lastHead": head,
+                    "lastSnapshotHash": snap_digest,
+                    "history": [],
+                    "stopReason": None,
+                    "trailAuditedBy": None,
+                }
+                _save_run(base_dir, run_data, set_active=True)
+
             emit_event(cfg, "autopilot.start", {
                 "runId": run_id,
                 "mode": ns.mode,
@@ -669,135 +742,154 @@ def cmd_autopilot(cfg, args):
             return 0
 
         if ns.subcmd == "tick":
-            run_data, _ = load_run(cfg, run_id=ns.run_id, required=True)
-            if run_data.get("status") != "running":
-                raise RuntimeError(
-                    f"autopilot run '{run_data['id']}' has status '{run_data.get('status')}', not 'running' "
-                    "(use `qstack autopilot resume` first)"
-                )
-
-            target_dir = run_data.get("worktree") if run_data.get("worktree") and os.path.isdir(run_data["worktree"]) else cfg.cwd
-            head, _snap_lines, snap_digest = compute_tree_snapshot(target_dir, exclude_paths=_own_artifacts(run_data))
-            tree_changed = (head != run_data.get("lastHead")) or (snap_digest != run_data.get("lastSnapshotHash"))
-            now = utc_now_iso()
-            elapsed = _elapsed_minutes(run_data)
-
-            counters = run_data["counters"]
-            limits = run_data["limits"]
-            counters["iterations"] += 1
-            iter_n = counters["iterations"]
             claimed_met = bool(ns.predicate_met or ns.outcome == "verified")
+            with _autopilot_lock(base_dir):
+                initial_run, _ = load_run(cfg, run_id=ns.run_id, required=True, same_worktree_only=True)
+                if initial_run.get("status") != "running":
+                    raise RuntimeError(
+                        f"autopilot run '{initial_run['id']}' has status '{initial_run.get('status')}', not 'running' "
+                        "(use `qstack autopilot resume` first)"
+                    )
+                resolved_run_id = initial_run["id"]
+                expected_rev = int(initial_run.get("revision") or 0)
+                target_dir = _require_run_worktree(initial_run)
+                pred_cmd = initial_run.get("predicateCmd") if claimed_met else None
+
+            # Run external predicate command outside the global autopilot lock so parallel worktrees do not block.
             predicate_cmd_check = None
-            predicate_met = claimed_met
-            if claimed_met and run_data.get("predicateCmd"):
-                cmd_ok, cmd_rc, cmd_snip = _run_predicate_cmd(run_data["predicateCmd"], target_dir)
+            if pred_cmd:
+                cmd_ok, cmd_rc, cmd_snip = _run_predicate_cmd(pred_cmd, target_dir)
                 predicate_cmd_check = {
-                    "command": run_data["predicateCmd"],
+                    "command": pred_cmd,
                     "passed": cmd_ok,
                     "exitCode": cmd_rc,
                     "output": cmd_snip,
                 }
-                if not cmd_ok:
+
+            with _autopilot_lock(base_dir):
+                run_data, _ = load_run(cfg, run_id=resolved_run_id, required=True)
+                if int(run_data.get("revision") or 0) != expected_rev:
+                    raise RuntimeError(
+                        f"autopilot run '{resolved_run_id}' was modified concurrently "
+                        f"(expected revision {expected_rev}, found {run_data.get('revision')}); retry"
+                    )
+                if run_data.get("status") != "running":
+                    raise RuntimeError(
+                        f"autopilot run '{run_data['id']}' has status '{run_data.get('status')}', not 'running' "
+                        "(use `qstack autopilot resume` first)"
+                    )
+                target_dir = _require_run_worktree(run_data)
+                head, _snap_lines, snap_digest = compute_tree_snapshot(target_dir, exclude_paths=_own_artifacts(run_data))
+                tree_changed = (head != run_data.get("lastHead")) or (snap_digest != run_data.get("lastSnapshotHash"))
+                now = utc_now_iso()
+                elapsed = _elapsed_minutes(run_data)
+
+                counters = run_data["counters"]
+                limits = run_data["limits"]
+                counters["iterations"] += 1
+                iter_n = counters["iterations"]
+                predicate_met = claimed_met
+                if predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
                     predicate_met = False
 
-            if predicate_met:
-                counters["kept"] += 1
-                counters["stagnantStreak"] = 0
-                stagnant_this = False
-            elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
-                counters["stagnantStreak"] += 1
-                stagnant_this = True
-            elif ns.outcome == "advanced":
-                counters["kept"] += 1
-                if tree_changed:
+                if predicate_met:
+                    counters["kept"] += 1
                     counters["stagnantStreak"] = 0
                     stagnant_this = False
-                else:
+                elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
                     counters["stagnantStreak"] += 1
                     stagnant_this = True
-            elif ns.outcome == "reverted":
-                counters["reverted"] += 1
-                counters["stagnantStreak"] += 1
-                stagnant_this = True
-            else:
-                stagnant_this = True
+                elif ns.outcome == "advanced":
+                    counters["kept"] += 1
+                    if tree_changed:
+                        counters["stagnantStreak"] = 0
+                        stagnant_this = False
+                    else:
+                        counters["stagnantStreak"] += 1
+                        stagnant_this = True
+                elif ns.outcome == "reverted":
+                    counters["reverted"] += 1
+                    counters["stagnantStreak"] += 1
+                    stagnant_this = True
+                else:
+                    stagnant_this = True
 
-            action = "continue"
-            breaker_reason = None
-            if predicate_met:
-                action = "ready_to_finish"
-            elif ns.outcome == "blocked":
-                action = "park"
-                breaker_reason = f"blocked: {ns.summary.strip()}"
-                run_data["status"] = "parked"
-                run_data["pausedAt"] = now
-                run_data["stopReason"] = breaker_reason
-            elif elapsed >= limits["budgetMinutes"]:
-                action = "stop_budget"
-                breaker_reason = f"wall-clock budget reached ({elapsed:.1f}m >= {limits['budgetMinutes']}m)"
-                run_data["status"] = "parked"
-                run_data["pausedAt"] = now
-                run_data["stopReason"] = breaker_reason
-            elif counters["iterations"] >= limits["maxIterations"]:
-                action = "stop_iterations"
-                breaker_reason = f"max iterations reached ({counters['iterations']}/{limits['maxIterations']})"
-                run_data["status"] = "parked"
-                run_data["pausedAt"] = now
-                run_data["stopReason"] = breaker_reason
-            elif counters["stagnantStreak"] >= limits["maxStagnant"]:
-                action = "stop_stagnant"
-                breaker_reason = f"stagnant for {counters['stagnantStreak']} consecutive iterations (no measurable progress)"
-                run_data["status"] = "parked"
-                run_data["pausedAt"] = now
-                run_data["stopReason"] = breaker_reason
-            elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
-                action = "predicate_failed"
-                snip = f": {predicate_cmd_check['output']}" if predicate_cmd_check["output"] else ""
-                breaker_reason = (
-                    f"predicate command failed (exit {predicate_cmd_check['exitCode']}): "
-                    f"{predicate_cmd_check['command']}{snip}"
+                action = "continue"
+                breaker_reason = None
+                if predicate_met:
+                    action = "ready_to_finish"
+                elif ns.outcome == "blocked":
+                    action = "park"
+                    breaker_reason = f"blocked: {ns.summary.strip()}"
+                    run_data["status"] = "parked"
+                    run_data["pausedAt"] = now
+                    run_data["stopReason"] = breaker_reason
+                elif elapsed >= limits["budgetMinutes"]:
+                    action = "stop_budget"
+                    breaker_reason = f"wall-clock budget reached ({elapsed:.1f}m >= {limits['budgetMinutes']}m)"
+                    run_data["status"] = "parked"
+                    run_data["pausedAt"] = now
+                    run_data["stopReason"] = breaker_reason
+                elif counters["iterations"] >= limits["maxIterations"]:
+                    action = "stop_iterations"
+                    breaker_reason = f"max iterations reached ({counters['iterations']}/{limits['maxIterations']})"
+                    run_data["status"] = "parked"
+                    run_data["pausedAt"] = now
+                    run_data["stopReason"] = breaker_reason
+                elif counters["stagnantStreak"] >= limits["maxStagnant"]:
+                    action = "stop_stagnant"
+                    breaker_reason = f"stagnant for {counters['stagnantStreak']} consecutive iterations (no measurable progress)"
+                    run_data["status"] = "parked"
+                    run_data["pausedAt"] = now
+                    run_data["stopReason"] = breaker_reason
+                elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
+                    action = "predicate_failed"
+                    snip = f": {predicate_cmd_check['output']}" if predicate_cmd_check["output"] else ""
+                    breaker_reason = (
+                        f"predicate command failed (exit {predicate_cmd_check['exitCode']}): "
+                        f"{predicate_cmd_check['command']}{snip}"
+                    )
+
+                phase = ns.phase.strip() if ns.phase else f"iter-{iter_n}"
+                why = ns.why.strip() if ns.why else ns.summary.strip()
+                if predicate_met:
+                    trail_result = "predicate-met"
+                elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
+                    trail_result = f"predicate-cmd-failed (exit {predicate_cmd_check['exitCode']})"
+                elif action != "continue":
+                    trail_result = f"{ns.outcome} ({action})"
+                else:
+                    trail_result = ns.outcome
+                append_trail_row(
+                    run_data["trailPath"],
+                    phase=phase,
+                    decision=ns.summary.strip(),
+                    why=why,
+                    evidence=ns.evidence.strip(),
+                    result=trail_result,
+                    ts=now,
                 )
 
-            phase = ns.phase.strip() if ns.phase else f"iter-{iter_n}"
-            why = ns.why.strip() if ns.why else ns.summary.strip()
-            if predicate_met:
-                trail_result = "predicate-met"
-            elif predicate_cmd_check is not None and not predicate_cmd_check["passed"]:
-                trail_result = f"predicate-cmd-failed (exit {predicate_cmd_check['exitCode']})"
-            elif action != "continue":
-                trail_result = f"{ns.outcome} ({action})"
-            else:
-                trail_result = ns.outcome
-            append_trail_row(
-                run_data["trailPath"],
-                phase=phase,
-                decision=ns.summary.strip(),
-                why=why,
-                evidence=ns.evidence.strip(),
-                result=trail_result,
-                ts=now,
-            )
-
-            run_data["lastHead"] = head
-            run_data["lastSnapshotHash"] = snap_digest
-            run_data["updatedAt"] = now
-            hist_entry = {
-                "n": iter_n,
-                "ts": now,
-                "phase": phase,
-                "outcome": ns.outcome,
-                "predicateMet": predicate_met,
-                "treeChanged": tree_changed,
-                "stagnant": stagnant_this,
-                "action": action,
-                "head": head,
-                "evidence": ns.evidence.strip(),
-                "summary": ns.summary.strip(),
-            }
-            if predicate_cmd_check is not None:
-                hist_entry["predicateCmdCheck"] = predicate_cmd_check
-            run_data["history"].append(hist_entry)
-            _save_run(base_dir, run_data, set_active=True)
+                run_data["lastHead"] = head
+                run_data["lastSnapshotHash"] = snap_digest
+                run_data["updatedAt"] = now
+                hist_entry = {
+                    "n": iter_n,
+                    "ts": now,
+                    "phase": phase,
+                    "outcome": ns.outcome,
+                    "predicateMet": predicate_met,
+                    "treeChanged": tree_changed,
+                    "stagnant": stagnant_this,
+                    "action": action,
+                    "head": head,
+                    "evidence": ns.evidence.strip(),
+                    "summary": ns.summary.strip(),
+                }
+                if predicate_cmd_check is not None:
+                    hist_entry["predicateCmdCheck"] = predicate_cmd_check
+                run_data["history"].append(hist_entry)
+                _save_run(base_dir, run_data, set_active=True)
 
             emit_event(cfg, "autopilot.tick", {
                 "runId": run_data["id"],
@@ -898,41 +990,42 @@ def cmd_autopilot(cfg, args):
             return 0
 
         if ns.subcmd == "pause":
-            run_data, _ = load_run(cfg, run_id=ns.run_id, required=True)
-            if run_data.get("status") in ("completed", "aborted"):
-                raise RuntimeError(f"cannot pause finished run '{run_data['id']}' (status: {run_data['status']})")
-            target_dir = run_data.get("worktree") if run_data.get("worktree") and os.path.isdir(run_data["worktree"]) else cfg.cwd
-            note_path = _resolve_resume_note_path(cfg, base_dir, run_data)
-            artifacts = _own_artifacts(run_data, extra=(note_path,))
-            wip_sha = None
-            if ns.wip_commit:
-                wip_sha, dirty_lines = _make_wip_commit(target_dir, run_data["id"], ns.reason, exclude_paths=artifacts)
-            else:
-                dirty_lines = _dirty_lines(target_dir, exclude_paths=artifacts)
+            with _autopilot_lock(base_dir):
+                run_data, _ = load_run(cfg, run_id=ns.run_id, required=True, same_worktree_only=True)
+                if run_data.get("status") in ("completed", "aborted"):
+                    raise RuntimeError(f"cannot pause finished run '{run_data['id']}' (status: {run_data['status']})")
+                target_dir = _require_run_worktree(run_data)
+                note_path = _resolve_resume_note_path(cfg, base_dir, run_data)
+                artifacts = _own_artifacts(run_data, extra=(note_path,))
+                wip_sha = None
+                if ns.wip_commit:
+                    wip_sha, dirty_lines = _make_wip_commit(target_dir, run_data["id"], ns.reason, exclude_paths=artifacts)
+                else:
+                    dirty_lines = _dirty_lines(target_dir, exclude_paths=artifacts)
 
-            head, _snap_lines, snap_digest = compute_tree_snapshot(target_dir, exclude_paths=artifacts)
-            now = utc_now_iso()
-            run_data["status"] = "paused"
-            run_data["updatedAt"] = now
-            if not run_data.get("pausedAt"):
-                run_data["pausedAt"] = now
-            run_data["stopReason"] = ns.reason.strip()
-            run_data["lastHead"] = head
-            run_data["lastSnapshotHash"] = snap_digest
-            _write_resume_note(note_path, run_data, ns.reason.strip(), ns.next_step.strip(), wip_sha, dirty_lines)
-            run_data["resumeNotePath"] = note_path
-            _save_run(base_dir, run_data, set_active=True)
+                head, _snap_lines, snap_digest = compute_tree_snapshot(target_dir, exclude_paths=artifacts)
+                now = utc_now_iso()
+                run_data["status"] = "paused"
+                run_data["updatedAt"] = now
+                if not run_data.get("pausedAt"):
+                    run_data["pausedAt"] = now
+                run_data["stopReason"] = ns.reason.strip()
+                run_data["lastHead"] = head
+                run_data["lastSnapshotHash"] = snap_digest
+                _write_resume_note(note_path, run_data, ns.reason.strip(), ns.next_step.strip(), wip_sha, dirty_lines)
+                run_data["resumeNotePath"] = note_path
+                _save_run(base_dir, run_data, set_active=True)
 
-            ev_ptr = f"commit {wip_sha[:12]}, {note_path}" if wip_sha else note_path
-            append_trail_row(
-                run_data["trailPath"],
-                phase="pause",
-                decision=f"Pause autopilot: {ns.reason.strip()}",
-                why=f"Next on resume: {ns.next_step.strip()}",
-                evidence=ev_ptr,
-                result="paused",
-                ts=now,
-            )
+                ev_ptr = f"commit {wip_sha[:12]}, {note_path}" if wip_sha else note_path
+                append_trail_row(
+                    run_data["trailPath"],
+                    phase="pause",
+                    decision=f"Pause autopilot: {ns.reason.strip()}",
+                    why=f"Next on resume: {ns.next_step.strip()}",
+                    evidence=ev_ptr,
+                    result="paused",
+                    ts=now,
+                )
             emit_event(cfg, "autopilot.pause", {"runId": run_data["id"], "wipCommit": wip_sha, "dirty": bool(dirty_lines)})
 
             out_payload = {
@@ -956,50 +1049,59 @@ def cmd_autopilot(cfg, args):
             return 0
 
         if ns.subcmd == "resume":
-            run_data, _ = load_run(cfg, run_id=ns.run_id, required=True)
-            if run_data.get("status") not in ("paused", "parked"):
-                raise RuntimeError(
-                    f"autopilot run '{run_data['id']}' has status '{run_data.get('status')}'; only paused or parked runs can be resumed"
-                )
             if ns.extra_iterations < 0 or ns.extra_minutes < 0:
                 raise ValueError("--extra-iterations and --extra-minutes must be >= 0")
 
-            target_dir = run_data.get("worktree") if run_data.get("worktree") and os.path.isdir(run_data["worktree"]) else cfg.cwd
-            head, _snap_lines, snap_digest = compute_tree_snapshot(target_dir, exclude_paths=_own_artifacts(run_data))
-            prior_head = run_data.get("lastHead")
-            now = utc_now_iso()
+            with _autopilot_lock(base_dir):
+                run_data, _ = load_run(
+                    cfg,
+                    run_id=ns.run_id,
+                    required=True,
+                    same_worktree_only=True,
+                    allow_unique_resumable=True,
+                )
+                if run_data.get("status") not in ("paused", "parked"):
+                    raise RuntimeError(
+                        f"autopilot run '{run_data['id']}' has status '{run_data.get('status')}'; only paused or parked runs can be resumed"
+                    )
 
-            if ns.extra_iterations:
-                run_data["limits"]["maxIterations"] += ns.extra_iterations
-            if ns.extra_minutes:
-                run_data["limits"]["budgetMinutes"] += ns.extra_minutes
+                target_dir = _require_run_worktree(run_data)
+                head, _snap_lines, snap_digest = compute_tree_snapshot(target_dir, exclude_paths=_own_artifacts(run_data))
+                prior_head = run_data.get("lastHead")
+                now = utc_now_iso()
 
-            prior_rows, _ = read_trail_rows(run_data["trailPath"])
-            span = prior_ts_range(prior_rows)
-            agent_label = ns.agent_id.strip() if ns.agent_id else f"resume-{utc_now_iso()}"
-            append_trail_row(
-                run_data["trailPath"],
-                phase="start",
-                decision=f"Resume autopilot run {run_data['id']}",
-                why=f"Prior trail range: {span or 'empty'}; inherited prior verified work without redoing it",
-                evidence=f"agent:{agent_label}, commit {head[:12]}" if head != "(unborn)" else f"agent:{agent_label}",
-                result="open",
-                ts=now,
-            )
+                if ns.extra_iterations:
+                    run_data["limits"]["maxIterations"] += ns.extra_iterations
+                if ns.extra_minutes:
+                    run_data["limits"]["budgetMinutes"] += ns.extra_minutes
 
-            if run_data.get("pausedAt"):
-                paused_dt = parse_iso_utc(run_data["pausedAt"])
-                now_dt = parse_iso_utc(now)
-                if paused_dt is not None and now_dt is not None and now_dt > paused_dt:
-                    run_data["pausedSeconds"] = float(run_data.get("pausedSeconds") or 0.0) + (now_dt - paused_dt).total_seconds()
-            run_data["pausedAt"] = None
-            run_data["status"] = "running"
-            run_data["stopReason"] = None
-            run_data["updatedAt"] = now
-            run_data["counters"]["stagnantStreak"] = 0
-            run_data["lastHead"] = head
-            run_data["lastSnapshotHash"] = snap_digest
-            _save_run(base_dir, run_data, set_active=True)
+                prior_rows, _ = read_trail_rows(run_data["trailPath"])
+                span = prior_ts_range(prior_rows)
+                agent_label = ns.agent_id.strip() if ns.agent_id else f"resume-{utc_now_iso()}"
+                append_trail_row(
+                    run_data["trailPath"],
+                    phase="start",
+                    decision=f"Resume autopilot run {run_data['id']}",
+                    why=f"Prior trail range: {span or 'empty'}; inherited prior verified work without redoing it",
+                    evidence=f"agent:{agent_label}, commit {head[:12]}" if head != "(unborn)" else f"agent:{agent_label}",
+                    result="open",
+                    ts=now,
+                )
+
+                if run_data.get("pausedAt"):
+                    paused_dt = parse_iso_utc(run_data["pausedAt"])
+                    now_dt = parse_iso_utc(now)
+                    if paused_dt is not None and now_dt is not None and now_dt > paused_dt:
+                        run_data["pausedSeconds"] = float(run_data.get("pausedSeconds") or 0.0) + (now_dt - paused_dt).total_seconds()
+                run_data["pausedAt"] = None
+                run_data["status"] = "running"
+                run_data["stopReason"] = None
+                run_data["updatedAt"] = now
+                run_data["counters"]["stagnantStreak"] = 0
+                run_data["lastHead"] = head
+                run_data["lastSnapshotHash"] = snap_digest
+                _save_run(base_dir, run_data, set_active=True)
+
             emit_event(cfg, "autopilot.resume", {
                 "runId": run_data["id"],
                 "extraIterations": ns.extra_iterations,
@@ -1029,35 +1131,141 @@ def cmd_autopilot(cfg, args):
             return 0
 
         if ns.subcmd == "finish":
-            run_data, _ = load_run(cfg, run_id=ns.run_id, required=True)
-            trail_audit = audit_trail(cfg, run_data["trailPath"])
-            if ns.strict_trail and ns.outcome == "completed" and not trail_audit["ok"]:
-                if ns.as_json:
-                    json.dump({"ok": False, "error": "trail audit-check failed", "trailAudit": trail_audit}, sys.stdout, indent=2, ensure_ascii=False)
-                    print()
-                else:
-                    print(f"qstack: refusing to finish as completed: trail audit failed for {run_data['trailPath']}", file=sys.stderr)
-                return 1
+            pred_cmd_to_run = None
+            pred_target_dir = None
+            predicate_verified = None
+            predicate_cmd_check = None
 
-            now = utc_now_iso()
-            ev = ns.evidence.strip() if ns.evidence else f"commit {str(run_data.get('lastHead') or '')[:12]}"
-            why = f"Final outcome: {ns.outcome}" + (f"; trail audited by {ns.audited_by.strip()}" if ns.audited_by else "")
-            append_trail_row(
-                run_data["trailPath"],
-                phase="finish",
-                decision=ns.summary.strip(),
-                why=why,
-                evidence=ev,
-                result=ns.outcome,
-                ts=now,
-            )
-            run_data["status"] = ns.outcome
-            run_data["stopReason"] = ns.summary.strip()
-            run_data["updatedAt"] = now
-            run_data["endedAt"] = now
-            if ns.audited_by:
-                run_data["trailAuditedBy"] = ns.audited_by.strip()
-            _save_run(base_dir, run_data, set_active=(ns.outcome == "parked"))
+            with _autopilot_lock(base_dir):
+                initial_run, _ = load_run(cfg, run_id=ns.run_id, required=True, same_worktree_only=True)
+                resolved_run_id = initial_run["id"]
+                expected_rev = int(initial_run.get("revision") or 0)
+                cur_status = initial_run.get("status")
+                if cur_status in ("completed", "aborted"):
+                    raise RuntimeError(f"autopilot run '{resolved_run_id}' is already finalized (status: {cur_status})")
+
+                if ns.outcome == "completed":
+                    if cur_status != "running":
+                        raise RuntimeError(
+                            f"cannot finish autopilot run '{resolved_run_id}' as completed from status '{cur_status}' "
+                            "(resume and verify first)"
+                        )
+                    pred_cmd = initial_run.get("predicateCmd")
+                    history = list(initial_run.get("history") or [])
+                    if pred_cmd:
+                        wt_path = initial_run.get("worktree")
+                        if wt_path and os.path.isdir(wt_path):
+                            pred_target_dir = _require_run_worktree(initial_run)
+                            pred_cmd_to_run = pred_cmd
+                        else:
+                            passing_ticks = [
+                                h for h in history
+                                if h.get("predicateMet") is True
+                                and isinstance(h.get("predicateCmdCheck"), dict)
+                                and h["predicateCmdCheck"].get("passed") is True
+                            ]
+                            if not passing_ticks:
+                                raise RuntimeError(
+                                    f"cannot finish autopilot run '{resolved_run_id}' as completed: "
+                                    f"worktree {wt_path or '(none)'} is missing and no passing --predicate-cmd tick was recorded"
+                                )
+                            last_pass = passing_ticks[-1]
+                            merged_ok, merged_ref = _commit_merged_into_default(cfg, initial_run, last_pass.get("head"))
+                            if not merged_ok:
+                                raise RuntimeError(
+                                    f"cannot finish autopilot run '{resolved_run_id}' as completed: "
+                                    f"worktree {wt_path or '(none)'} is missing and verified commit "
+                                    f"{str(last_pass.get('head') or '')[:12]} is not merged into the default branch"
+                                )
+                            predicate_verified = True
+                            predicate_cmd_check = dict(last_pass["predicateCmdCheck"])
+                            predicate_cmd_check["reusedAfterMergeCleanup"] = True
+                            predicate_cmd_check["mergedInto"] = merged_ref
+                    else:
+                        if not any(h.get("predicateMet") is True for h in history):
+                            raise RuntimeError(
+                                f"cannot finish autopilot run '{resolved_run_id}' as completed: "
+                                "no tick has verified the exit predicate (`--predicate-met` or `--outcome verified`)"
+                            )
+                        predicate_verified = False
+
+            if pred_cmd_to_run:
+                cmd_ok, cmd_rc, cmd_snip = _run_predicate_cmd(pred_cmd_to_run, pred_target_dir)
+                predicate_cmd_check = {
+                    "command": pred_cmd_to_run,
+                    "passed": cmd_ok,
+                    "exitCode": cmd_rc,
+                    "output": cmd_snip,
+                }
+                if not cmd_ok:
+                    if ns.as_json:
+                        json.dump({
+                            "ok": False,
+                            "error": "predicate command failed",
+                            "predicateCmdCheck": predicate_cmd_check,
+                        }, sys.stdout, indent=2, ensure_ascii=False)
+                        print()
+                    else:
+                        snip = f": {cmd_snip}" if cmd_snip else ""
+                        print(
+                            f"qstack: refusing to finish as completed: predicate command failed "
+                            f"(exit {cmd_rc}): {pred_cmd_to_run}{snip}",
+                            file=sys.stderr,
+                        )
+                    return 1
+                predicate_verified = True
+
+            with _autopilot_lock(base_dir):
+                run_data, _ = load_run(cfg, run_id=resolved_run_id, required=True)
+                if int(run_data.get("revision") or 0) != expected_rev:
+                    raise RuntimeError(
+                        f"autopilot run '{resolved_run_id}' was modified concurrently "
+                        f"(expected revision {expected_rev}, found {run_data.get('revision')}); retry"
+                    )
+                if run_data.get("status") in ("completed", "aborted"):
+                    raise RuntimeError(f"autopilot run '{resolved_run_id}' is already finalized (status: {run_data.get('status')})")
+                if ns.outcome == "completed" and run_data.get("status") != "running":
+                    raise RuntimeError(
+                        f"cannot finish autopilot run '{resolved_run_id}' as completed from status '{run_data.get('status')}'"
+                    )
+
+                trail_audit = audit_trail(cfg, run_data["trailPath"])
+                if ns.strict_trail and ns.outcome == "completed" and not trail_audit["ok"]:
+                    if ns.as_json:
+                        json.dump({"ok": False, "error": "trail audit-check failed", "trailAudit": trail_audit}, sys.stdout, indent=2, ensure_ascii=False)
+                        print()
+                    else:
+                        print(f"qstack: refusing to finish as completed: trail audit failed for {run_data['trailPath']}", file=sys.stderr)
+                    return 1
+
+                now = utc_now_iso()
+                ev = ns.evidence.strip() if ns.evidence else f"commit {str(run_data.get('lastHead') or '')[:12]}"
+                why = f"Final outcome: {ns.outcome}" + (f"; trail audited by {ns.audited_by.strip()}" if ns.audited_by else "")
+                append_trail_row(
+                    run_data["trailPath"],
+                    phase="finish",
+                    decision=ns.summary.strip(),
+                    why=why,
+                    evidence=ev,
+                    result=ns.outcome,
+                    ts=now,
+                )
+                run_data["status"] = ns.outcome
+                run_data["stopReason"] = ns.summary.strip()
+                run_data["updatedAt"] = now
+                if ns.outcome == "parked":
+                    if not run_data.get("pausedAt"):
+                        run_data["pausedAt"] = now
+                else:
+                    run_data["endedAt"] = now
+                if ns.outcome == "completed":
+                    run_data["predicateVerified"] = bool(predicate_verified)
+                    if predicate_cmd_check is not None:
+                        run_data["finalPredicateCmdCheck"] = predicate_cmd_check
+                if ns.audited_by:
+                    run_data["trailAuditedBy"] = ns.audited_by.strip()
+                _save_run(base_dir, run_data, set_active=(ns.outcome == "parked"))
+
             emit_event(cfg, "autopilot.finish", {
                 "runId": run_data["id"],
                 "outcome": ns.outcome,
@@ -1065,15 +1273,24 @@ def cmd_autopilot(cfg, args):
                 "kept": run_data["counters"]["kept"],
                 "reverted": run_data["counters"]["reverted"],
                 "auditedBy": run_data.get("trailAuditedBy"),
+                "predicateVerified": predicate_verified,
             })
 
             if ns.as_json:
-                json.dump({"run": run_data, "trailAudit": trail_audit}, sys.stdout, indent=2, ensure_ascii=False)
+                out_fin = {"run": run_data, "trailAudit": trail_audit}
+                if ns.outcome == "completed":
+                    out_fin["predicateVerified"] = bool(predicate_verified)
+                    if predicate_cmd_check is not None:
+                        out_fin["predicateCmdCheck"] = predicate_cmd_check
+                json.dump(out_fin, sys.stdout, indent=2, ensure_ascii=False)
                 print()
             else:
                 print(f"Finished autopilot run: {run_data['id']} [{ns.outcome}]")
                 print(f"  Summary:    {ns.summary.strip()}")
                 print(f"  Iterations: {run_data['counters']['iterations']} (kept={run_data['counters']['kept']}, reverted={run_data['counters']['reverted']})")
+                if ns.outcome == "completed":
+                    p_label = "verified (predicateCmd passed)" if predicate_verified else "self-attested (no predicateCmd)"
+                    print(f"  Predicate:  {p_label}")
                 print(f"  Trail:      {run_data['trailPath']} (audit_ok={trail_audit['ok']})")
                 if run_data.get("trailAuditedBy"):
                     print(f"  Audited by: {run_data['trailAuditedBy']}")
@@ -1081,7 +1298,7 @@ def cmd_autopilot(cfg, args):
     except ValueError as err:
         print(f"qstack: {err}", file=sys.stderr)
         return 2
-    except RuntimeError as err:
+    except (RuntimeError, TimeoutError) as err:
         print(f"qstack: {err}", file=sys.stderr)
         return 1
     return 2

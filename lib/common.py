@@ -1,13 +1,20 @@
 """Shared constants, subprocess helpers, and atomic I/O utilities for qstack."""
 
+import contextlib
 import copy
 import datetime
+import errno
 import json
 import os
 import re
 import subprocess
 import tempfile
 import time
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
 
 from lib import PLUGIN_ROOT
 
@@ -81,6 +88,52 @@ def write_atomic(path, content, mode=None):
         if tmp_path and os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise
+
+
+@contextlib.contextmanager
+def file_lock(lock_path, timeout=10.0, poll_interval=0.02):
+    """Cross-process advisory exclusive file lock (stdlib-only: fcntl.flock on POSIX, O_EXCL fallback)."""
+    parent = os.path.dirname(lock_path) or "."
+    os.makedirs(parent, exist_ok=True)
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    if fcntl is not None:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as err:
+                    if err.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"timed out waiting for lock: {lock_path}") from err
+                    time.sleep(poll_interval)
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+    else:  # pragma: no cover - non-POSIX fallback
+        fd = None
+        while True:
+            try:
+                fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+                break
+            except FileExistsError as err:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"timed out waiting for lock: {lock_path}") from err
+                time.sleep(poll_interval)
+        try:
+            yield
+        finally:
+            if fd is not None:
+                os.close(fd)
+            try:
+                os.unlink(lock_path)
+            except OSError:
+                pass
 
 
 def run_cmd(argv, cwd=None, input_text=None):

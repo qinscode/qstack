@@ -283,14 +283,18 @@ def cmd_merge_watch(cfg, args):
             reasons.append("autonomy.mergeOnGreen is off")
         if unattended and not cfg.data["autonomy"].get("unattendedMerge"):
             reasons.append("autonomy.unattendedMerge is off (unattended autopilot stops at merge-ready)")
+    paths = pr_paths(cfg, n, repo_slug=repo_slug)
+    held = held_paths(paths, merge_cfg["holdPaths"]) if paths else []
+    high_risk = held_paths(paths, merge_cfg.get("highRiskPaths") or []) if paths else []
     req_evidence = merge_cfg.get("requireEvidence") or []
     if req_evidence:
         ev_res = check_evidence(
             cfg,
             sha=head_oid,
             required=req_evidence,
-            allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)),
+            allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)) and not bool(high_risk),
             verified_kinds=merge_cfg.get("requireVerifiedKinds") or [],
+            verify_commands=merge_cfg.get("verifyCommands") or {},
         )
         if not ev_res["ok"]:
             unmet = [
@@ -298,19 +302,16 @@ def cmd_merge_watch(cfg, args):
                 *(f"{k}=fail" for k in ev_res["failed"]),
                 *(f"{k}=dirty" for k in ev_res.get("dirty") or []),
                 *(f"{k}=unverified" for k in ev_res.get("unverified") or []),
+                *(f"{k}=command" for k in ev_res.get("unmatchedCommand") or []),
             ]
             reasons.append(
                 f"missing required evidence for {head_oid[:12]}: {', '.join(unmet)} "
                 "(record cleanly with 'qstack verify' or 'qstack evidence record')"
             )
-    paths = pr_paths(cfg, n, repo_slug=repo_slug)
     if not paths:
         reasons.append("the PR's changed files could not be listed, so the hold check did not run")
-    else:
-        held = held_paths(paths, merge_cfg["holdPaths"])
-        if held:
-            reasons.append("it changes paths the agent does not merge unreviewed: " + ", ".join(held))
-    high_risk = held_paths(paths, merge_cfg.get("highRiskPaths") or []) if paths else []
+    elif held:
+        reasons.append("it changes paths the agent does not merge unreviewed: " + ", ".join(held))
     record = merge_cfg.get("selfApproval")
     body = None
     section = None

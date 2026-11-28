@@ -1371,7 +1371,12 @@ class DashboardTest(unittest.TestCase):
         self._write_json(".claude/qstack.json", cfg_json)
         url2, tok2 = start_srv()
 
-        # 2a. Stale updatedAt CAS returns 409 Conflict!
+        # 2a. Missing expectedUpdatedAt returns 400; stale updatedAt CAS returns 409 Conflict!
+        with self.assertRaises(urllib.error.HTTPError) as ctx_missing_cas:
+            post(url2, tok2, "/api/github/checkbox/toggle", {
+                "number": 42, "line": 3, "expectedText": "UI button", "checked": True,
+            })
+        self.assertEqual(ctx_missing_cas.exception.code, 400)
         with self.assertRaises(urllib.error.HTTPError) as ctx_cas:
             post(url2, tok2, "/api/github/checkbox/toggle", {
                 "number": 42, "line": 3, "expectedText": "UI button", "checked": True,
@@ -1387,6 +1392,26 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(cb_ok["ok"])
         t42 = next(t for t in cb_ok["snapshot"]["tasks"] if t["number"] == 42)
         self.assertEqual(t42["acceptanceCriteria"]["completed"], 2)
+        # Checked without linked verify/PR evidence -> explicitly marked `declared` (manual attestation)!
+        self.assertEqual(t42["acVerification"]["status"], "declared")
+        self.assertEqual(t42["progressVerification"], "declared")
+
+        # Record clean `qstack verify` evidence referencing #42 -> acVerification upgrades to `evidenced`!
+        subprocess.run(["git", "add", ".claude/qstack.json", ".out-of-scope/skip.md"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-q", "-m", "chore: enable github writes"], cwd=self.repo, check=True, capture_output=True)
+        ver_42 = run_cli(
+            ["verify", "--kind", "test", "--summary", "Verified #42 AC tests", "--", sys.executable, "-c", "print('ok')"],
+            cwd=self.repo,
+            home=self.home,
+        )
+        self.assertEqual(ver_42.returncode, 0, ver_42.stdout + ver_42.stderr)
+        refreshed = post(url2, tok2, "/api/refresh", {})
+        t42_ev = next(t for t in refreshed["snapshot"]["tasks"] if t["number"] == 42)
+        self.assertEqual(t42_ev["acVerification"]["status"], "evidenced")
+        self.assertTrue(t42_ev["acVerification"]["hasCleanVerify"])
+        self.assertEqual(t42_ev["progressVerification"], "evidenced")
+        self.assertIn("acVerifEvidenced", DASHBOARD_JS)
+        self.assertIn("acVerifDeclared", DASHBOARD_JS)
 
         # 2c. Board Status + Sprint update succeeds!
         bd_ok = post(url2, tok2, "/api/github/board/update", {"number": 42, "status": "In Progress", "sprint": "Sprint 2026-W47-W48"})

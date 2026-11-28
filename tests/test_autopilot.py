@@ -586,10 +586,19 @@ class AutopilotTest(unittest.TestCase):
         tr_data = json.loads(tr.stdout)
         self.assertEqual(tr_data["action"], "continue")
         self.assertLess(tr_data["elapsedMinutes"], 10.0)
+        # Without any predicate-met tick, finish --outcome completed must be refused.
+        fin_premature = run(["autopilot", "finish", "--run", pid, "--outcome", "completed", "--summary", "too early"], self.repo, self.home)
+        self.assertEqual(fin_premature.returncode, 1)
         self.assertEqual(
-            run(["autopilot", "finish", "--run", pid, "--outcome", "completed", "--summary", "done"], self.repo, self.home).returncode,
+            run([
+                "autopilot", "tick", "--run", pid,
+                "--summary", "verified done", "--outcome", "verified", "--evidence", "tests", "--predicate-met",
+            ], self.repo, self.home).returncode,
             0,
         )
+        fin_ok = run(["autopilot", "finish", "--run", pid, "--outcome", "completed", "--summary", "done", "--json"], self.repo, self.home)
+        self.assertEqual(fin_ok.returncode, 0, fin_ok.stdout + fin_ok.stderr)
+        self.assertFalse(json.loads(fin_ok.stdout)["predicateVerified"])
 
         # 3. Concurrent autopilot runs in separate worktrees do not collide, AND start/status honor trusted origin/main.
         bare = os.path.join(self.tmp.name, "concurrent-origin.git")
@@ -643,6 +652,278 @@ class AutopilotTest(unittest.TestCase):
             fh.write("2026-11-27T00:00:00Z\titer-1\tlog\twhy\tev\tok\n")
         _, _, d2 = compute_tree_snapshot(wt_b, exclude_paths=[trail_tracked])
         self.assertEqual(d1, d2)
+
+    def test_hardening_worktree_binding_locking_predicate_finish_and_sweep_protection(self):
+        bare = os.path.join(self.tmp.name, "hardening-origin.git")
+        git_run(self.tmp.name, "init", "--bare", "-q", "-b", "main", bare)
+        git_run(self.repo, "remote", "set-url", "origin", bare)
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "worktree": {"dir": ".worktree", "linked": [], "copied": [], "regenerable": ["node_modules"]},
+        })
+        git_run(self.repo, "add", ".claude/qstack.json")
+        git_run(self.repo, "commit", "-q", "-m", "chore: setup hardening origin")
+        git_run(self.repo, "push", "-q", "-u", "origin", "main")
+
+        wt_a = os.path.join(self.repo, ".worktree", "wt-a")
+        wt_b = os.path.join(self.repo, ".worktree", "wt-b")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "feat/hard-a", wt_a, "origin/main")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "feat/hard-b", wt_b, "origin/main")
+
+        # 1. Parallel `autopilot start` in two worktrees preserves BOTH mappings in active-by-worktree.json.
+        env = dict(os.environ, HOME=self.home, QSTACK_USER_FILE="")
+        p_a = subprocess.Popen(
+            [sys.executable, "-I", QSTACK, "autopilot", "start", "--goal", "Alpha", "--predicate", "A", "--json"],
+            cwd=wt_a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        )
+        p_b = subprocess.Popen(
+            [sys.executable, "-I", QSTACK, "autopilot", "start", "--goal", "Beta", "--predicate", "B", "--json"],
+            cwd=wt_b, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        )
+        out_a, err_a = p_a.communicate(timeout=20)
+        out_b, err_b = p_b.communicate(timeout=20)
+        self.assertEqual(p_a.returncode, 0, out_a + err_a)
+        self.assertEqual(p_b.returncode, 0, out_b + err_b)
+        run_a = json.loads(out_a)["run"]
+        run_b = json.loads(out_b)["run"]
+        self.assertEqual(run_a["revision"], 1)
+        self.assertEqual(run_b["revision"], 1)
+
+        active_map_path = os.path.join(self.repo, ".git", "qstack", "autopilot", "active-by-worktree.json")
+        with open(active_map_path, encoding="utf-8") as fh:
+            amap = json.load(fh)
+        self.assertEqual(amap.get(os.path.realpath(wt_a)), run_a["id"])
+        self.assertEqual(amap.get(os.path.realpath(wt_b)), run_b["id"])
+
+        # 2. `worktree sweep` protects worktrees bound to non-terminal autopilot runs!
+        sw_active = json.loads(run(["worktree", "sweep", "--json"], self.repo, self.home).stdout)
+        ent_a = next(e for e in sw_active["worktrees"] if os.path.realpath(e["path"]) == os.path.realpath(wt_a))
+        self.assertEqual(ent_a["status"], "KEEP")
+        self.assertTrue(any(run_a["id"] in r for r in ent_a["reasons"]))
+
+        # 3. Mutating command in main checkout (no active run) must NOT silently mutate wt_a/wt_b's runs!
+        cross_tick = run(["autopilot", "tick", "--summary", "wrong wt", "--outcome", "advanced", "--evidence", "x"], self.repo, self.home)
+        self.assertEqual(cross_tick.returncode, 1)
+        self.assertIn("no active autopilot run found for this worktree", cross_tick.stderr)
+
+        # 4. Branch mismatch inside bound worktree refuses tick/pause; restoring branch succeeds.
+        git_run(wt_a, "checkout", "-q", "-b", "feat/wrong-branch")
+        bad_branch_tick = run(["autopilot", "tick", "--summary", "on wrong branch", "--outcome", "advanced", "--evidence", "x"], wt_a, self.home)
+        self.assertEqual(bad_branch_tick.returncode, 1)
+        self.assertIn("expects branch 'feat/hard-a'", bad_branch_tick.stderr)
+        git_run(wt_a, "checkout", "-q", "feat/hard-a")
+
+        # 5. Resume cold-start rules: unique paused run can resume without --run; ambiguous >=2 requires --run.
+        self.assertEqual(run(["autopilot", "pause", "--reason", "p1", "--next-step", "n1"], wt_a, self.home).returncode, 0)
+        # Cannot finish a paused run as completed!
+        self.assertEqual(
+            run(["autopilot", "finish", "--run", run_a["id"], "--outcome", "completed", "--summary", "nope"], self.repo, self.home).returncode,
+            1,
+        )
+        # Pause wt_b too -> now 2 paused runs -> `resume` without --run from main must refuse as ambiguous!
+        self.assertEqual(run(["autopilot", "pause", "--reason", "p2", "--next-step", "n2"], wt_b, self.home).returncode, 0)
+        ambig = run(["autopilot", "resume"], self.repo, self.home)
+        self.assertEqual(ambig.returncode, 1)
+        self.assertIn("multiple paused/parked", ambig.stderr)
+
+        # Abort wt_b -> now wt_a is the ONLY paused run -> cold-start `resume` from main without --run works!
+        self.assertEqual(run(["autopilot", "finish", "--run", run_b["id"], "--outcome", "aborted", "--summary", "drop"], self.repo, self.home).returncode, 0)
+        # Re-finishing an already aborted run must be refused!
+        self.assertEqual(run(["autopilot", "finish", "--run", run_b["id"], "--outcome", "completed", "--summary", "reopen"], self.repo, self.home).returncode, 1)
+        # wt_b is now REMOVABLE in worktree sweep!
+        sw_after_abort = json.loads(run(["worktree", "sweep", "--json"], self.repo, self.home).stdout)
+        ent_b = next(e for e in sw_after_abort["worktrees"] if os.path.realpath(e["path"]) == os.path.realpath(wt_b))
+        self.assertEqual(ent_b["status"], "REMOVABLE")
+        # Unique paused run resumes cleanly from mainCheckout without --run!
+        res_unique = run(["autopilot", "resume", "--json"], self.repo, self.home)
+        self.assertEqual(res_unique.returncode, 0, res_unique.stdout + res_unique.stderr)
+        self.assertEqual(json.loads(res_unique.stdout)["run"]["id"], run_a["id"])
+
+        # 6. Deleting wt_a on disk: tick and `pause --wip-commit` MUST fail closed and NEVER touch mainCheckout!
+        self.write_text("main-dirty.txt", "do not commit me\n")
+        main_head_before = git_run(self.repo, "rev-parse", "HEAD").stdout.strip()
+        git_run(self.repo, "worktree", "remove", "--force", wt_a)
+        miss_tick = run(["autopilot", "tick", "--run", run_a["id"], "--summary", "lost wt", "--outcome", "advanced", "--evidence", "x"], self.repo, self.home)
+        self.assertEqual(miss_tick.returncode, 1)
+        self.assertIn("worktree no longer exists", miss_tick.stderr)
+        miss_pause = run(
+            ["autopilot", "pause", "--run", run_a["id"], "--reason", "lost", "--next-step", "none", "--wip-commit"],
+            self.repo, self.home,
+        )
+        self.assertEqual(miss_pause.returncode, 1)
+        self.assertIn("worktree no longer exists", miss_pause.stderr)
+        # Main checkout HEAD MUST be completely untouched!
+        self.assertEqual(git_run(self.repo, "rev-parse", "HEAD").stdout.strip(), main_head_before)
+        os.unlink(os.path.join(self.repo, "main-dirty.txt"))
+        # Status and `finish --outcome aborted` STILL work for cleanup of dead runs.
+        self.assertEqual(run(["autopilot", "status", "--run", run_a["id"]], self.repo, self.home).returncode, 0)
+        self.assertEqual(run(["autopilot", "finish", "--run", run_a["id"], "--outcome", "aborted", "--summary", "wt gone"], self.repo, self.home).returncode, 0)
+
+        # 7. `finish --outcome completed` re-verifies `--predicate-cmd` AND supports post-merge cleaned worktrees!
+        wt_pred = os.path.join(self.repo, ".worktree", "wt-pred")
+        git_run(self.repo, "worktree", "add", "--no-track", "-b", "feat/pred-finish", wt_pred, "origin/main")
+        pred_cmd = f'{sys.executable} -c "import os, sys; sys.exit(0 if os.path.exists(\'done.flag\') else 1)"'
+        sp = json.loads(run([
+            "autopilot", "start", "--goal", "Verify finish", "--predicate", "done.flag",
+            "--predicate-cmd", pred_cmd, "--json",
+        ], wt_pred, self.home).stdout)
+        pid = sp["run"]["id"]
+
+        # Premature finish without done.flag fails.
+        self.assertEqual(run(["autopilot", "finish", "--outcome", "completed", "--summary", "cheat"], wt_pred, self.home).returncode, 1)
+        # Create done.flag, commit, tick --predicate-met -> passes.
+        self.write_text("done.flag", "ready\n", base=wt_pred)
+        git_run(wt_pred, "add", "done.flag")
+        git_run(wt_pred, "commit", "-q", "-m", "feat: add done.flag")
+        self.assertEqual(
+            run(["autopilot", "tick", "--summary", "flag added", "--outcome", "verified", "--evidence", "flag", "--predicate-met"], wt_pred, self.home).returncode,
+            0,
+        )
+        # Remove done.flag after tick -> finish MUST re-run predicateCmd and reject!
+        os.unlink(os.path.join(wt_pred, "done.flag"))
+        fin_regressed = run(["autopilot", "finish", "--outcome", "completed", "--summary", "regressed", "--json"], wt_pred, self.home)
+        self.assertEqual(fin_regressed.returncode, 1)
+        self.assertFalse(json.loads(fin_regressed.stdout)["predicateCmdCheck"]["passed"])
+
+        # Restore done.flag cleanly, delete worktree BEFORE merging -> finish MUST refuse (unmerged)!
+        git_run(wt_pred, "checkout", "--", "done.flag")
+        git_run(self.repo, "worktree", "remove", wt_pred)
+        fin_unmerged = run(["autopilot", "finish", "--run", pid, "--outcome", "completed", "--summary", "unmerged"], self.repo, self.home)
+        self.assertEqual(fin_unmerged.returncode, 1)
+        self.assertIn("not merged into the default branch", fin_unmerged.stderr)
+
+        # Merge feat/pred-finish into main & push origin/main -> now finish --outcome completed succeeds!
+        git_run(self.repo, "merge", "-q", "--no-ff", "feat/pred-finish", "-m", "Merge feat/pred-finish")
+        git_run(self.repo, "push", "-q", "origin", "main")
+        fin_merged = run(["autopilot", "finish", "--run", pid, "--outcome", "completed", "--summary", "merged", "--json"], self.repo, self.home)
+        self.assertEqual(fin_merged.returncode, 0, fin_merged.stdout + fin_merged.stderr)
+        fm_data = json.loads(fin_merged.stdout)
+        self.assertTrue(fm_data["predicateVerified"])
+        self.assertTrue(fm_data["predicateCmdCheck"]["reusedAfterMergeCleanup"])
+
+    def test_patch_id_scope_overlap_dependency_high_risk_and_verify_commands(self):
+        bare = os.path.join(self.tmp.name, "scope-origin.git")
+        git_run(self.tmp.name, "init", "--bare", "-q", "-b", "main", bare)
+        git_run(self.repo, "remote", "set-url", "origin", bare)
+        self.write_text("app.py", "HEADER = 1\n\n\n\n\n\ndef value():\n    return 1\n")
+        self.write_text("pyproject.toml", "[project]\nname = 'demo'\nversion = '0.1.0'\n")
+        self.write_text(".gitignore", ".claude/qstack.local.json\n")
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "merge": {
+                "requireEvidence": ["review", "test"],
+                "requireVerifiedKinds": ["test"],
+                "verifyCommands": {"test": [r"unittest\b"]},
+                "highRiskPaths": [r"^\.github/"],
+                "carryReviewOnPatchId": True,
+            },
+        })
+        git_run(self.repo, "add", "app.py", "pyproject.toml", ".gitignore", ".claude/qstack.json")
+        git_run(self.repo, "commit", "-q", "-m", "chore: baseline")
+        git_run(self.repo, "push", "-q", "-u", "origin", "main")
+        self.write_json(".claude/qstack.local.json", {"autonomy": {"mergeOnGreen": True, "unattendedMerge": True}})
+
+        # 1. Branch edits bottom of app.py and records clean review (stores mergeBase & changedFiles).
+        git_run(self.repo, "checkout", "-q", "-b", "feat/scope")
+        self.write_text("app.py", "HEADER = 1\n\n\n\n\n\ndef value():\n    return 2\n")
+        git_run(self.repo, "add", "app.py")
+        git_run(self.repo, "commit", "-q", "-m", "feat: return 2")
+        rec = json.loads(run(["evidence", "record", "--kind", "review", "--summary", "clean review", "--json"], self.repo, self.home).stdout)["entry"]
+        self.assertIsNotNone(rec["mergeBase"])
+        self.assertIn("app.py", rec["changedFiles"])
+
+        # Advance main on the TOP of app.py (non-conflicting hunk -> clean rebase keeps identical patch-id!).
+        git_run(self.repo, "checkout", "-q", "main")
+        self.write_text("app.py", "HEADER = 999\n\n\n\n\n\ndef value():\n    return 1\n")
+        git_run(self.repo, "add", "app.py")
+        git_run(self.repo, "commit", "-q", "-m", "refactor: update header in app.py")
+        git_run(self.repo, "push", "-q", "origin", "main")
+        git_run(self.repo, "checkout", "-q", "feat/scope")
+        git_run(self.repo, "rebase", "-q", "origin/main")
+
+        # Patch-ID carry-over MUST be rejected because base modified overlapping file `app.py`!
+        chk_overlap = run(["evidence", "check", "--require", "review", "--json"], self.repo, self.home)
+        self.assertEqual(chk_overlap.returncode, 1)
+        ov_data = json.loads(chk_overlap.stdout)
+        self.assertEqual(ov_data["missing"], ["review"])
+        self.assertIn("app.py", ov_data["patchIdRejected"]["review"])
+
+        # Record fresh review on rebased head, then advance main on pyproject.toml (dependency manifest).
+        self.assertEqual(run(["evidence", "record", "--kind", "review", "--summary", "fresh review"], self.repo, self.home).returncode, 0)
+        git_run(self.repo, "checkout", "-q", "main")
+        self.write_text("pyproject.toml", "[project]\nname = 'demo'\nversion = '0.2.0'\n")
+        git_run(self.repo, "add", "pyproject.toml")
+        git_run(self.repo, "commit", "-q", "-m", "chore: bump deps")
+        git_run(self.repo, "push", "-q", "origin", "main")
+        git_run(self.repo, "checkout", "-q", "feat/scope")
+        git_run(self.repo, "rebase", "-q", "origin/main")
+
+        # Patch-ID carry-over MUST be rejected because base modified dependency manifest `pyproject.toml`!
+        chk_dep = run(["evidence", "check", "--require", "review", "--json"], self.repo, self.home)
+        self.assertEqual(chk_dep.returncode, 1)
+        dep_data = json.loads(chk_dep.stdout)
+        self.assertEqual(dep_data["missing"], ["review"])
+        self.assertIn("pyproject.toml", dep_data["patchIdRejected"]["review"])
+
+        # 2. `merge.verifyCommands` rejects `qstack verify --kind test -- python -c true`, accepts matching command!
+        self.assertEqual(run(["evidence", "record", "--kind", "review", "--summary", "ok"], self.repo, self.home).returncode, 0)
+        self.assertEqual(
+            run(["verify", "--kind", "test", "--", sys.executable, "-c", "print('cheat')"], self.repo, self.home).returncode,
+            0,
+        )
+        chk_bad_cmd = run(["evidence", "check", "--require", "review,test", "--json"], self.repo, self.home)
+        self.assertEqual(chk_bad_cmd.returncode, 1)
+        self.assertEqual(json.loads(chk_bad_cmd.stdout)["unmatchedCommand"], ["test"])
+        gate_bad = run(["autopilot", "check-gate", "--json"], self.repo, self.home)
+        self.assertEqual(gate_bad.returncode, 1)
+        self.assertTrue(any("test=command" in r for r in json.loads(gate_bad.stdout)["reasons"]))
+
+        # Matching unittest command satisfies both `evidence check` and `autopilot check-gate`!
+        self.assertEqual(
+            run(["verify", "--kind", "test", "--", sys.executable, "-m", "unittest", "--help"], self.repo, self.home).returncode,
+            0,
+        )
+        chk_good_cmd = run(["evidence", "check", "--require", "review,test", "--json"], self.repo, self.home)
+        self.assertEqual(chk_good_cmd.returncode, 0, chk_good_cmd.stdout + chk_good_cmd.stderr)
+        gate_good = run(["autopilot", "check-gate", "--json"], self.repo, self.home)
+        self.assertEqual(gate_good.returncode, 0, gate_good.stdout + gate_good.stderr)
+
+        # 3. High-risk paths disable patch-id review carry-over in check-gate even across unrelated main changes!
+        git_run(self.repo, "checkout", "-q", "-b", "feat/high-risk", "origin/main")
+        self.write_text(".github/workflows/ci.yml", "name: ci\n")
+        git_run(self.repo, "add", ".github/workflows/ci.yml")
+        git_run(self.repo, "commit", "-q", "-m", "ci: add workflow")
+        self.assertEqual(run(["evidence", "record", "--kind", "review", "--summary", "hr review"], self.repo, self.home).returncode, 0)
+        git_run(self.repo, "checkout", "-q", "main")
+        self.write_text("docs.txt", "unrelated\n")
+        git_run(self.repo, "add", "docs.txt")
+        git_run(self.repo, "commit", "-q", "-m", "docs: unrelated")
+        git_run(self.repo, "push", "-q", "origin", "main")
+        git_run(self.repo, "checkout", "-q", "feat/high-risk")
+        git_run(self.repo, "rebase", "-q", "origin/main")
+        self.assertEqual(
+            run(["verify", "--kind", "test", "--", sys.executable, "-m", "unittest", "--help"], self.repo, self.home).returncode,
+            0,
+        )
+        gate_hr = json.loads(run(["autopilot", "check-gate", "--json"], self.repo, self.home).stdout)
+        self.assertEqual(gate_hr["mergePolicy"], "merge-ready-only")
+        self.assertFalse(gate_hr["evidence"]["carryReviewOnPatchId"])
+        self.assertIn("review", gate_hr["evidence"]["missing"])
+
+        # 4. doctor validates merge.verifyCommands.
+        env = {"PATH": self.bin + os.pathsep + "/usr/bin:/bin"}
+        doc_ok = run(["doctor"], self.repo, self.home, extra_env=env)
+        self.assertIn("OK    merge.verifyCommands configured for: test", doc_ok.stdout)
+        self.write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "merge": {"verifyCommands": {"test": ["[unclosed-regex"]}},
+        })
+        doc_bad = run(["doctor"], self.repo, self.home, extra_env=env)
+        self.assertEqual(doc_bad.returncode, 1)
+        self.assertIn("FAIL  merge.verifyCommands.test", doc_bad.stdout)
 
 
 if __name__ == "__main__":

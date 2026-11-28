@@ -71,7 +71,9 @@ def _validate_labels(raw_labels):
 
 
 def _toggle_github_issue_checkbox(cfg, repo_slug, issue_num, line_no, expected_text, checked, expected_updated_at=None):
-    """Safely toggle a checkbox in a GitHub Issue body with remote updatedAt CAS & line-drift check."""
+    """Safely toggle a checkbox in a GitHub Issue body with mandatory remote updatedAt CAS & line-drift check."""
+    if not expected_updated_at or not str(expected_updated_at).strip():
+        raise ValueError("expectedUpdatedAt is required for safe concurrent GitHub checkbox updates")
     view_res = run_cmd([
         "gh", "issue", "view", "--repo", repo_slug, str(issue_num), "--json", "body,updatedAt",
     ], cwd=cfg.cwd)
@@ -79,7 +81,7 @@ def _toggle_github_issue_checkbox(cfg, repo_slug, issue_num, line_no, expected_t
         raise RuntimeError((view_res.stderr or view_res.stdout or f"exit {view_res.returncode}").strip())
     view = json.loads(view_res.stdout or "{}")
     live_updated = str(view.get("updatedAt") or "")
-    if expected_updated_at and live_updated and str(expected_updated_at) != live_updated:
+    if live_updated and str(expected_updated_at).strip() != live_updated:
         raise LookupError("issue was updated remotely since last sync; refresh before toggling")
     live_body = str(view.get("body") or "")
     new_body, matched_line, matched_text = toggle_markdown_checkbox_in_text(

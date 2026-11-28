@@ -143,6 +143,22 @@ def cmd_worktree_leftovers(cfg, args):
     return 1 if leftovers else 0
 
 
+def _active_autopilot_worktrees(cfg):
+    """Return `{realpath(worktree): run_id}` for all non-terminal autopilot runs in this repo."""
+    try:
+        from lib.autopilot import _list_runs, resolve_autopilot_dir
+        base_dir = resolve_autopilot_dir(cfg)
+        if not base_dir:
+            return {}
+        active = {}
+        for run_data, _path in _list_runs(base_dir):
+            if run_data.get("status") in ("running", "paused", "parked") and run_data.get("worktree"):
+                active[os.path.realpath(run_data["worktree"])] = run_data.get("id") or "active"
+        return active
+    except Exception:
+        return {}
+
+
 def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
     """Scan all linked worktrees and classify each as REMOVABLE, KEEP, DESKTOP-APP, or MISSING."""
     if not cfg.main_checkout:
@@ -171,6 +187,7 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
     real_main = os.path.realpath(main_checkout)
     desktop_prefix = os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
     antigravity_prefix = os.path.realpath(os.path.expanduser(os.path.join("~", ".gemini", "antigravity", "worktrees"))) + os.sep
+    active_autopilot_wts = _active_autopilot_worktrees(cfg)
     entries = []
     for raw in parse_worktree_list_porcelain(wt_out.stdout):
         wt_path = raw["path"]
@@ -250,6 +267,8 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
             reasons.append(f"{ahead} commit(s) ahead of origin/{default_branch}")
         if leftovers:
             reasons.append(f"{len(leftovers)} non-regenerable leftover(s)")
+        if real_wt in active_autopilot_wts:
+            reasons.append(f"bound to active autopilot run '{active_autopilot_wts[real_wt]}'")
 
         status = "REMOVABLE" if not reasons else "KEEP"
         entries.append({
