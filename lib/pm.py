@@ -352,10 +352,14 @@ def claim_issue(cfg, issue_num, *, agent_id=None, ttl_minutes=None, sync_github=
         current = list_pm_claims(cfg, include_expired=False, state=state, now_utc=now_dt)
         existing = next((c for c in current["claims"] if int(c["issue"]) == inum), None)
         if existing and not force:
-            same_owner = (
-                existing.get("agentId") == aid
-                or (cur_wt_real and existing.get("worktree") and os.path.realpath(existing["worktree"]) == cur_wt_real)
-            )
+            explicit_aid = bool(agent_id and str(agent_id).strip())
+            if explicit_aid:
+                same_owner = existing.get("agentId") == aid
+            else:
+                same_owner = (
+                    existing.get("agentId") == aid
+                    or (cur_wt_real and existing.get("worktree") and os.path.realpath(existing["worktree"]) == cur_wt_real)
+                )
             if not same_owner:
                 raise RuntimeError(
                     f"issue #{inum} is already claimed by '{existing.get('agentId')}' "

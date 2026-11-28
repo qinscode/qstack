@@ -1094,7 +1094,7 @@ class PmCliTest(unittest.TestCase):
             "boardFields": self._default_board_fields(),
             "issues": [
                 _mk_gql_issue(3, "Ready with spec", priority="P1", labels=["ready-for-agent"], body="## Acceptance Criteria\n- [ ] AC-01\n"),
-                _mk_gql_issue(4, "No spec yet", priority="P0"),
+                _mk_gql_issue(4, "No spec yet", priority="P0", target_date=_date_in_days(-1)),
             ],
             "prs": [],
         })
