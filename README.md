@@ -458,6 +458,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
 | `autonomy.unattendedMerge` | `false` | Allow `qstack merge-watch <pr> --unattended` (used by `autopilot`) to merge green PRs when `mergeOnGreen` is also `true`, trusted `merge.agentMerge` is not `"never"`, and zero trusted `holdPaths` or `highRiskPaths` match. |
 | `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`. |
+| `reviewers.enabled` | `true` | Master enable/disable switch for external peer review (`false` skips peer review cleanly without clearing saved `default` / `priority`). Toggle via `qstack reviewers disable` / `qstack reviewers enable` or `qstack reviewers setup`. |
 | `reviewers.default` | `["auto"]` | `["auto"]` (cross-vendor priority + fallback), static reviewer list (e.g. `["claude", "codex"]`), or `[]` to disable. Customize via `qstack reviewers setup`. |
 | `reviewers.priority` | `["codex", "claude", "antigravity"]` | Global ordered priority list used by `auto` mode (skips same-vendor host, `enabled: false`, and uninstalled CLIs). |
 | `reviewers.priorityByRuntime` | `{claude: null, antigravity: null, codex: null}` | Optional per-host priority override (`claude`, `antigravity`, `codex`); `null` inherits `reviewers.priority`. |
@@ -517,7 +518,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
-| `qstack reviewers [--select <spec>[,...]] [--large] [--probe] [--probe-timeout S] [--json]` | Resolve peer reviewers (`codex`, `antigravity`, `claude`, `<backend>:<model>`), check `PATH`, and optionally live-probe (`--probe`). | `0` ok, `1` unavailable/failed, `2` invalid spec |
+| `qstack reviewers [enable\|disable\|setup] [--select <spec>[,...]] [--large] [--probe] [--probe-timeout S] [--json]` | Resolve peer reviewers (`codex`, `antigravity`, `claude`, `<backend>:<model>`), toggle peer review on/off (`enable`/`disable`), run guided `setup`, check `PATH`, and optionally live-probe (`--probe`). | `0` ok, `1` unavailable/failed, `2` invalid spec |
 | `qstack sprint-name [--date YYYY-MM-DD]` | Print today's (or given date's) Sprint name from `board.sprint`. | `0` ok, `1` unconfigured |
 | `qstack tree-snapshot [path]` | Print a SHA-256 snapshot of staged/unstaged diffs and untracked files for pre/post clean-tree verification. | `0` ok, `2` error |
 | `qstack worktree-leftovers <path>` | List ignored files in a worktree not covered by `regenerable`, `linked`, or `copied`. | `0` clean, `1` leftovers, `2` error |
@@ -640,7 +641,7 @@ claude plugin validate .
 | `task done --allow-merged` fails after `merge-watch` deleted the worktree | Running inside a removed directory or from `main` without identifying the PR | Run from `cfg.repo.mainCheckout`: `qstack task done --issue <N> --allow-merged --pr <M> --archive`. |
 | `task status` says `skipped: task.specStatusCommand in this worktree differs` | Unreviewed branch changed `specStatusCommand` in `.claude/qstack.json` | Inspect the change first; pass `--trust-spec-command` if you trust it. |
 | `task start` warns `Local files NOT set up` | `worktree.localFilesScript` failed or missing on `origin/<default>` | Run `qstack:git-worktree` Step 2 on that worktree, then verify with Step 3. |
-| No eligible cross-vendor reviewer CLI installed/enabled | Active host runtime matches the only enabled/installed CLI or `priority` CLI is missing | Run `qstack reviewers setup` to prioritize/enable installed CLIs, install a second CLI (`claude` / `codex` / `agy`), or set `"reviewers": { "default": [] }` to disable. |
+| No eligible cross-vendor reviewer CLI installed/enabled | Active host runtime matches the only enabled/installed CLI or `priority` CLI is missing | Run `qstack reviewers setup` to prioritize/enable installed CLIs, install a second CLI (`claude` / `codex` / `agy`), or disable peer review via `qstack reviewers disable` (`"reviewers": { "enabled": false }`). |
 
 ---
 

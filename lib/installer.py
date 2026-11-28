@@ -290,6 +290,10 @@ def probe_environment(cfg: Config, repo_dir: str | None = None, bin_dir: str | N
                 or (os.path.join(target_repo, LOCAL_FILE) if target_repo else None)
             ),
             "reviewersConfigured": repo_cfg.personal_reviewers_configured,
+            "reviewersEnabled": (
+                repo_cfg.data["reviewers"].get("enabled", True) is not False
+                and repo_cfg.data["reviewers"].get("default") != []
+            ),
         },
         "reviewerBackends": reviewer_status,
     }
@@ -570,14 +574,15 @@ def _collect_interactive_plan(ui: TUI, ns, env: dict) -> dict:
     installed_rev = [b for b in DEFAULT_PRIORITY if rev_backends[b]["available"]]
     rev_hint = ", ".join(installed_rev) if installed_rev else "none detected on PATH"
 
+    default_rev_mode = ns.reviewers or ("off" if not env["personal"].get("reviewersEnabled", True) else "auto")
     reviewers_mode = ui.select_one(
         "Cross-vendor peer reviewer mode",
         [
             Choice("auto", "Auto cross-vendor (Recommended)", hint=f"auto-avoids host runtime · detected: {rev_hint}", badge="smart", badge_tone="accent"),
             Choice("keep", "Keep current reviewer settings", hint="do not modify reviewers config"),
-            Choice("off", "Disable external peer review", hint="sets reviewers.default = []"),
+            Choice("off", "Disable external peer review", hint="sets reviewers.enabled = false (preserves saved priority)"),
         ],
-        default=ns.reviewers or "auto",
+        default=default_rev_mode,
     )
 
     reviewers_priority = None
@@ -892,11 +897,12 @@ def _execute_plan(cfg: Config, plan: dict, env: dict, ui: TUI | None, dry_run: b
     personal_updates = {}
     if plan["reviewersMode"] == "auto":
         personal_updates["reviewers"] = {
+            "enabled": True,
             "default": ["auto"],
             "priority": list(plan["reviewersPriority"] or DEFAULT_PRIORITY),
         }
     elif plan["reviewersMode"] == "off":
-        personal_updates["reviewers"] = {"default": []}
+        personal_updates["reviewers"] = {"enabled": False}
 
     if plan["autonomyPreset"] in AUTONOMY_PRESETS:
         personal_updates["autonomy"] = copy.deepcopy(AUTONOMY_PRESETS[plan["autonomyPreset"]]["values"])
@@ -1056,7 +1062,7 @@ def cmd_install(cfg: Config, args: list[str]) -> int:
     parser.add_argument("--with-dashboard", action="store_true", help="include optional qstack-dashboard companion plugin")
     parser.add_argument("--without-dashboard", action="store_true", help="exclude optional qstack-dashboard companion plugin")
     parser.add_argument("--autonomy", choices=("safe", "balanced", "autonomous", "keep"), default=None, help="personal autonomy preset")
-    parser.add_argument("--reviewers", choices=("auto", "off", "keep"), default=None, help="personal peer-reviewer mode")
+    parser.add_argument("--reviewers", choices=("auto", "off", "keep"), default=None, help="personal peer-reviewer mode (off sets reviewers.enabled = false)")
     parser.add_argument("--scope", choices=("user", "project"), default=None, help="personal config write target")
     parser.add_argument("--init", dest="do_init", action="store_true", default=None, help="initialize .claude/qstack.json if missing")
     parser.add_argument("--force-init", dest="force_init", action="store_true", help="allow overwriting an existing .claude/qstack.json when --init is set")

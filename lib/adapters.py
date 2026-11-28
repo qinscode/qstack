@@ -65,8 +65,12 @@ def _render_effective_facts(data, trusted_data=None, policy_source=None):
                 "trusted baseline merge rules above are enforced."
             )
 
-    reviewers_default = (data.get("reviewers") or {}).get("default")
-    if isinstance(reviewers_default, list) and reviewers_default:
+    reviewers = data.get("reviewers") or {}
+    reviewers_enabled = reviewers.get("enabled", True)
+    reviewers_default = reviewers.get("default")
+    if reviewers_enabled is False:
+        rev_str = "none (disabled) (`reviewers.enabled=false`)"
+    elif isinstance(reviewers_default, list) and reviewers_default:
         rev_str = ", ".join(f"`{r}`" for r in reviewers_default)
     else:
         rev_str = "none (disabled)"
@@ -366,7 +370,10 @@ def cmd_setup_codex(cfg, args):
                 print(f"Note: enable `[features] hooks = true` in {config_toml} so Codex runs SessionStart hooks.")
         except OSError:
             pass
-    if not getattr(cfg, "personal_reviewers_configured", False):
+    rev_cfg = cfg.data.get("reviewers") or {}
+    if rev_cfg.get("enabled", True) is False or rev_cfg.get("default") == []:
+        print(f"{prefix}Reviewers: disabled (enable anytime with `qstack reviewers enable` or `qstack reviewers setup`)")
+    elif not getattr(cfg, "personal_reviewers_configured", False):
         print(f"{prefix}Reviewers: auto cross-vendor enabled; customize priority/availability with `qstack reviewers setup`")
     return 0
 
@@ -794,6 +801,9 @@ def cmd_sync_antigravity(cfg, args):
     if not ns.no_hooks:
         print(f"{prefix}Hooks:            {hooks_action} {hooks_path}")
         print(f"{prefix}Command:          {hook_cmd}")
-    if not getattr(cfg, "personal_reviewers_configured", False):
+    rev_cfg = cfg.data.get("reviewers") or {}
+    if rev_cfg.get("enabled", True) is False or rev_cfg.get("default") == []:
+        print(f"{prefix}Reviewers:        disabled (enable anytime with `qstack reviewers enable` or `qstack reviewers setup`)")
+    elif not getattr(cfg, "personal_reviewers_configured", False):
         print(f"{prefix}Reviewers:        auto cross-vendor enabled; customize priority/availability with `qstack reviewers setup`")
     return 0

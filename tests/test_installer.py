@@ -354,8 +354,33 @@ class InstallerCliTest(unittest.TestCase):
         self.assertTrue(saved_user["autonomy"]["actOnReviewFindings"])
         self.assertTrue(saved_user["autonomy"]["commitWhenVerified"])
         self.assertFalse(saved_user["autonomy"]["mergeOnGreen"])
+        self.assertTrue(saved_user["reviewers"]["enabled"])
         self.assertEqual(saved_user["reviewers"]["default"], ["auto"])
         self.assertNotIn("merge", saved_user)
+
+        # Passing `--reviewers off` writes `reviewers.enabled = false` without wiping saved default/priority.
+        res_off = run_qstack(
+            [
+                "install",
+                "--yes",
+                "--json",
+                "--bin-dir", self.bin_dir,
+                "--runtimes", "none",
+                "--no-shim",
+                "--no-init",
+                "--no-doctor",
+                "--reviewers", "off",
+                "--scope", "user",
+            ],
+            self.repo,
+            self.home,
+            extra_env=env,
+        )
+        self.assertEqual(res_off.returncode, 0, res_off.stdout + res_off.stderr)
+        with open(user_file, encoding="utf-8") as fh:
+            saved_user_off = json.load(fh)
+        self.assertFalse(saved_user_off["reviewers"]["enabled"])
+        self.assertEqual(saved_user_off["reviewers"]["default"], ["auto"])
 
         team_file = os.path.join(self.repo, ".claude", "qstack.json")
         with open(team_file, encoding="utf-8") as fh:
@@ -574,8 +599,8 @@ class InstallerCliTest(unittest.TestCase):
             env=env,
             key_steps=[
                 ("Where should reviewer preferences", b"\r"),  # project scope
+                ("Peer reviewer mode", b"\r"),                 # auto (asked before CLIs)
                 ("Enabled reviewer backends", b"\r"),          # accept all installed
-                ("Reviewer resolution mode", b"\r"),           # auto
                 ("Global priority order", b"\x1b[Bu\r"),       # move claude up to #1, confirm!
                 ("per-runtime priority overrides", b"\r"),     # inherit global
                 ("Save settings", b"\r"),                      # save!
@@ -587,8 +612,29 @@ class InstallerCliTest(unittest.TestCase):
         self.assertIn("Effective Cross-Vendor Resolution", clean)
         with open(os.path.join(self.repo, ".claude", "qstack.local.json"), encoding="utf-8") as fh:
             saved = json.load(fh)
+        self.assertTrue(saved["reviewers"]["enabled"])
         self.assertEqual(saved["reviewers"]["default"], ["auto"])
         self.assertEqual(saved["reviewers"]["priority"][0], "claude")
+
+        # Re-run TUI and pick `Off — disable peer review` -> skips CLI & priority steps cleanly and preserves saved priority!
+        rc_off, out_off = run_in_pty(
+            [sys.executable, "-I", QSTACK, "reviewers", "setup"],
+            cwd=self.repo,
+            env=env,
+            key_steps=[
+                ("Where should reviewer preferences", b"\r"),  # project scope
+                ("Peer reviewer mode", b"\x1b[B\x1b[B\r"),     # down twice -> Off
+                ("Save settings", b"\r"),                      # confirm save directly (steps 3 & 4 skipped)
+            ],
+        )
+        clean_off = strip_ansi(out_off)
+        self.assertEqual(rc_off, 0, clean_off)
+        self.assertIn("Peer review disabled", clean_off)
+        with open(os.path.join(self.repo, ".claude", "qstack.local.json"), encoding="utf-8") as fh:
+            saved_off = json.load(fh)
+        self.assertFalse(saved_off["reviewers"]["enabled"])
+        self.assertEqual(saved_off["reviewers"]["default"], ["auto"])
+        self.assertEqual(saved_off["reviewers"]["priority"][0], "claude")
 
     def test_install_sh_syntax_executable_and_dry_run_from_repo(self):
         self.assertTrue(os.path.isfile(INSTALL_SH))

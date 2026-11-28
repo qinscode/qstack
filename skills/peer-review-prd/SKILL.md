@@ -12,7 +12,7 @@ Run one or more independent external model reviewers (`codex`, `antigravity`, `c
 - Run from the checkout that holds the spec (`git rev-parse --show-toplevel`).
 - Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess.
 - Reviewer selection, models, timeouts, and CLI availability come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers [--select ...] [--host-runtime ...] [--large] --json`.
-  - Default reviewers: `cfg.reviewers.default` defaults to `["auto"]`, automatically picking the highest-priority enabled & installed cross-vendor CLI outside the current host (`claude`, `antigravity`, `codex`) with fallback (`qstack reviewers setup` lets the user customize priority and enabled CLIs anytime).
+  - Default reviewers: `cfg.reviewers.enabled` defaults to `true` (toggle non-destructively with `qstack reviewers disable` / `qstack reviewers enable`). `cfg.reviewers.default` defaults to `["auto"]`, automatically picking the highest-priority enabled & installed cross-vendor CLI outside the current host (`claude`, `antigravity`, `codex`) with fallback (`qstack reviewers setup` lets the user customize priority and enabled CLIs anytime).
   - Per-invocation overrides: pass `--select "auto"`, `--select "antigravity"`, `--select "claude"`, `--select "claude,antigravity"`, `--select "codex,antigravity"`, `--select "antigravity:Claude Opus 5.5 (High)"`, etc.
 - Exact per-backend launch commands, waiting discipline, clean-tree verification, and capped-run triage live in [../peer-review-code/backends.md](../peer-review-code/backends.md) — read it before launching.
 
@@ -35,7 +35,7 @@ The contracts reviewers judge against: `cfg.spec.large.requirementContract` (req
 
 1. **Resolve active reviewers** via `qstack reviewers [--select ...] [--large] --json`:
    - Pass `--large` when the doc set (requirement + design) exceeds ~30 KB or cites large source files.
-   - If `reviewers` is empty with exit `0` (`reviewers.default: []`), report that external peer review is disabled by config and stop.
+   - If `reviewers` is empty with exit `0` (`reviewers.enabled: false` or `reviewers.default: []`), report that external peer review is disabled by config and stop.
    - If `qstack reviewers` exits non-zero (missing CLI, no eligible cross-vendor CLI, disabled backend), stop, show `availableBackends`, and guide the user to run `qstack reviewers setup`; if `configured` is `false` on a healthy `auto` resolution, mention `qstack reviewers setup` in one line.
 2. **Isolate outputs** under `OUTDIR="/tmp/peer-review/issue-$N"` (or `/tmp/peer-review/<doc basename>` for an explicit doc with no issue) and write the filled prompt once to `$PROMPT_FILE`:
 

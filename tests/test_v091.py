@@ -242,14 +242,14 @@ class AutoCrossVendorReviewersTest(unittest.TestCase):
 
         # Interactive wizard saves cleanly to `--scope user` (~/.claude/qstack.json) from piped prompts.
         wizard_input = "\n".join([
-            "user",                   # scope
-            "codex,claude",           # enabled CLIs
-            "auto",                   # mode
+            "user",                      # scope
+            "auto",                      # mode (asked before CLI selection)
+            "codex,claude",              # enabled CLIs
             "codex,claude,antigravity",  # global priority
-            "inherit",                # claude runtime override
-            "claude,codex",           # antigravity runtime override
-            "inherit",                # codex runtime override
-            "y",                      # confirm save
+            "inherit",                   # claude runtime override
+            "claude,codex",              # antigravity runtime override
+            "inherit",                   # codex runtime override
+            "y",                         # confirm save
         ]) + "\n"
         wiz_res = run_qstack(
             ["reviewers", "setup", "--interactive"],
@@ -261,6 +261,7 @@ class AutoCrossVendorReviewersTest(unittest.TestCase):
         self.assertEqual(wiz_res.returncode, 0, wiz_res.stdout + wiz_res.stderr)
         with open(os.path.join(self.home, ".claude", "qstack.json"), encoding="utf-8") as fh:
             user_cfg = json.load(fh)
+        self.assertTrue(user_cfg["reviewers"]["enabled"])
         self.assertEqual(user_cfg["reviewers"]["default"], ["auto"])
         self.assertTrue(user_cfg["reviewers"]["codex"]["enabled"])
         self.assertFalse(user_cfg["reviewers"]["antigravity"]["enabled"])
@@ -293,6 +294,225 @@ class AutoCrossVendorReviewersTest(unittest.TestCase):
         self.assertEqual(res_u.returncode, 0, res_u.stdout + res_u.stderr)
         self.assertEqual(json.loads(res_u.stdout)["targetFile"], custom_user_file)
         self.assertTrue(os.path.isfile(custom_user_file))
+
+    def test_peer_review_enabled_toggle_cli_layers_doctor_and_session_context(self):
+        path = self._make_bin("codex", "claude", "agy", "gh")
+        user_file = os.path.join(self.home, ".claude", "qstack.json")
+
+        # Seed custom priority & fixed default + unrelated autonomy key to verify non-destructive disable/enable.
+        self._write(".claude/qstack.local.json", {
+            "version": 1,
+            "autonomy": {"commitWhenVerified": True},
+            "reviewers": {
+                "default": ["codex", "claude"],
+                "priority": ["claude", "codex", "antigravity"],
+                "claude": {"model": "opus"},
+            },
+        })
+
+        # 1. `qstack reviewers disable` sets reviewers.enabled = false while preserving default/priority/model/autonomy.
+        dis_res = run_qstack(
+            ["reviewers", "disable", "--scope", "project", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(dis_res.returncode, 0, dis_res.stdout + dis_res.stderr)
+        dis_payload = json.loads(dis_res.stdout)
+        self.assertTrue(dis_payload["saved"])
+        self.assertFalse(dis_payload["enabled"])
+        self.assertEqual(dis_payload["mode"], "disabled")
+        self.assertEqual(dis_payload["disabledReason"], "reviewers.enabled is false")
+
+        with open(os.path.join(self.repo, ".claude", "qstack.local.json"), encoding="utf-8") as fh:
+            saved = json.load(fh)
+        self.assertFalse(saved["reviewers"]["enabled"])
+        self.assertEqual(saved["reviewers"]["default"], ["codex", "claude"])
+        self.assertEqual(saved["reviewers"]["priority"], ["claude", "codex", "antigravity"])
+        self.assertEqual(saved["reviewers"]["claude"]["model"], "opus")
+        self.assertTrue(saved["autonomy"]["commitWhenVerified"])
+
+        # 2. `qstack reviewers` returns exit 0, empty list, enabled=false, no setupHint; text output explains why.
+        rev_json = run_qstack(
+            ["reviewers", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(rev_json.returncode, 0, rev_json.stderr)
+        rev_data = json.loads(rev_json.stdout)
+        self.assertFalse(rev_data["enabled"])
+        self.assertEqual(rev_data["mode"], "disabled")
+        self.assertEqual(rev_data["disabledReason"], "reviewers.enabled is false")
+        self.assertEqual(rev_data["reviewers"], [])
+        self.assertEqual(rev_data["errors"], [])
+        self.assertIsNone(rev_data["setupHint"])
+
+        rev_txt = run_qstack(
+            ["reviewers"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(rev_txt.returncode, 0)
+        self.assertIn("reviewers.enabled is false", rev_txt.stdout)
+
+        # 3. Explicit `--select` still works as an ad-hoc override (e.g. codex-debug / codex-discuss / user request).
+        sel_res = run_qstack(
+            ["reviewers", "--select", "codex", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(sel_res.returncode, 0, sel_res.stderr)
+        sel_data = json.loads(sel_res.stdout)
+        self.assertFalse(sel_data["enabled"])
+        self.assertEqual([r["backend"] for r in sel_data["reviewers"]], ["codex"])
+
+        # 4. `doctor` passes cleanly with OK message and skips missing-CLI warnings even with empty PATH for reviewers.
+        gh_only = self._make_bin("gh")
+        doc_dis = run_qstack(
+            ["doctor"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": gh_only, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(doc_dis.returncode, 0, doc_dis.stdout + doc_dis.stderr)
+        self.assertIn("OK    reviewers.enabled is false: external peer review disabled", doc_dis.stdout)
+        self.assertNotIn("WARN  only ", doc_dis.stdout)
+
+        # 5. `session-context` reflects disabled status cleanly.
+        ctx = run_qstack(
+            ["session-context"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(ctx.returncode, 0, ctx.stderr)
+        self.assertIn("**Reviewers (`reviewers.default`):** none (disabled) (`reviewers.enabled=false`)", ctx.stdout)
+
+        # 6. `qstack reviewers enable` re-enables and restores the preserved `default` & `priority` intact!
+        en_res = run_qstack(
+            ["reviewers", "enable", "--scope", "project", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(en_res.returncode, 0, en_res.stdout + en_res.stderr)
+        en_data = json.loads(en_res.stdout)
+        self.assertTrue(en_data["enabled"])
+        self.assertEqual(en_data["mode"], "fixed")
+
+        rev_after = run_qstack(
+            ["reviewers", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(rev_after.returncode, 0)
+        self.assertEqual([r["backend"] for r in json.loads(rev_after.stdout)["reviewers"]], ["codex", "claude"])
+
+        # 7. `qstack reviewers enable` also recovers cleanly from legacy `default: []`.
+        self._write(".claude/qstack.local.json", {"version": 1, "reviewers": {"default": []}})
+        en_legacy = run_qstack(
+            ["reviewers", "enable", "--scope", "project", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(en_legacy.returncode, 0, en_legacy.stdout + en_legacy.stderr)
+        en_legacy_data = json.loads(en_legacy.stdout)
+        self.assertTrue(en_legacy_data["enabled"])
+        self.assertEqual(en_legacy_data["mode"], "auto")
+        self.assertEqual(en_legacy_data["reviewersConfig"]["default"], ["auto"])
+
+        # 8. `reviewers setup --mode off` and `--no-peer-review` / `--peer-review` flags + conflict rejection.
+        off_flag = run_qstack(
+            ["reviewers", "setup", "--mode", "off", "--yes", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(off_flag.returncode, 0, off_flag.stdout + off_flag.stderr)
+        off_data = json.loads(off_flag.stdout)
+        self.assertFalse(off_data["enabled"])
+        self.assertEqual(off_data["mode"], "disabled")
+        self.assertEqual(off_data["reviewersConfig"]["default"], ["auto"])
+
+        on_flag = run_qstack(
+            ["reviewers", "setup", "--peer-review", "--yes", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(on_flag.returncode, 0, on_flag.stdout + on_flag.stderr)
+        self.assertTrue(json.loads(on_flag.stdout)["enabled"])
+
+        conflict = run_qstack(
+            ["reviewers", "setup", "--mode", "auto", "--no-peer-review", "--yes"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(conflict.returncode, 2)
+
+        # 9. Piped interactive wizard selecting `off` skips CLI/priority steps and writes enabled=false non-destructively.
+        wiz_off = run_qstack(
+            ["reviewers", "setup", "--interactive"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+            stdin="project\noff\ny\n",
+        )
+        self.assertEqual(wiz_off.returncode, 0, wiz_off.stdout + wiz_off.stderr)
+        self.assertIn("Peer review is disabled", wiz_off.stdout)
+        with open(os.path.join(self.repo, ".claude", "qstack.local.json"), encoding="utf-8") as fh:
+            wiz_saved = json.load(fh)
+        self.assertFalse(wiz_saved["reviewers"]["enabled"])
+        self.assertEqual(wiz_saved["reviewers"]["default"], ["auto"])
+
+        # 10. Layer precedence: team disables peer review, local re-enables; malformed non-bool fails validation.
+        self._write(".claude/qstack.json", {"version": 1, "reviewers": {"enabled": False}})
+        os.remove(os.path.join(self.repo, ".claude", "qstack.local.json"))
+        team_off = run_qstack(
+            ["reviewers", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(team_off.returncode, 0)
+        self.assertFalse(json.loads(team_off.stdout)["enabled"])
+        self.assertEqual(json.loads(team_off.stdout)["reviewers"], [])
+
+        # setup-codex / sync-antigravity reflect disabled state when team disables peer review.
+        sync_dry = run_qstack(
+            ["sync-antigravity", "--repo", self.repo, "--no-shim", "--dry-run"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(sync_dry.returncode, 0, sync_dry.stdout + sync_dry.stderr)
+        self.assertIn("Reviewers:        disabled", sync_dry.stdout)
+
+        # Non-boolean `reviewers.enabled` fails both `reviewers` (exit 2) and `doctor` (exit 1).
+        self._write(".claude/qstack.local.json", {"version": 1, "reviewers": {"enabled": "false"}})
+        bad_rev = run_qstack(
+            ["reviewers", "--json"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(bad_rev.returncode, 2)
+        self.assertIn("must be a boolean", bad_rev.stderr)
+
+        bad_doc = run_qstack(
+            ["doctor"],
+            self.repo,
+            self.home,
+            extra_env={"PATH": path, "QSTACK_USER_FILE": user_file},
+        )
+        self.assertEqual(bad_doc.returncode, 1)
+        self.assertIn("FAIL  reviewers.enabled = 'false': must be a boolean", bad_doc.stdout)
 
 
 if __name__ == "__main__":

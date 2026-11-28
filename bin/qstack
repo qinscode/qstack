@@ -53,9 +53,10 @@ Usage (run from any checkout or worktree of the project):
   qstack pull-main              fast-forward the default branch in the main checkout safely
   qstack task <list|start|status|note|done> [...]
                                 GitHub Issues + project board task workflow CLI
-  qstack reviewers [setup] [--select <spec>[,...]] [--host-runtime <rt>] [--large] [--probe] [--json]
-                                resolve cross-vendor peer reviewers automatically (or run `setup`
-                                to configure priority, per-runtime overrides, and CLI availability)
+  qstack reviewers [enable|disable|setup] [--select <spec>[,...]] [--host-runtime <rt>] [--large] [--probe] [--json]
+                                resolve cross-vendor peer reviewers automatically, toggle peer review
+                                on/off (`enable`/`disable`), or run `setup` to configure priority,
+                                per-runtime overrides, and CLI availability
   qstack sprint-name            the current sprint's name from board.sprint (--date YYYY-MM-DD)
   qstack tree-snapshot [path]   SHA-256 snapshot of git diff and untracked files for clean-tree checks
   qstack worktree-leftovers <path>

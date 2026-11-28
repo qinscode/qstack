@@ -95,7 +95,7 @@ requires; this table decides when qstack runs each step.
 | I. Ship (`qstack:pr` body → the ship skill) | ✓ | ✓ | ✓ |
 | J. Task skill `done` | only with an issue | ✓ | ✓ |
 
-Steps C.2 and F run the reviewer(s) resolved by `qstack reviewers` (default `["auto"]`: automatically selects the highest-priority enabled & installed cross-vendor CLI outside the active host runtime, with configurable priority and fallback; or multi-model when explicitly configured/selected). When `cfg.reviewers.default` is empty `[]`, skip them and say so in the final report; step E's `qstack:code-review` is then the change's one review.
+Steps C.2 and F run the reviewer(s) resolved by `qstack reviewers` (default `["auto"]`: automatically selects the highest-priority enabled & installed cross-vendor CLI outside the active host runtime, with configurable priority and fallback; or multi-model when explicitly configured/selected). When `cfg.reviewers.enabled` is `false` or `cfg.reviewers.default` is empty `[]`, skip them and say so in the final report; step E's `qstack:code-review` is then the change's one review.
 
 The task skill's `note` runs at every stop (see [Notes](#notes)).
 

@@ -170,22 +170,40 @@ def _select_first_eligible_auto(rev_cfg, host, large=False):
     return selected, ordered_specs, skipped
 
 
+def is_peer_review_enabled(rev_cfg):
+    """Return whether external peer review is enabled via `reviewers.enabled` (default True)."""
+    if not isinstance(rev_cfg, dict):
+        raise ValueError("reviewers must be an object")
+    val = rev_cfg.get("enabled", True)
+    if not isinstance(val, bool):
+        raise ValueError(f"reviewers.enabled = {val!r}: must be a boolean")
+    return val
+
+
 def resolve_reviewers_detailed(cfg, select_specs=None, large=False, host_runtime=None):
     """Resolve active reviewers, errors, and cross-vendor metadata (`(resolved, errors, meta)`)."""
     rev_cfg = cfg.data["reviewers"]
+    peer_review_enabled = is_peer_review_enabled(rev_cfg)
     host = detect_host_runtime(host_runtime)
+    disabled_reason = None
 
     if select_specs is None:
-        raw_default = rev_cfg.get("default")
-        if not isinstance(raw_default, list):
-            raise ValueError("reviewers.default must be a list of reviewer specs")
-        raw_specs = raw_default
-        if not raw_specs:
+        if not peer_review_enabled:
+            raw_specs = []
             mode = "disabled"
-        elif len(raw_specs) == 1 and isinstance(raw_specs[0], str) and raw_specs[0].strip().lower() == "auto":
-            mode = "auto"
+            disabled_reason = "reviewers.enabled is false"
         else:
-            mode = "fixed"
+            raw_default = rev_cfg.get("default")
+            if not isinstance(raw_default, list):
+                raise ValueError("reviewers.default must be a list of reviewer specs")
+            raw_specs = raw_default
+            if not raw_specs:
+                mode = "disabled"
+                disabled_reason = "reviewers.default is empty"
+            elif len(raw_specs) == 1 and isinstance(raw_specs[0], str) and raw_specs[0].strip().lower() == "auto":
+                mode = "auto"
+            else:
+                mode = "fixed"
     else:
         try:
             raw_specs = _split_csv_items(select_specs)
@@ -214,7 +232,7 @@ def resolve_reviewers_detailed(cfg, select_specs=None, large=False, host_runtime
             errors.append(
                 f"no eligible cross-vendor reviewer found{host_txt} ({reasons_txt}). "
                 "Run 'qstack reviewers setup' to configure priority/enabled CLIs, install another reviewer CLI, "
-                "or set reviewers.default to [] to disable."
+                "or disable peer review with 'qstack reviewers disable' (reviewers.enabled = false)."
             )
     else:
         seen = set()
@@ -250,10 +268,12 @@ def resolve_reviewers_detailed(cfg, select_specs=None, large=False, host_runtime
     configured = bool(getattr(cfg, "personal_reviewers_configured", False))
     setup_hint = (
         None
-        if (configured and not errors and not warnings)
+        if (mode == "disabled" or (configured and not errors and not warnings))
         else "Run 'qstack reviewers setup' to customize reviewer priority and availability."
     )
     meta = {
+        "enabled": peer_review_enabled,
+        "disabledReason": disabled_reason,
         "hostRuntime": host,
         "mode": mode,
         "configured": configured,
@@ -451,11 +471,18 @@ def _build_updates_from_flags(ns, cfg):
                 by_rt[rt] = [_canonical_spec(b, m) for b, m in parsed]
         updates["priorityByRuntime"] = by_rt
 
+    if getattr(ns, "peer_review", None) is False and ns.mode in ("auto", "fixed"):
+        raise ValueError("cannot combine --no-peer-review with --mode auto/fixed")
+    if getattr(ns, "peer_review", None) is True and ns.mode == "off":
+        raise ValueError("cannot combine --peer-review with --mode off")
+
     if ns.mode == "auto":
+        updates["enabled"] = True
         updates["default"] = ["auto"]
     elif ns.mode == "off":
-        updates["default"] = []
+        updates["enabled"] = False
     elif ns.mode == "fixed":
+        updates["enabled"] = True
         if ns.default is not None:
             def_specs = _split_csv_items(ns.default)
             parsed = parse_candidate_specs(def_specs, "--default")
@@ -470,6 +497,15 @@ def _build_updates_from_flags(ns, cfg):
         def_specs = _split_csv_items(ns.default)
         parsed = parse_candidate_specs(def_specs, "--default")
         updates["default"] = [_canonical_spec(b, m) for b, m in parsed]
+        if getattr(ns, "peer_review", None) is not False:
+            updates["enabled"] = True
+
+    if getattr(ns, "peer_review", None) is False:
+        updates["enabled"] = False
+    elif getattr(ns, "peer_review", None) is True:
+        updates["enabled"] = True
+        if "default" not in updates and not (rev_cfg.get("default") or []):
+            updates["default"] = ["auto"]
     return updates
 
 
@@ -484,6 +520,18 @@ def _prompt_line(prompt, default=None):
     return val if val else default
 
 
+def _default_setup_mode(cfg):
+    rev_cfg = cfg.data["reviewers"]
+    if not rev_cfg.get("enabled", True):
+        return "off"
+    raw_default = rev_cfg.get("default") or []
+    if not raw_default:
+        return "off"
+    if len(raw_default) == 1 and str(raw_default[0]).strip().lower() == "auto":
+        return "auto"
+    return "fixed"
+
+
 def _interactive_setup_wizard(cfg, status):
     has_proj = bool(cfg.main_checkout)
     scope = "project" if has_proj else "user"
@@ -492,6 +540,14 @@ def _interactive_setup_wizard(cfg, status):
         scope = (choice or "project").strip().lower()
         if scope not in ("project", "user"):
             raise ValueError(f"invalid scope {scope!r} (expected: project or user)")
+
+    default_mode = _default_setup_mode(cfg)
+    mode = (_prompt_line("Peer review mode (auto = pick highest cross-vendor CLI, fixed, off = disable peer review)", default_mode) or default_mode).strip().lower()
+    if mode not in ("auto", "fixed", "off"):
+        raise ValueError(f"invalid mode {mode!r} (expected: auto, fixed, or off)")
+
+    if mode == "off":
+        return scope, {"enabled": False}
 
     installed = [name for name in ("codex", "claude", "antigravity") if status[name]["available"]]
     default_enabled = ",".join(installed) if installed else ",".join(
@@ -503,16 +559,11 @@ def _interactive_setup_wizard(cfg, status):
         for item in _split_csv_items([raw_enabled]):
             enabled_set.add(_parse_backend_name(item))
 
-    mode = (_prompt_line("Selection mode (auto = pick highest cross-vendor CLI, fixed, off)", "auto") or "auto").strip().lower()
-    if mode not in ("auto", "fixed", "off"):
-        raise ValueError(f"invalid mode {mode!r} (expected: auto, fixed, or off)")
+    updates = {"enabled": True}
+    for b in ("codex", "claude", "antigravity"):
+        updates[b] = {"enabled": (b in enabled_set)}
 
-    updates = {
-        b: {"enabled": (b in enabled_set)} for b in ("codex", "claude", "antigravity")
-    }
-    if mode == "off":
-        updates["default"] = []
-    elif mode == "fixed":
+    if mode == "fixed":
         cur_default = ",".join(s for s in (cfg.data["reviewers"].get("default") or []) if s != "auto") or default_enabled
         raw_def = _prompt_line("Fixed reviewer(s) (comma-separated)", cur_default)
         parsed = parse_candidate_specs(_split_csv_items([raw_def or ""]), "default")
@@ -554,7 +605,7 @@ def _tui_setup_wizard(cfg, status, meta, no_color=False):
 
     ui = TUI(force_color=False if no_color else None, force_plain=bool(no_color), total_steps=4)
     ui.hero(get_plugin_version(), "CROSS-VENDOR PEER REVIEWER SETUP")
-    ui.intro("REVIEWERS SETUP", tag=f"mode={meta['mode']}")
+    ui.intro("REVIEWERS SETUP", tag="disabled" if meta["mode"] == "disabled" else f"mode={meta['mode']}")
 
     avail_rows = []
     for name in ("codex", "claude", "antigravity"):
@@ -569,11 +620,22 @@ def _tui_setup_wizard(cfg, status, meta, no_color=False):
         avail_rows.append((name, f"{state_badge} · {en_badge} · cli={info['cli']} · model={mod_txt}{extra}"))
     ui.note_card("Reviewer CLI Availability", avail_rows, tone="accent")
 
-    matrix_rows = [
-        (f"inside {rt}", f"{meta['matrix'][rt]['selected'] or '(none eligible)'}  {ui.theme.slate('(' + ', '.join(meta['matrix'][rt]['priority']) + ')')}")
-        for rt in HOST_RUNTIMES
-    ]
-    ui.note_card("Current Cross-Vendor Matrix", matrix_rows, tone="dim")
+    if meta["mode"] == "disabled":
+        reason = meta.get("disabledReason") or "reviewers.enabled is false"
+        ui.note_card(
+            "Peer Review Status",
+            [
+                ("State", ui.theme.amber(f"disabled ({reason})")),
+                ("Tip", ui.theme.slate("Select Auto or Fixed below (or run `qstack reviewers enable`) to turn it back on.")),
+            ],
+            tone="warn",
+        )
+    else:
+        matrix_rows = [
+            (f"inside {rt}", f"{meta['matrix'][rt]['selected'] or '(none eligible)'}  {ui.theme.slate('(' + ', '.join(meta['matrix'][rt]['priority']) + ')')}")
+            for rt in HOST_RUNTIMES
+        ]
+        ui.note_card("Current Cross-Vendor Matrix", matrix_rows, tone="dim")
 
     has_proj = bool(cfg.main_checkout)
     scope = "project" if has_proj else "user"
@@ -590,101 +652,106 @@ def _tui_setup_wizard(cfg, status, meta, no_color=False):
     else:
         ui.step_done("Configuration Scope", f"Global ({cfg.user_path or '~/.claude/qstack.json'})")
 
-    ui.step_header(2, "Enabled Reviewer CLIs", "Toggle which installed CLIs may act as peer reviewers.")
-    installed = [name for name in ("codex", "claude", "antigravity") if status[name]["available"]]
-    default_on = set(installed) if installed else {name for name in ("codex", "claude", "antigravity") if status[name]["enabled"]}
-    cli_choices = [
-        Choice(
-            value=b,
-            label=f"{b} ({status[b]['cli']})",
-            badge="installed" if status[b]["available"] else "not on PATH",
-            badge_tone="ok" if status[b]["available"] else "warn",
-            hint=f"model: {status[b]['defaultModel'] or 'cli default'}",
-            selected=(b in default_on),
-        )
-        for b in ("codex", "claude", "antigravity")
-    ]
-    enabled_list = ui.select_many("Enabled reviewer backends", cli_choices)
-    enabled_set = set(enabled_list)
-
-    ui.step_header(3, "Selection Mode", "Auto cross-vendor avoids matching your active host runtime.")
+    default_mode = _default_setup_mode(cfg)
+    ui.step_header(2, "Peer Reviewer Switch & Mode", "Enable automatic/fixed peer review or disable it without losing saved priority.")
     mode = ui.select_one(
-        "Reviewer resolution mode",
+        "Peer reviewer mode",
         [
             Choice("auto", "Auto cross-vendor (Recommended)", hint="automatically picks highest eligible non-host CLI", badge="smart", badge_tone="accent"),
             Choice("fixed", "Fixed reviewer(s)", hint="always run a specific backend or multi-model list"),
-            Choice("off", "Off (disable external peer review)", hint="sets reviewers.default = []"),
+            Choice("off", "Off — disable peer review", hint="sets reviewers.enabled = false (preserves saved priority & CLI choices)", badge="disabled", badge_tone="warn"),
         ],
-        default="auto",
+        default=default_mode,
     )
 
-    updates = {
-        b: {"enabled": (b in enabled_set)} for b in ("codex", "claude", "antigravity")
-    }
-
-    ui.step_header(4, "Priority & Routing", "Order preferred cross-vendor backends.")
     if mode == "off":
-        updates["default"] = []
-        ui.step_done("Priority & Routing", "External peer review disabled")
-    elif mode == "fixed":
-        cur_default = ",".join(s for s in (cfg.data["reviewers"].get("default") or []) if s != "auto") or ",".join(enabled_list)
-        raw_def = ui.prompt_text(
-            "Fixed reviewer spec(s) (comma-separated, e.g. codex,claude:opus)",
-            default=cur_default,
-        )
-        parsed = parse_candidate_specs(_split_csv_items([raw_def or ""]), "default")
-        updates["default"] = [_canonical_spec(b, m) for b, m in parsed]
+        updates = {"enabled": False}
+        ui.step_header(3, "Enabled Reviewer CLIs", "Skipped while peer review is disabled.")
+        ui.step_done("Enabled Reviewer CLIs", "Existing backend preferences preserved")
+        ui.step_header(4, "Priority & Routing", "Skipped while peer review is disabled.")
+        ui.step_done("Priority & Routing", "External peer review disabled (reviewers.enabled = false)")
     else:
-        updates["default"] = ["auto"]
-        cur_prio = list(cfg.data["reviewers"].get("priority") or DEFAULT_PRIORITY)
-        ordered = [s for s in cur_prio if parse_reviewer_spec(s)[0] in enabled_set]
-        for b in DEFAULT_PRIORITY:
-            if all(parse_reviewer_spec(s)[0] != b for s in ordered):
-                ordered.append(b)
-        for s in cur_prio:
-            if s not in ordered:
-                ordered.append(s)
-
-        prio_choices = [
+        ui.step_header(3, "Enabled Reviewer CLIs", "Toggle which installed CLIs may act as peer reviewers.")
+        installed = [name for name in ("codex", "claude", "antigravity") if status[name]["available"]]
+        default_on = set(installed) if installed else {name for name in ("codex", "claude", "antigravity") if status[name]["enabled"]}
+        cli_choices = [
             Choice(
-                value=spec,
-                label=spec,
-                badge="enabled" if parse_reviewer_spec(spec)[0] in enabled_set else "disabled",
-                badge_tone="ok" if parse_reviewer_spec(spec)[0] in enabled_set else "dim",
+                value=b,
+                label=f"{b} ({status[b]['cli']})",
+                badge="installed" if status[b]["available"] else "not on PATH",
+                badge_tone="ok" if status[b]["available"] else "warn",
+                hint=f"model: {status[b]['defaultModel'] or 'cli default'}",
+                selected=(b in default_on),
             )
-            for spec in ordered
+            for b in ("codex", "claude", "antigravity")
         ]
-        new_prio = ui.reorder_list(
-            "Global priority order",
-            prio_choices,
-            subtitle="Highest enabled & installed non-host backend wins.",
-        )
-        parsed_prio = parse_candidate_specs(new_prio, "priority")
-        updates["priority"] = [_canonical_spec(b, m) for b, m in parsed_prio]
+        enabled_list = ui.select_many("Enabled reviewer backends", cli_choices)
+        enabled_set = set(enabled_list)
 
-        want_overrides = ui.confirm(
-            "Customize per-runtime priority overrides?",
-            default=False,
-            subtitle="Optional: e.g. prefer claude first when running inside Antigravity.",
-            yes_label="Yes, customize",
-            no_label="Inherit global order",
-        )
-        by_rt = {}
-        existing_by_rt = cfg.data["reviewers"].get("priorityByRuntime") or {}
-        if want_overrides:
-            for rt in HOST_RUNTIMES:
-                cur_rt = existing_by_rt.get(rt)
-                cur_rt_txt = ",".join(cur_rt) if cur_rt else "inherit"
-                ans = ui.prompt_text(f"Priority inside {rt} ('inherit' or comma list)", default=cur_rt_txt).strip()
-                if ans.lower() in ("inherit", "clear", "default", "none", ""):
-                    by_rt[rt] = None
-                else:
-                    parsed_rt = parse_candidate_specs(_split_csv_items([ans]), f"priorityByRuntime.{rt}")
-                    by_rt[rt] = [_canonical_spec(b, m) for b, m in parsed_rt]
+        updates = {"enabled": True}
+        for b in ("codex", "claude", "antigravity"):
+            updates[b] = {"enabled": (b in enabled_set)}
+
+        ui.step_header(4, "Priority & Routing", "Order preferred cross-vendor backends.")
+        if mode == "fixed":
+            cur_default = ",".join(s for s in (cfg.data["reviewers"].get("default") or []) if s != "auto") or ",".join(enabled_list)
+            raw_def = ui.prompt_text(
+                "Fixed reviewer spec(s) (comma-separated, e.g. codex,claude:opus)",
+                default=cur_default,
+            )
+            parsed = parse_candidate_specs(_split_csv_items([raw_def or ""]), "default")
+            updates["default"] = [_canonical_spec(b, m) for b, m in parsed]
         else:
-            for rt in HOST_RUNTIMES:
-                by_rt[rt] = None
-        updates["priorityByRuntime"] = by_rt
+            updates["default"] = ["auto"]
+            cur_prio = list(cfg.data["reviewers"].get("priority") or DEFAULT_PRIORITY)
+            ordered = [s for s in cur_prio if parse_reviewer_spec(s)[0] in enabled_set]
+            for b in DEFAULT_PRIORITY:
+                if all(parse_reviewer_spec(s)[0] != b for s in ordered):
+                    ordered.append(b)
+            for s in cur_prio:
+                if s not in ordered:
+                    ordered.append(s)
+
+            prio_choices = [
+                Choice(
+                    value=spec,
+                    label=spec,
+                    badge="enabled" if parse_reviewer_spec(spec)[0] in enabled_set else "disabled",
+                    badge_tone="ok" if parse_reviewer_spec(spec)[0] in enabled_set else "dim",
+                )
+                for spec in ordered
+            ]
+            new_prio = ui.reorder_list(
+                "Global priority order",
+                prio_choices,
+                subtitle="Highest enabled & installed non-host backend wins.",
+            )
+            parsed_prio = parse_candidate_specs(new_prio, "priority")
+            updates["priority"] = [_canonical_spec(b, m) for b, m in parsed_prio]
+
+            want_overrides = ui.confirm(
+                "Customize per-runtime priority overrides?",
+                default=False,
+                subtitle="Optional: e.g. prefer claude first when running inside Antigravity.",
+                yes_label="Yes, customize",
+                no_label="Inherit global order",
+            )
+            by_rt = {}
+            existing_by_rt = cfg.data["reviewers"].get("priorityByRuntime") or {}
+            if want_overrides:
+                for rt in HOST_RUNTIMES:
+                    cur_rt = existing_by_rt.get(rt)
+                    cur_rt_txt = ",".join(cur_rt) if cur_rt else "inherit"
+                    ans = ui.prompt_text(f"Priority inside {rt} ('inherit' or comma list)", default=cur_rt_txt).strip()
+                    if ans.lower() in ("inherit", "clear", "default", "none", ""):
+                        by_rt[rt] = None
+                    else:
+                        parsed_rt = parse_candidate_specs(_split_csv_items([ans]), f"priorityByRuntime.{rt}")
+                        by_rt[rt] = [_canonical_spec(b, m) for b, m in parsed_rt]
+            else:
+                for rt in HOST_RUNTIMES:
+                    by_rt[rt] = None
+            updates["priorityByRuntime"] = by_rt
 
     target_path = _setup_target_path(cfg, scope)
     if not ui.confirm(f"Save settings to {target_path}?", default=True, yes_label="Save settings", no_label="Cancel"):
@@ -741,18 +808,119 @@ def _print_setup_overview(cfg, status, matrix, meta):
     rev_cfg = cfg.data["reviewers"]
     prio = rev_cfg.get("priority") or DEFAULT_PRIORITY
     print()
-    print(f"Current mode: {meta['mode']} (configured={'yes' if meta['configured'] else 'defaults'})")
+    if meta["mode"] == "disabled":
+        reason = meta.get("disabledReason") or "reviewers.enabled is false"
+        print(f"Peer review: disabled ({reason}; configured={'yes' if meta['configured'] else 'defaults'})")
+    else:
+        print(f"Peer review: enabled (mode={meta['mode']}, configured={'yes' if meta['configured'] else 'defaults'})")
     print(f"Global priority: {', '.join(prio)}")
-    print("Effective cross-vendor resolution:")
+    if meta["mode"] == "disabled":
+        print("Cross-vendor resolution (when re-enabled):")
+    else:
+        print("Effective cross-vendor resolution:")
     for line in _format_matrix_lines(matrix):
         print(line)
+
+
+def cmd_reviewers_toggle(cfg, args, enabled):
+    """Enable or disable external peer review non-destructively (`reviewers.enabled`)."""
+    verb = "enable" if enabled else "disable"
+    parser = argparse.ArgumentParser(prog=f"qstack reviewers {verb}", allow_abbrev=False)
+    parser.add_argument(
+        "--scope",
+        choices=("project", "user"),
+        default=None,
+        help="write target (.claude/qstack.local.json or ~/.claude/qstack.json)",
+    )
+    parser.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
+    try:
+        ns = parser.parse_args(args)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
+    try:
+        scope = ns.scope or ("project" if cfg.main_checkout else "user")
+        target_path = _setup_target_path(cfg, scope)
+        updates = {"enabled": bool(enabled)}
+        if enabled:
+            target_default_empty = False
+            if os.path.exists(target_path):
+                try:
+                    existing_doc = read_json(target_path)
+                    if isinstance(existing_doc, dict) and isinstance(existing_doc.get("reviewers"), dict):
+                        if existing_doc["reviewers"].get("default") == []:
+                            target_default_empty = True
+                except (OSError, ValueError):
+                    pass
+            effective_default = cfg.data["reviewers"].get("default")
+            if target_default_empty or effective_default == []:
+                updates["default"] = ["auto"]
+
+        written_doc = _write_reviewer_settings(target_path, updates)
+        from lib.config import Config
+        new_cfg = Config(cwd=cfg.cwd)
+        _, _, new_meta = resolve_reviewers_detailed(new_cfg)
+    except ValueError as err:
+        print(f"qstack: {err}", file=sys.stderr)
+        return 2
+    except RuntimeError as err:
+        print(f"qstack: {err}", file=sys.stderr)
+        return 1
+
+    shadow_warning = None
+    if enabled and new_meta["mode"] == "disabled":
+        shadow_warning = (
+            f"Saved reviewers.enabled = true to {target_path}, but peer review is still disabled "
+            f"in this project ({new_meta.get('disabledReason') or 'higher-priority config layer'})."
+        )
+    elif (not enabled) and new_meta["mode"] != "disabled":
+        shadow_warning = (
+            f"Saved reviewers.enabled = false to {target_path}, but peer review is still enabled "
+            "in this project by a higher-priority config layer (e.g. .claude/qstack.local.json)."
+        )
+
+    if ns.as_json:
+        payload = {
+            "saved": True,
+            "enabled": new_meta["enabled"],
+            "mode": new_meta["mode"],
+            "disabledReason": new_meta["disabledReason"],
+            "scope": scope,
+            "targetFile": target_path,
+            "reviewersConfig": written_doc.get("reviewers"),
+            "matrix": new_meta["matrix"],
+            "availableBackends": _backend_status_map(new_cfg.data["reviewers"]),
+        }
+        if shadow_warning:
+            payload["warning"] = shadow_warning
+        json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+        print()
+    else:
+        if enabled:
+            print(f"Peer review enabled (reviewers.enabled = true) in {target_path}")
+            if shadow_warning:
+                print(f"WARNING {shadow_warning}", file=sys.stderr)
+            else:
+                print("Effective cross-vendor resolution:")
+                for line in _format_matrix_lines(new_meta["matrix"]):
+                    print(line)
+        else:
+            print(f"Peer review disabled (reviewers.enabled = false) in {target_path}")
+            if shadow_warning:
+                print(f"WARNING {shadow_warning}", file=sys.stderr)
+            else:
+                print("Re-enable anytime with 'qstack reviewers enable' (existing priority and CLI settings preserved).")
+    return 0
 
 
 def cmd_reviewers_setup(cfg, args):
     """Inspect or write personal cross-vendor reviewer priority and availability settings."""
     parser = argparse.ArgumentParser(prog="qstack reviewers setup", allow_abbrev=False)
     parser.add_argument("--scope", choices=("project", "user"), default=None, help="write target (.claude/qstack.local.json or ~/.claude/qstack.json)")
-    parser.add_argument("--mode", choices=("auto", "fixed", "off"), default=None, help="reviewer resolution mode")
+    parser.add_argument("--mode", choices=("auto", "fixed", "off"), default=None, help="reviewer resolution mode (off sets reviewers.enabled = false)")
+    toggle_group = parser.add_mutually_exclusive_group()
+    toggle_group.add_argument("--peer-review", dest="peer_review", action="store_true", default=None, help="enable external peer review (reviewers.enabled = true)")
+    toggle_group.add_argument("--no-peer-review", dest="peer_review", action="store_false", help="disable external peer review (reviewers.enabled = false)")
     parser.add_argument("--priority", action="append", default=None, help="comma-separated global priority list (e.g. codex,claude,antigravity)")
     parser.add_argument("--default", action="append", default=None, help="comma-separated static reviewers when --mode fixed")
     parser.add_argument("--by-runtime", action="append", default=None, help="per-runtime override '<runtime>=<spec1,spec2|clear>'")
@@ -777,7 +945,7 @@ def cmd_reviewers_setup(cfg, args):
 
     has_mutating_flags = any(
         val is not None
-        for val in (ns.mode, ns.priority, ns.default, ns.by_runtime, ns.enable, ns.disable, ns.model)
+        for val in (ns.mode, ns.peer_review, ns.priority, ns.default, ns.by_runtime, ns.enable, ns.disable, ns.model)
     )
     status = _backend_status_map(cfg.data["reviewers"], run_probe=ns.probe, probe_timeout=ns.probe_timeout)
     meta = None
@@ -805,6 +973,9 @@ def cmd_reviewers_setup(cfg, args):
             if ns.as_json:
                 json.dump({
                     "saved": True,
+                    "enabled": new_meta["enabled"],
+                    "mode": new_meta["mode"],
+                    "disabledReason": new_meta["disabledReason"],
                     "scope": scope,
                     "targetFile": target_path,
                     "reviewersConfig": written_doc.get("reviewers"),
@@ -814,9 +985,13 @@ def cmd_reviewers_setup(cfg, args):
                 print()
             else:
                 print(f"Saved reviewer preferences to {target_path}")
-                print("Effective cross-vendor resolution:")
-                for line in _format_matrix_lines(new_meta["matrix"]):
-                    print(line)
+                if new_meta["mode"] == "disabled":
+                    reason = new_meta.get("disabledReason") or "reviewers.enabled is false"
+                    print(f"Peer review is disabled ({reason}). Re-enable anytime with 'qstack reviewers enable'.")
+                else:
+                    print("Effective cross-vendor resolution:")
+                    for line in _format_matrix_lines(new_meta["matrix"]):
+                        print(line)
             return 0
 
         if not ns.show and not has_mutating_flags and (ns.interactive or sys.stdin.isatty()) and not ns.as_json:
@@ -832,15 +1007,27 @@ def cmd_reviewers_setup(cfg, args):
                 from lib.config import Config
                 new_cfg = Config(cwd=cfg.cwd)
                 _, _, new_meta = resolve_reviewers_detailed(new_cfg)
-                ui.note_card(
-                    "Effective Cross-Vendor Resolution",
-                    [
-                        (f"inside {rt}", f"{new_meta['matrix'][rt]['selected'] or '(none eligible)'}  ({', '.join(new_meta['matrix'][rt]['priority'])})")
-                        for rt in HOST_RUNTIMES
-                    ],
-                    tone="ok",
-                )
-                ui.outro(f"Saved reviewer preferences to {target_path}", tone="ok")
+                if new_meta["mode"] == "disabled":
+                    reason = new_meta.get("disabledReason") or "reviewers.enabled is false"
+                    ui.note_card(
+                        "Peer Review Status",
+                        [
+                            ("Status", ui.theme.amber(f"disabled ({reason})")),
+                            ("Re-enable", "qstack reviewers enable  (or qstack reviewers setup)"),
+                        ],
+                        tone="warn",
+                    )
+                    ui.outro(f"Peer review disabled in {target_path}", tone="ok")
+                else:
+                    ui.note_card(
+                        "Effective Cross-Vendor Resolution",
+                        [
+                            (f"inside {rt}", f"{new_meta['matrix'][rt]['selected'] or '(none eligible)'}  ({', '.join(new_meta['matrix'][rt]['priority'])})")
+                            for rt in HOST_RUNTIMES
+                        ],
+                        tone="ok",
+                    )
+                    ui.outro(f"Saved reviewer preferences to {target_path}", tone="ok")
                 return 0
 
             _print_setup_overview(cfg, status, meta["matrix"], meta)
@@ -860,8 +1047,12 @@ def cmd_reviewers_setup(cfg, args):
             new_cfg = Config(cwd=cfg.cwd)
             _, _, new_meta = resolve_reviewers_detailed(new_cfg)
             print(f"Saved reviewer preferences to {target_path}")
-            for line in _format_matrix_lines(new_meta["matrix"]):
-                print(line)
+            if new_meta["mode"] == "disabled":
+                reason = new_meta.get("disabledReason") or "reviewers.enabled is false"
+                print(f"Peer review is disabled ({reason}). Re-enable anytime with 'qstack reviewers enable'.")
+            else:
+                for line in _format_matrix_lines(new_meta["matrix"]):
+                    print(line)
             return 0
     except ValueError as err:
         print(f"qstack: {err}", file=sys.stderr)
@@ -877,7 +1068,9 @@ def cmd_reviewers_setup(cfg, args):
     if ns.as_json:
         json.dump({
             "saved": False,
+            "enabled": meta["enabled"],
             "mode": meta["mode"],
+            "disabledReason": meta["disabledReason"],
             "configured": meta["configured"],
             "hostRuntime": meta["hostRuntime"],
             "availableBackends": status,
@@ -890,6 +1083,8 @@ def cmd_reviewers_setup(cfg, args):
         print()
         print("Configure non-interactively with:")
         print(f"  {example_cmd}")
+        print("  qstack reviewers disable [--scope project|user]   # disable peer review (reviewers.enabled = false)")
+        print("  qstack reviewers enable  [--scope project|user]   # re-enable peer review (reviewers.enabled = true)")
         print("  (add --by-runtime antigravity=claude,codex --disable antigravity --scope user|project as needed)")
     return 0
 
@@ -898,6 +1093,10 @@ def cmd_reviewers(cfg, args):
     """Resolve peer reviewers from config or --select and check CLI availability or live liveness."""
     if args and args[0] == "setup":
         return cmd_reviewers_setup(cfg, args[1:])
+    if args and args[0] == "disable":
+        return cmd_reviewers_toggle(cfg, args[1:], enabled=False)
+    if args and args[0] == "enable":
+        return cmd_reviewers_toggle(cfg, args[1:], enabled=True)
 
     parser = argparse.ArgumentParser(prog="qstack reviewers", allow_abbrev=False)
     parser.add_argument(
@@ -942,6 +1141,8 @@ def cmd_reviewers(cfg, args):
     cfg.emit_warnings()
     if ns.as_json:
         payload = {
+            "enabled": meta["enabled"],
+            "disabledReason": meta["disabledReason"],
             "hostRuntime": meta["hostRuntime"],
             "mode": meta["mode"],
             "configured": meta["configured"],
@@ -958,7 +1159,8 @@ def cmd_reviewers(cfg, args):
         print()
     else:
         if not resolved and not errors:
-            print("(none: peer review disabled because reviewers.default is empty)")
+            reason = meta.get("disabledReason") or "reviewers.enabled is false"
+            print(f"(none: peer review disabled because {reason})")
         for r in resolved:
             probe = r.get("probe")
             is_ok = r["enabled"] and r["available"] and (probe["ok"] if probe is not None else True)

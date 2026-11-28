@@ -8,6 +8,7 @@
     "cleanupWorktreeOnMerge": false
   },
   "reviewers": {
+    "enabled": true,
     "default": ["auto"],
     "priority": ["codex", "claude", "antigravity"],
     "priorityByRuntime": {

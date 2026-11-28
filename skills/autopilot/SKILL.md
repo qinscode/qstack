@@ -56,7 +56,7 @@ Route specialized engineering steps to `qstack`'s native skills instead of impro
 
 ## Cross-Model Trail Audit (`Attention` section)
 
-Before calling `qstack autopilot finish --outcome completed`, when `cfg.pace.autopilot.crossModelTrailAudit` is `true` and `cfg.reviewers.default` is non-empty:
+Before calling `qstack autopilot finish --outcome completed`, when `cfg.pace.autopilot.crossModelTrailAudit` is `true` and external peer review is enabled (`cfg.reviewers.enabled` is not `false` and `cfg.reviewers.default` is non-empty):
 
 1. Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" trail audit-check --json` and resolve any broken commit references, missing evidence, or `INCONCLUSIVE` rows by appending superseding rows (never edit or delete trail history).
 2. Resolve a **cross-vendor** read-only reviewer via `qstack reviewers --json` (with the default `reviewers.default: ["auto"]`, `qstack reviewers` automatically picks the highest-priority enabled & installed cross-vendor CLI; pass `--select` only to override).

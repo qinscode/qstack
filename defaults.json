@@ -147,6 +147,7 @@
     "cleanupWorktreeOnMerge": false
   },
   "reviewers": {
+    "enabled": true,
     "default": [
       "auto"
     ],

@@ -104,6 +104,10 @@ def cmd_doctor(cfg, args):
 
     add("OK" if on_path("gh") else "WARN", "gh CLI " + ("found" if on_path("gh") else "not on PATH: issue, PR and hold-check steps will fail"))
     rev_cfg = data["reviewers"]
+    rev_enabled = rev_cfg.get("enabled", True)
+    rev_enabled_ok = isinstance(rev_enabled, bool)
+    if not rev_enabled_ok:
+        add("FAIL", f"reviewers.enabled = {rev_enabled!r}: must be a boolean")
     prio_val = rev_cfg.get("priority")
     prio_ok = True
     if prio_val is not None:
@@ -146,6 +150,16 @@ def cmd_doctor(cfg, args):
     )
     if not isinstance(default_specs, list):
         add("FAIL", f"reviewers.default = {default_specs!r}: must be a list of reviewer specs")
+    elif not rev_enabled_ok:
+        pass
+    elif rev_enabled is False:
+        if default_specs and not is_auto:
+            for raw in default_specs:
+                try:
+                    parse_reviewer_spec(raw)
+                except ValueError as err:
+                    add("FAIL", f"reviewers.default: {err}")
+        add("OK", "reviewers.enabled is false: external peer review disabled")
     elif not default_specs:
         add("OK", "reviewers.default is empty: external peer review disabled")
     elif is_auto:

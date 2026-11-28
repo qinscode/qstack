@@ -56,7 +56,7 @@ text, this file wins. None of them relaxes a rule of the project (`AGENTS.md`, t
   flake the default branch already had, failed again, and only moved 45 minutes later.
 - **One review pass per PR, one test run per change.** Outside the project workflow's own review
   (`code-review`) and `peer-review-code` (using the configured `reviewers.default`, or skipped when
-  `reviewers.default` is empty), do not add extra reviewer or "lens" agents. None of these rules
+  `reviewers.enabled` is `false` or `reviewers.default` is empty), do not add extra reviewer or "lens" agents. None of these rules
   relaxes the project's workflow document. Each test run the change calls for happens once, after the last edit, by the main
   session or one named agent; no other agent repeats it. Why: one layer ran the same 7-to-12-minute
   test projects in the implementer, a verify agent, a fix agent, a re-verify agent and the main
