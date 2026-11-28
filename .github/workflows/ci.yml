@@ -6,23 +6,107 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: Unit tests (Python ${{ matrix.python-version }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - python-version: "3.12"
-            os: ubuntu-latest
+  validate:
+    name: Static & CLI checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: Run unittest suite
-        run: python3 -m unittest discover -s tests -v
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check shell & Node entrypoint syntax
+        run: |
+          sh -n install.sh
+          node --check bin/qstack-npx.mjs
+      - name: Validate JSON manifests
+        run: |
+          python3 -I -c '
+          import glob, json
+          patterns = [
+              ".claude-plugin/*.json",
+              ".codex-plugin/*.json",
+              ".agents/plugins/*.json",
+              "plugins/qstack-dashboard/.claude-plugin/*.json",
+              "plugins/qstack-dashboard/.codex-plugin/*.json",
+              "defaults.json",
+              "upstream-skills.json",
+              "package.json",
+          ]
+          files = sorted({p for pat in patterns for p in glob.glob(pat)})
+          assert files, "no manifest files matched"
+          for path in files:
+              with open(path, encoding="utf-8") as fh:
+                  json.load(fh)
+              print(f"OK {path}")
+          '
+      - name: Isolated-mode CLI & eval suite validation
+        run: |
+          python3 -I bin/qstack --help > /dev/null
+          python3 -I plugins/qstack-dashboard/bin/qstack-dashboard --help > /dev/null
+          python3 -I evals/cli.py validate
+          python3 -I evals/compare.py --help > /dev/null
+
+  unit-core:
+    name: Core unit tests (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run core unit test suite
+        run: |
+          python3 -c '
+          import pathlib, sys, unittest
+          suite = unittest.TestSuite()
+          files = sorted(
+              p for p in pathlib.Path("tests").glob("test_*.py")
+              if "evals" not in p.name
+          )
+          assert files, "no core test files found"
+          for p in files:
+              suite.addTests(unittest.TestLoader().discover("tests", pattern=p.name))
+          res = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(0 if res.wasSuccessful() else 1)
+          '
+
+  unit-evals:
+    name: Eval unit tests (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run eval unit test suite
+        run: |
+          python3 -c '
+          import pathlib, sys, unittest
+          suite = unittest.TestSuite()
+          files = sorted(
+              p for p in pathlib.Path("tests").glob("test_*.py")
+              if "evals" in p.name
+          )
+          assert files, "no eval test files found"
+          for p in files:
+              suite.addTests(unittest.TestLoader().discover("tests", pattern=p.name))
+          res = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(0 if res.wasSuccessful() else 1)
+          '

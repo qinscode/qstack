@@ -68,23 +68,34 @@
 
 ## Verification & Testing
 
-Run targeted test files while iterating, and run the full verification suite before committing:
+**Automated testing is delegated to GitHub Actions CI (`.github/workflows/ci.yml`) — do NOT run the unit test suite (`python3 -m unittest ...`) or eval runs locally by default on every change or commit.**
+
+- Push changes (to a PR branch or `main`) and let GitHub Actions CI run the full parallel verification pipeline (`validate`, `unit-core`, `unit-evals`). Inspect results via `gh run list` / `gh run watch` / `gh run view --log-failed` when needed.
+- Run tests locally **only** when the user explicitly requests a local test run, or when debugging a specific CI failure that cannot be diagnosed from CI logs alone — and in that case run only the single affected test module rather than the full suite.
+- Lightweight instant static sanity checks (no test execution) are fine when editing scripts/configs (e.g., `python3 -m py_compile <file.py>`, `sh -n install.sh`, `node --check bin/qstack-npx.mjs`, `python3 -I evals/cli.py validate`).
+
+GitHub Actions CI pipeline (`.github/workflows/ci.yml`, Python 3.12 on `ubuntu-latest`):
+- `validate` — shell & Node entrypoint syntax (`install.sh`, `bin/qstack-npx.mjs`), JSON manifest parsing, and isolated-mode CLI / `evals/cli.py validate` checks.
+- `unit-core` — all `tests/test_*.py` modules outside `*evals*.py` (with Node 20 installed so `qstack-npx.mjs` tests always run).
+- `unit-evals` — `tests/test_evals.py` and `tests/test_deliverable_evals.py`.
+
+On-demand local commands (only when explicitly requested or debugging a CI failure):
 
 ```bash
-# Full unit test suite (matches .github/workflows/ci.yml)
+# Single targeted test module
+python3 -m unittest tests/test_qstack.py -v
+
+# Full unit test suite (executed automatically by .github/workflows/ci.yml)
 python3 -m unittest discover -s tests -v
 
 # Validate all eval suites offline (isolated mode)
 python3 -I evals/cli.py validate
 
-# Optional: zero-cost end-to-end eval smoke run
-python3 -I evals/cli.py run --suite all --arms A0_vanilla,B1_qstack_single --runtime mock --trials 1 --judge mock --out /tmp/qstack-eval-smoke
-
 # Optional: validate Claude plugin manifest (when claude CLI is installed)
 claude plugin validate .
 ```
 
-Targeted test modules:
+Test modules (for targeted debugging when needed):
 - `tests/test_qstack.py` — config layering, `doctor`, `hold-check`, skill/packaging self-checks, Codex setup, version sync.
 - `tests/test_merge_watch.py` — merge gates, anchor checks, holds, high-risk self-approval, sprint naming.
 - `tests/test_board_and_task.py` — `board-sync`, `pull-main`, `task` CLI against temporary git repos.
@@ -92,6 +103,7 @@ Targeted test modules:
 - `tests/test_autopilot.py` — `autopilot` state machine, circuit breakers, `trail` ledger, unattended merge gates.
 - `tests/test_dashboard.py` — optional `qstack-dashboard` companion plugin discovery/proxy, data snapshot, static HTML build, loopback server.
 - `tests/test_evals.py` — eval schema validation, sandbox isolation, graders, stats, reports, compare CLI.
+- `tests/test_deliverable_evals.py` — deliverable feature/webapp eval suites, anti-leakage `git_replay`, runtime probes, and `harvest-pr`.
 - `tests/test_v090.py` — trusted policy baseline, dynamic shim, `qstack verify` & dirty-tree guard, timing stats, post-merge worktree cleanup.
 - `tests/test_v091.py` — auto cross-vendor reviewers, priority resolution, and `reviewers setup`.
 - `tests/test_v092.py` — upstream skill check/diff/three-way sync and multi-runtime `qstack upgrade`.

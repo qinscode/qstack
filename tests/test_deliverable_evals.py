@@ -551,13 +551,24 @@ class DeliverableEvalsTest(unittest.TestCase):
                     self.assertNotIn(key, sb.env)
                     self.assertNotIn(key, sb.qstack_env)
                 # Simulated child runtime (e.g. Claude CLI setting CLAUDECODE=1) is detected accurately.
-                proc = subprocess.run(
-                    [sys.executable, "-I", os.path.join(ROOT, "bin", "qstack"), "reviewers", "--json"],
-                    cwd=sb.repo_dir,
-                    env={**sb.env, "CLAUDECODE": "1"},
-                    capture_output=True,
-                    text=True,
-                )
+                # Stub a cross-vendor CLI on PATH so the check stays hermetic on runners without codex/agy installed.
+                with tempfile.TemporaryDirectory() as stub_bin:
+                    stub_codex = os.path.join(stub_bin, "codex")
+                    with open(stub_codex, "w", encoding="utf-8") as fh:
+                        fh.write("#!/bin/sh\nexit 0\n")
+                    os.chmod(stub_codex, 0o755)
+                    child_env = {
+                        **sb.env,
+                        "CLAUDECODE": "1",
+                        "PATH": stub_bin + os.pathsep + sb.env.get("PATH", ""),
+                    }
+                    proc = subprocess.run(
+                        [sys.executable, "-I", os.path.join(ROOT, "bin", "qstack"), "reviewers", "--json"],
+                        cwd=sb.repo_dir,
+                        env=child_env,
+                        capture_output=True,
+                        text=True,
+                    )
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 info = json.loads(proc.stdout)
                 self.assertEqual(info["hostRuntime"], "claude")
