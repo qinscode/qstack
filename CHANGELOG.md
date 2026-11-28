@@ -2,6 +2,8 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.14.2` (2026-11-29)** — Scoped public npm package (`@qinscode/qstack`):
+  - **Public scoped package name:** switched the npm package name to `@qinscode/qstack` (`publishConfig.access: "public"`) to avoid npm's similarity collision with existing `q_stack`; `npx @qinscode/qstack` and `npm install -g @qinscode/qstack` still expose the `qstack` CLI command.
 - **`v0.14.1` (2026-11-28)** — Public npm package (`qstack`) & `npx qstack` onboarding:
   - **Public npm distribution (`npx qstack` / `npm install -g qstack`):** renamed the npm package to `qstack` with public registry metadata (`publishConfig`, `repository`, `homepage`, `bugs`) for direct `npx qstack` installation.
   - **Broader ephemeral runner persistence:** extended the Node CLI wrapper to also persist runtime files when launched via `pnpm dlx` or `bunx`, keeping generated `~/.local/bin/qstack` shims valid after cache cleanup.
