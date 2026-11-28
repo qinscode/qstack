@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.10.2` (2026-11-28) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
+> **Status:** `v0.10.3` (2026-11-28) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack` (private)
 
 ## Table of contents
 
@@ -638,6 +638,10 @@ claude plugin validate .
 
 ## Release history
 
+- **`v0.10.3` (2026-11-28)** — Interactive CLI installer TUI, `install.sh` bootstrap, onboarding wizards, and security hardening:
+  - **Zero-dependency TUI & `qstack install`:** added [`lib/tui.py`](lib/tui.py) (gradient block wordmark, continuous rail stepper, CJK/ANSI-aware rounded cards, `cbreak` keyboard widgets with terminal-width truncation, animated spinner, and non-TTY fallback) and [`lib/installer.py`](lib/installer.py) (`qstack install` with Environment Radar, multi-runtime Claude/Codex/Antigravity setup, optional `qstack-dashboard`, personal reviewers/autonomy presets, repo onboarding, `doctor`, and `--yes`/`--dry-run`/`--json` automation), plus root [`install.sh`](install.sh) POSIX bootstrapper with `/dev/tty` reattach for piped installs.
+  - **Upgraded `qstack init` & `qstack reviewers setup`:** integrated the shared TUI into `qstack init` (with `--smart` auto-detection, interactive reconfigure/overwrite confirmation, and `--force`) and `qstack reviewers setup` (with drag/shift priority ordering and live cross-vendor matrix cards).
+  - **Security & trust-gate hardening:** hardened `autopilot` worktree/locking/predicate gates, `verify` HEAD pinning, `patch-id` scope validation, and dashboard AC verification checks.
 - **`v0.10.2` (2026-11-28)** — `qstack-dashboard` GitHub Issue & Requirements Management Upgrade:
   - **Opt-in guarded GitHub writes & single-issue refresh:** added team-only `dashboard.allowGitHubWrites` (default `false`) gating `POST /api/github/checkbox/toggle` (remote `updatedAt` CAS + line-drift `409`), `POST /api/github/board/update` (powered by generalized `lib/board.py:update_board_item_fields` supporting single-select Status/Sprint & native Iterations), `POST /api/github/task/note`, `POST /api/github/issue/labels`, and `POST /api/github/issue/create` (including promoting local todos to GitHub Issues), plus `POST /api/refresh/issue`, `GET /api/doc`, `GET /api/issue`, and inline local todo editing.
   - **Hierarchy, dependencies & Triage/Drift workbench:** switched GraphQL issue queries to `repository.issues` (avoiding Search API rate limits) with `parent`/`subIssues`/`blockedBy`/`blocking` + `## Blocked by` fallback, Frontier/Blocked/Hierarchy board views, container-parent deduplication in burndown/workload, a `Triage & Drift` sub-view (`docs.triageLabels`, reporter-replied `needs-info`, `.out-of-scope/`, and 7 automated Spec/Issue/Board/PR/Roadmap drift checks), and `.scratch/` local ticket discovery.
