@@ -20,6 +20,8 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 QSTACK = os.path.join(ROOT, "bin", "qstack")
+QSTACK_NPX = os.path.join(ROOT, "bin", "qstack-npx.mjs")
+PACKAGE_JSON = os.path.join(ROOT, "package.json")
 INSTALL_SH = os.path.join(ROOT, "install.sh")
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
@@ -618,6 +620,86 @@ class InstallerCliTest(unittest.TestCase):
         data = json.loads(res.stdout)
         self.assertTrue(data["ok"])
         self.assertTrue(data["dryRun"])
+
+    def test_npx_package_manifest_routing_and_ephemeral_persistence(self):
+        self.assertTrue(os.path.isfile(PACKAGE_JSON))
+        self.assertTrue(os.path.isfile(QSTACK_NPX))
+        self.assertTrue(os.access(QSTACK_NPX, os.X_OK))
+
+        with open(PACKAGE_JSON, encoding="utf-8") as fh:
+            pkg = json.load(fh)
+        with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
+            plugin = json.load(fh)
+        self.assertEqual(pkg["version"], plugin["version"])
+        self.assertEqual(pkg["bin"]["qstack"], "./bin/qstack-npx.mjs")
+        self.assertFalse(pkg.get("dependencies"))
+
+        if not any(
+            os.access(os.path.join(d, "node"), os.X_OK)
+            for d in os.environ.get("PATH", "").split(os.pathsep)
+            if d
+        ):
+            self.skipTest("node not on PATH")
+
+        base_env = dict(os.environ, HOME=self.home)
+        for key in RUNTIME_ENV_KEYS:
+            base_env.pop(key, None)
+
+        # --version prints synchronized plugin version.
+        ver_res = subprocess.run(["node", QSTACK_NPX, "--version"], cwd=self.repo, env=base_env, capture_output=True, text=True)
+        self.assertEqual(ver_res.returncode, 0, ver_res.stderr)
+        self.assertEqual(ver_res.stdout.strip(), f"qstack v{plugin['version']}")
+
+        # --help routes directly to bin/qstack help.
+        help_res = subprocess.run(["node", QSTACK_NPX, "--help"], cwd=self.repo, env=base_env, capture_output=True, text=True)
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("qstack install", help_res.stdout)
+
+        # Leading flags route automatically to `qstack install`; dry-run does NOT mirror ephemeral cache.
+        persist_dir = os.path.join(self.tmp.name, "persisted-qstack")
+        dry_env = dict(base_env, QSTACK_NPX_PERSIST="1", QSTACK_INSTALL_DIR=persist_dir)
+        dry_res = subprocess.run(
+            [
+                "node", QSTACK_NPX,
+                "--yes", "--dry-run", "--json",
+                "--runtimes", "none", "--no-shim", "--no-init", "--no-doctor",
+            ],
+            cwd=self.repo,
+            env=dry_env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(dry_res.returncode, 0, dry_res.stdout + dry_res.stderr)
+        dry_data = json.loads(dry_res.stdout)
+        self.assertTrue(dry_data["ok"])
+        self.assertTrue(dry_data["dryRun"])
+        self.assertFalse(os.path.exists(persist_dir))
+
+        # Real install under ephemeral `_npx` persists runtime to QSTACK_INSTALL_DIR so generated shim stays valid.
+        real_res = subprocess.run(
+            [
+                "node", QSTACK_NPX,
+                "--yes", "--json",
+                "--bin-dir", self.bin_dir,
+                "--runtimes", "none", "--no-init", "--no-doctor",
+            ],
+            cwd=self.repo,
+            env=dry_env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(real_res.returncode, 0, real_res.stdout + real_res.stderr)
+        self.assertTrue(json.loads(real_res.stdout)["ok"])
+        self.assertTrue(os.path.isfile(os.path.join(persist_dir, "bin", "qstack")))
+        shim_path = os.path.join(self.bin_dir, "qstack")
+        self.assertTrue(os.access(shim_path, os.X_OK))
+        with open(shim_path, encoding="utf-8") as fh:
+            self.assertIn(os.path.join(persist_dir, "bin", "qstack"), fh.read())
+
+        # Explicit subcommands pass straight through to bin/qstack.
+        sub_res = subprocess.run(["node", QSTACK_NPX, "sources"], cwd=self.repo, env=base_env, capture_output=True, text=True)
+        self.assertEqual(sub_res.returncode, 0, sub_res.stderr)
+        self.assertIn("defaults", sub_res.stdout)
 
 
 if __name__ == "__main__":

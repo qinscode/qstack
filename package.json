@@ -1,0 +1,45 @@
+{
+  "name": "@qinscode/qstack",
+  "version": "0.10.3",
+  "description": "Self-contained, configurable issue-to-merged-PR workflow plugin and interactive CLI installer for coding agents (Claude Code, Codex, Antigravity).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "qstack": "./bin/qstack-npx.mjs"
+  },
+  "files": [
+    ".claude-plugin/",
+    ".codex-plugin/",
+    ".agents/plugins/",
+    "bin/qstack",
+    "bin/qstack-npx.mjs",
+    "lib/*.py",
+    "rules/",
+    "skills/",
+    "hooks/",
+    "defaults.json",
+    "upstream-skills.json",
+    "install.sh",
+    "README.md",
+    "LICENSE",
+    "!**/__pycache__/**",
+    "!**/*.pyc"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qinscode/qstack.git"
+  },
+  "keywords": [
+    "qstack",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "coding-agent",
+    "workflow",
+    "code-review",
+    "tdd"
+  ]
+}

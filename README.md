@@ -150,6 +150,11 @@ flowchart LR
 Launch the zero-dependency interactive terminal installer (`qstack install`) to auto-detect installed runtimes (`Claude Code`, `Codex`, `Antigravity`), wire `~/.local/bin/qstack`, optionally include `qstack-dashboard`, configure cross-vendor reviewers & autonomy presets, initialize `.claude/qstack.json`, and run `qstack doctor` in one guided flow:
 
 ```bash
+# Via npx (zero npm dependencies; requires Node 18+ and Python 3.12+):
+npx github:qinscode/qstack
+npx github:qinscode/qstack --dry-run
+npx github:qinscode/qstack doctor
+
 # From a local clone:
 ./install.sh
 # Or directly via the CLI (supports --yes / --dry-run / --json for automation):
