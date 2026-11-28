@@ -5,7 +5,7 @@
 ## Repository Layout
 
 - `bin/qstack` — Python 3.12+ stdlib CLI entrypoint (`python3 -I` isolated-mode safe).
-- `bin/qstack-npx.mjs` & `package.json` — Zero-dependency `npx` wrapper (`npx github:qinscode/qstack`) launching `python3 -I bin/qstack` with native TTY pass-through and `_npx` cache persistence.
+- `bin/qstack-npx.mjs` & `package.json` — Zero-dependency `npx` wrapper (`npx qstack`) launching `python3 -I bin/qstack` with native TTY pass-through and ephemeral cache persistence (`_npx`, `pnpm dlx`, `bunx`).
 - `install.sh` — Zero-dependency POSIX `sh` bootstrap script that checks Python 3.12+, locates/fetches `qstack`, and launches `qstack install`.
 - `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `tui`, `installer`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `project`, `pm`, `dashboard_proxy`, `upstream`, `common`).
 - `plugins/qstack-dashboard/` — Optional companion plugin (`qstack-dashboard@qstack`) registered in `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, containing `.claude-plugin/`, `.codex-plugin/`, `bin/qstack-dashboard`, `dashboard_lib/` (`dashboard`, `dashboard_data`, `dashboard_ui`), and `skills/dashboard/`.
@@ -39,7 +39,7 @@ How a change reaches `main`. `claude plugin update` and `qstack upgrade` install
    | `rules/`, `hooks/` | Shipped into every adopting repository's sessions; a wording change alters what every agent there does. |
    | `defaults.json` | The default of every guardrail and autonomy switch for every adopting repository. |
    | `lib/merge.py`, `lib/config.py` | The merge gate and the trusted-policy loader themselves. |
-   | `.github/` | CI is what makes a commit releasable; the `Tag release` job has `contents: write`. |
+   | `.github/` | CI is what makes a commit releasable; `Tag release` has `contents: write` and `Publish to npm` has `id-token: write`. |
 
 7. **A red check is compared with `main` before any re-run** (`gh run list --branch main -L 3`). One re-run at most; a second failure is a real failure.
 
@@ -68,7 +68,7 @@ How a change reaches `main`. `claude plugin update` and `qstack upgrade` install
 
 ## Releases
 
-A release is a `v<version>` tag on a green `main` commit. The `Tag release` job in `.github/workflows/ci.yml` is the only thing that creates one: on a push to `main`, after `validate`, `unit-core` and `unit-evals` pass, it reads `version` from `.claude-plugin/plugin.json` and, when no `v<version>` tag exists, creates the tag and a GitHub Release at that commit. Never create, move or delete a `v*` tag by hand; if the job failed for an infrastructure reason, re-run that job.
+A release is a `v<version>` tag on a green `main` commit. The `Tag release` job in `.github/workflows/ci.yml` is the only thing that creates one: on a push to `main` (or `workflow_dispatch` on `main`), after `validate`, `unit-core` and `unit-evals` pass, it reads `version` from `.claude-plugin/plugin.json` and, when no `v<version>` tag exists, creates the tag and a GitHub Release at that commit. Immediately afterward, the `Publish to npm` job publishes `package.json` to npm via Trusted Publishing (GitHub OIDC, `id-token: write`, `--provenance`) whenever that version is not yet on npm. Never create, move or delete a `v*` tag by hand; if either job failed for an infrastructure reason, re-run that job.
 
 1. **Which PRs bump the version.** A PR that changes shipped behaviour (`bin/`, `lib/`, `rules/`, `skills/`, `hooks/`, `defaults.json`, `plugins/`, `install.sh`) bumps it in that PR. A PR that touches only docs, `tests/`, `evals/`, `.github/` or `.claude/` does not.
 2. **Which number.** Before `1.0`: minor (`0.x.0`) for a new command, skill or config key, a changed default, or a removed capability; patch (`0.x.y`) for a fix or a wording change that adds nothing.

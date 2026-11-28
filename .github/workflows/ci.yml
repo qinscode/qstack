@@ -116,7 +116,7 @@ jobs:
     # The only thing that creates v<version> tags (AGENTS.md -> Releases). It needs every other
     # job, so a version is released only from a green main commit.
     needs: [validate, unit-core, unit-evals]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -135,3 +135,34 @@ jobs:
           fi
           gh release create "${tag}" --target "${GITHUB_SHA}" --title "${tag}" --generate-notes \
             --notes "Changes: https://github.com/${GITHUB_REPOSITORY}/blob/${tag}/CHANGELOG.md"
+
+  publish-npm:
+    name: Publish to npm
+    # Publishes package.json via npm Trusted Publishing (GitHub OIDC) after Tag release succeeds
+    # on a green main commit. Requires Trusted Publisher binding for ci.yml on npmjs.com.
+    needs: [release]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Publish package to npm when this version is not yet published
+        run: |
+          npm_ver="$(npm --version)"
+          echo "Using npm ${npm_ver}"
+          if ! node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit((a>11||(a===11&&b>5)||(a===11&&b===5&&c>=1))?0:1)' "${npm_ver}"; then
+            npm install -g npm@latest
+          fi
+          name="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).name')"
+          version="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')"
+          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "${name}@${version} is already published on npm; nothing to publish."
+            exit 0
+          fi
+          npm publish --provenance --access public
