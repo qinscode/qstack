@@ -34,8 +34,8 @@ Usage (run from any checkout or worktree of the project):
                                 merge-gate helper for qstack:autopilot runs
   qstack trail <log|show|audit-check> [...]
                                 append-only TSV decision trail (decisions.tsv) for autonomous runs
-  qstack verify --kind <k> -- <cmd...>
-                                run a command cleanly and record exitCode + durationMs evidence
+  qstack verify --kind <k> [--issue N] [--ac AC-01] [--junit PATH] -- <cmd...>
+                                run a command cleanly and record SHA-bound exitCode + durationMs + per-AC/test proof
   qstack evidence <record|list|check> [...]
                                 SHA-bound verification evidence ledger (with patch-id carry-over for review)
   qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
@@ -43,12 +43,14 @@ Usage (run from any checkout or worktree of the project):
   qstack dashboard [serve|build|data] [...]
                                 optional project-scoped progress dashboard proxy (requires the
                                 optional `qstack-dashboard` companion plugin)
-  qstack pm <brief|status|graph|trace|next|reconcile|claim|heartbeat|release|claims|cycle> [...]
+  qstack pm <brief|status|graph|trace|next|reconcile|claim|heartbeat|release|claims|run|cycle> [...]
                                 deterministic project intelligence, coordination leases, and tiered
                                 autonomy: single-fetch brief, portfolio health/risks, DAG cycles &
-                                critical path, REQ->AC->Test->PR->Evidence traceability, strictly
-                                gated convergence-first recommendations, plan-bound reconciliation,
-                                two-layer claim leases, and bounded dispatch cycles
+                                critical path, per-AC commit-bound REQ->AC->Test->PR->Evidence
+                                traceability, strictly gated convergence-first recommendations,
+                                mandatory plan-digest reconciliation, two-layer claim leases with
+                                GitHub lifecycle sync & local CAS, cumulative budget sessions (`run`),
+                                and atomic batch-claim dispatch cycles
   qstack board-sync [--issue <N>] [--pr <M>]
                                 add issue/PR to the project board, set Status, ensure and set the
                                 active Sprint (triple-guarded against partial GraphQL responses)

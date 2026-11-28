@@ -136,33 +136,75 @@ if args[:2] == ["issue", "view"]:
 if args[:2] == ["issue", "edit"]:
     num_tok = next((a for a in args[2:] if a.isdigit()), None)
     inum = int(num_tok) if num_tok else 0
+    if inum in (data.get("failClaimOnIssues") or []):
+        sys.stderr.write(f"simulated GitHub API failure on issue #{{inum}}\\n")
+        sys.exit(1)
     state_map = data.setdefault("issueViewState", {{}})
     cur = state_map.setdefault(str(inum), {{"assignees": [], "comments": []}})
     if "--add-assignee" in args:
         who = args[args.index("--add-assignee") + 1]
         if not any(a.get("login") == who for a in cur["assignees"]):
             cur["assignees"].append({{"login": who}})
+    if "--remove-assignee" in args:
+        who = args[args.index("--remove-assignee") + 1]
+        cur["assignees"] = [a for a in cur["assignees"] if a.get("login") != who]
     with open(FIXTURE, "w", encoding="utf-8") as wfh:
         json.dump(data, wfh)
     emit({{"ok": True}})
 
 if args[:2] == ["issue", "comment"]:
+    import datetime as _dt
     num_tok = next((a for a in args[2:] if a.isdigit()), None)
     inum = int(num_tok) if num_tok else 0
+    if inum in (data.get("failClaimOnIssues") or []):
+        sys.stderr.write(f"simulated GitHub comment failure on issue #{{inum}}\\n")
+        sys.exit(1)
     body_txt = args[args.index("--body") + 1] if "--body" in args else ""
     state_map = data.setdefault("issueViewState", {{}})
     cur = state_map.setdefault(str(inum), {{"assignees": [], "comments": []}})
-    race_claim = (data.get("injectRemoteRaceClaim") or {{}}).get(str(inum))
+    seq = int(data.get("_commentSeq") or 1000)
+    race_map = data.get("injectRemoteRaceClaim") or {{}}
+    race_claim = race_map.pop(str(inum), None)
     if race_claim:
+        if "databaseId" not in race_claim:
+            seq += 1
+            race_claim["databaseId"] = seq
+            race_claim.setdefault("url", f"https://github.com/acme/widgets/issues/{{inum}}#issuecomment-{{seq}}")
         cur["comments"].append(race_claim)
+    seq += 1
+    data["_commentSeq"] = seq
+    now_iso = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    comment_url = f"https://github.com/acme/widgets/issues/{{inum}}#issuecomment-{{seq}}"
     cur["comments"].append({{
+        "id": f"IC_{{seq}}",
+        "databaseId": seq,
+        "url": comment_url,
         "body": body_txt,
         "author": {{"login": data.get("viewer", "alice")}},
-        "createdAt": "2026-11-28T12:00:00Z",
+        "createdAt": now_iso,
     }})
     with open(FIXTURE, "w", encoding="utf-8") as wfh:
         json.dump(data, wfh)
-    emit({{"ok": True}})
+    sys.stdout.write(comment_url + "\\n")
+    sys.exit(0)
+
+if args[:1] == ["api"] and "DELETE" in args:
+    endpoint = next((a for a in args[1:] if "/issues/comments/" in a), "")
+    if data.get("deleteCommentFails"):
+        sys.stderr.write("simulated HTTP 403 delete forbidden\\n")
+        sys.exit(1)
+    cid_str = endpoint.rsplit("/", 1)[-1]
+    if cid_str.isdigit():
+        cid_int = int(cid_str)
+        state_map = data.setdefault("issueViewState", {{}})
+        for _k, cur in state_map.items():
+            cur["comments"] = [
+                c for c in (cur.get("comments") or [])
+                if c.get("databaseId") != cid_int and not str(c.get("url") or "").endswith(f"#issuecomment-{{cid_int}}")
+            ]
+        with open(FIXTURE, "w", encoding="utf-8") as wfh:
+            json.dump(data, wfh)
+    emit({{"deleted": True}})
 
 sys.stderr.write("unexpected fake gh args: " + " ".join(args) + "\\n")
 sys.exit(1)
@@ -398,28 +440,30 @@ class PmCliTest(unittest.TestCase):
             "- [ ] AC-02: Escape commas and quotes per RFC-4180\n"
             "- [ ] AC-03: Reject empty date ranges with 400\n",
         )
-        # Write a real test file covering AC-01 and AC-02 (leaving AC-03 untested),
+        # Write a real runnable unittest file covering AC-01 and AC-02 (leaving AC-03 untested),
         # plus an unrelated #99 AC-03 that must NOT cross-contaminate #42 AC-03!
         self._write_text(
             "tests/test_invoices.py",
-            "def test_export_header():\n"
-            "    # #42 AC-01\n"
-            "    assert True\n\n"
-            "def test_rfc4180():\n"
-            "    # REQ-42 AC-02\n"
-            "    assert True\n\n"
-            "def test_other_issue():\n"
-            "    # #99 AC-03\n"
-            "    assert True\n",
+            "import unittest\n\n"
+            "class InvoiceTests(unittest.TestCase):\n"
+            "    def test_export_header(self):\n"
+            "        # #42 AC-01\n"
+            "        self.assertTrue(True)\n\n"
+            "    def test_rfc4180(self):\n"
+            "        # REQ-42 AC-02\n"
+            "        self.assertTrue(True)\n\n"
+            "    def test_other_issue(self):\n"
+            "        # #99 AC-03\n"
+            "        self.assertTrue(True)\n",
         )
         _git(self.repo, "add", ".")
         _git(self.repo, "commit", "-q", "-m", "add req and invoice tests")
         head_sha = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
 
-        # Record clean passing evidence referencing #42 AC-01.
+        # Run real tool-verified tests bound to #42 and current HEAD SHA.
         ev_res = self._run_qstack([
-            "evidence", "record", "--kind", "test", "--status", "pass",
-            "--sha", head_sha, "--summary", "Verified #42 AC-01 invoice header",
+            "verify", "--kind", "test", "--issue", "42",
+            "--", sys.executable, "-m", "unittest", "-v", "tests/test_invoices.py",
         ])
         self.assertEqual(ev_res.returncode, 0, ev_res.stderr)
 
@@ -435,6 +479,7 @@ class PmCliTest(unittest.TestCase):
                     "state": "OPEN",
                     "url": "https://github.com/acme/widgets/pull/108",
                     "headRefName": "42-invoice-export",
+                    "headRefOid": head_sha,
                     "isDraft": False,
                     "mergeable": "MERGEABLE",
                     "createdAt": _iso_days_ago(2),
@@ -458,8 +503,12 @@ class PmCliTest(unittest.TestCase):
         acs = {a["acId"]: a for a in data["items"][0]["acs"]}
         self.assertEqual(acs["AC-01"]["coverageStatus"], "verified")
         self.assertEqual(acs["AC-01"]["tests"][0]["file"], "tests/test_invoices.py")
+        self.assertEqual(acs["AC-01"]["tests"][0]["testName"], "test_export_header")
+        self.assertEqual(acs["AC-01"]["verificationProof"]["sha"], head_sha)
+        self.assertEqual(acs["AC-01"]["verificationProof"]["testName"], "test_export_header")
         self.assertEqual(acs["AC-02"]["coverageStatus"], "verified")
         self.assertEqual(acs["AC-02"]["tests"][0]["file"], "tests/test_invoices.py")
+        self.assertEqual(acs["AC-02"]["verificationProof"]["testName"], "test_rfc4180")
         # AC-03 must NOT match #99 AC-03!
         self.assertEqual(acs["AC-03"]["coverageStatus"], "untested")
         self.assertEqual(acs["AC-03"]["tests"], [])
@@ -565,9 +614,15 @@ class PmCliTest(unittest.TestCase):
         gh_before = self._read_gh_calls()
         self.assertFalse(any(c[:2] == ["project", "item-add"] for c in gh_before))
 
-        # 2. --apply executes ONLY safe-mechanical (adds #31 to board as Todo + removes merged worktree),
+        # 1b. --apply WITHOUT --plan-digest MUST fail closed with zero mutations!
+        missing_digest = self._run_qstack(["pm", "reconcile", "--apply", "--json"])
+        self.assertEqual(missing_digest.returncode, 2)
+        self.assertIn("--plan-digest", missing_digest.stdout)
+        self.assertTrue(os.path.isdir(wt_path))
+
+        # 2. --apply with matching --plan-digest executes ONLY safe-mechanical (adds #31 to board as Todo + removes merged worktree),
         #    NEVER edits spec checkboxes or closes issues.
-        applied = self._run_qstack(["pm", "reconcile", "--apply", "--json"])
+        applied = self._run_qstack(["pm", "reconcile", "--apply", "--plan-digest", dry_data["plan"]["planDigest"], "--json"])
         self.assertEqual(applied.returncode, 0, applied.stderr)
         app_data = json.loads(applied.stdout)
         self.assertEqual(len(app_data["applied"]["applied"]), 2)
@@ -666,14 +721,21 @@ class PmCliTest(unittest.TestCase):
         )
         self._write_text(
             "tests/test_boundary.py",
-            "def test_auth():\n    # #4 AC-1\n    assert True\n\ndef test_billing():\n    # REQ-12 AC-12\n    assert True\n",
+            "import unittest\n\n"
+            "class BoundaryTests(unittest.TestCase):\n"
+            "    def test_auth(self):\n"
+            "        # #4 AC-1\n"
+            "        self.assertTrue(True)\n\n"
+            "    def test_billing(self):\n"
+            "        # REQ-12 AC-12\n"
+            "        self.assertTrue(True)\n",
         )
         _git(self.repo, "add", ".")
         _git(self.repo, "commit", "-q", "-m", "add boundary specs and tests")
         _git(self.repo, "checkout", "-q", "-b", "42-billing-export")
 
-        # 1. Run real `qstack verify` with default summary (contains NO `#42`, only `issue: 42` from branch!).
-        ver_res = self._run_qstack(["verify", "--kind", "test", "--", sys.executable, "-c", "print('ok')"])
+        # 1. Run real `qstack verify` executing tests/test_boundary.py (default summary contains NO `#42`, only `issue: 42` from branch!).
+        ver_res = self._run_qstack(["verify", "--kind", "test", "--", sys.executable, "-m", "unittest", "-v", "tests/test_boundary.py"])
         self.assertEqual(ver_res.returncode, 0, ver_res.stderr)
 
         # 2. Record manual self-reported review/test evidence for #4 (and 65 unrelated records to push #42 past recent[-60:]).
@@ -868,9 +930,9 @@ class PmCliTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(wt1))
         self.assertTrue(os.path.isdir(wt2))
 
-        # Scoped apply_reconcile_plan removes ONLY the worktree present in the plan, leaving wt2 untouched!
+        # Scoped apply_reconcile_plan requires plan_digest and removes ONLY the worktree present in the plan, leaving wt2 untouched!
         from lib.config import Config
-        from lib.pm import apply_reconcile_plan
+        from lib.pm import _compute_reconcile_plan_digest, apply_reconcile_plan
         from lib.project import collect_project_state
 
         cfg = Config(cwd=self.repo)
@@ -881,7 +943,10 @@ class PmCliTest(unittest.TestCase):
         ]
         self.assertEqual(len(scoped_items), 1)
         scoped_plan = {"items": scoped_items}
-        res = apply_reconcile_plan(cfg, state, scoped_plan, only={"worktree"})
+        with self.assertRaises(ValueError):
+            apply_reconcile_plan(cfg, state, scoped_plan, only={"worktree"})
+        scoped_digest = _compute_reconcile_plan_digest(scoped_items)
+        res = apply_reconcile_plan(cfg, state, scoped_plan, only={"worktree"}, plan_digest=scoped_digest)
         self.assertEqual(len(res["applied"]), 1)
         self.assertEqual(res["applied"][0]["id"], scoped_items[0]["id"])
         self.assertFalse(os.path.isdir(wt1))
@@ -1129,6 +1194,701 @@ class PmCliTest(unittest.TestCase):
         cap = json.loads(self._run_qstack(["pm", "cycle", "--agent-id", "pm-bot-2", "--json"]).stdout)
         self.assertEqual(cap["action"], "at_capacity")
         self.assertEqual(cap["capacity"]["availableSlots"], 0)
+
+    def test_v0132_p0_bottom_layer_autonomy_enforcement_and_plan_digest(self):
+        # 1. Trusted team pm.maxMode = advisory MUST block ALL direct mutating PM CLIs (even with --force / --approved / personal override).
+        wt_rem = os.path.join(self.repo, ".worktree", "89-advisory-keep")
+        _git(self.repo, "worktree", "add", "-q", "-b", "89-advisory-keep", wt_rem, "origin/main")
+        self._write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "board": {"enabled": True, "number": 1, "statusField": "Status", "inProgress": "In Progress"},
+            "pm": {"maxMode": "advisory", "autoReconcile": True, "maxConcurrentTasks": 3},
+        })
+        _git(self.repo, "add", ".claude/qstack.json")
+        _git(self.repo, "commit", "-q", "-m", "chore: lock pm.maxMode to advisory")
+        _git(self.repo, "push", "-q", "origin", "main")
+        self._write_json(".claude/qstack.local.json", {"autonomy": {"pmMode": "autonomous"}})
+
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [_mk_gql_issue(10, "Advisory test", on_board=False)],
+            "prs": [],
+        })
+        if os.path.isfile(self.gh_log_path):
+            os.unlink(self.gh_log_path)
+
+        # Direct claim, --force claim, --sync-github claim, heartbeat, release, run start, and reconcile --apply ALL refuse!
+        for cmd in (
+            ["pm", "claim", "10", "--agent-id", "bot"],
+            ["pm", "claim", "10", "--agent-id", "bot", "--force", "--sync-github"],
+            ["pm", "heartbeat", "10", "--agent-id", "bot"],
+            ["pm", "release", "10", "--agent-id", "bot", "--force"],
+            ["pm", "run", "start", "--agent-id", "bot"],
+        ):
+            r = self._run_qstack(cmd)
+            self.assertEqual(r.returncode, 1, f"expected refusal for {cmd}, got {r.returncode}: {r.stdout} {r.stderr}")
+            self.assertIn("advisory", r.stderr)
+
+        dry = json.loads(self._run_qstack(["pm", "reconcile", "--json"]).stdout)
+        digest = dry["plan"]["planDigest"]
+        rec_refused = self._run_qstack(["pm", "reconcile", "--apply", "--plan-digest", digest, "--approved", "--json"])
+        self.assertEqual(rec_refused.returncode, 1)
+        self.assertIn("advisory", rec_refused.stdout)
+        self.assertTrue(os.path.isdir(wt_rem))
+        self.assertEqual(json.loads(self._run_qstack(["pm", "claims", "--json"]).stdout)["activeCount"], 0)
+        # Zero GitHub mutation calls occurred under advisory mode!
+        gh_calls = self._read_gh_calls()
+        self.assertFalse(any(c[:2] in (["issue", "comment"], ["issue", "edit"], ["project", "item-add"]) for c in gh_calls))
+
+        # 2. Supervised mode with autoReconcile=false blocks direct `reconcile --apply` unless explicit `--approved` is passed.
+        self._write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "board": {"enabled": True, "number": 1, "statusField": "Status", "inProgress": "In Progress"},
+            "pm": {"maxMode": "supervised", "autoReconcile": False},
+        })
+        _git(self.repo, "add", ".claude/qstack.json")
+        _git(self.repo, "commit", "-q", "-m", "chore: supervised autoReconcile=false")
+        _git(self.repo, "push", "-q", "origin", "main")
+        self._write_json(".claude/qstack.local.json", {"autonomy": {"pmMode": "supervised"}})
+
+        dry2 = json.loads(self._run_qstack(["pm", "reconcile", "--json"]).stdout)
+        digest2 = dry2["plan"]["planDigest"]
+        no_app = self._run_qstack(["pm", "reconcile", "--apply", "--plan-digest", digest2, "--json"])
+        self.assertEqual(no_app.returncode, 1)
+        self.assertIn("autoReconcile is false", no_app.stdout)
+        self.assertTrue(os.path.isdir(wt_rem))
+
+        with_app = self._run_qstack(["pm", "reconcile", "--apply", "--plan-digest", digest2, "--approved", "--only", "worktree", "--json"])
+        self.assertEqual(with_app.returncode, 0, with_app.stderr)
+        self.assertFalse(os.path.isdir(wt_rem))
+
+    def test_v0132_p1_remote_claim_protocol_clock_skew_heartbeat_release_retraction_and_cas(self):
+        from lib.config import Config
+        from lib.pm import _claim_path, claim_issue, resolve_pm_dir
+        from lib.project import extract_latest_remote_claim
+        from unittest import mock
+
+        # 1. Server-ordered replay beats client clock skew (zero split-brain!), survives malformed revision,
+        #    ignores untrusted remote `force` releases, and reconstructs active leases from self-contained heartbeats.
+        future_exp = _iso_days_ago(-2)
+        skew_comments = [
+            {
+                "databaseId": 200,
+                "createdAt": "2026-11-28T12:00:00Z",
+                "author": {"login": "mallory"},
+                "body": f'<!-- pm:claim {{"agentId":"bad-rev","expiresAt":"{future_exp}","revision":"not-an-int"}} -->',
+            },
+            {
+                "databaseId": 202,
+                "createdAt": "2026-11-28T12:00:02Z",
+                "author": {"login": "bob"},
+                "body": f'<!-- pm:claim {{"agentId":"slow-clock-b","claimedAt":"2026-11-28T11:55:00Z","expiresAt":"{future_exp}","issue":10,"leaseId":"lease-b","viewer":"bob"}} -->',
+            },
+            {
+                "databaseId": 201,
+                "createdAt": "2026-11-28T12:00:01Z",
+                "author": {"login": "alice"},
+                "body": f'<!-- pm:claim {{"agentId":"fast-clock-a","claimedAt":"2026-11-28T12:05:00Z","expiresAt":"{future_exp}","issue":10,"leaseId":"lease-a","viewer":"alice"}} -->',
+            },
+        ]
+        # Malformed revision comment alone must never crash replay; server order still picks earliest valid claim!
+        self.assertEqual(extract_latest_remote_claim([skew_comments[0]])["agentId"], "bad-rev")
+        winner = extract_latest_remote_claim(skew_comments[1:])
+        self.assertIsNotNone(winner)
+        self.assertEqual(winner["agentId"], "fast-clock-a")
+        self.assertEqual(winner["leaseId"], "lease-a")
+
+        # Untrusted remote `force: true` release from another agent MUST NOT wipe fast-clock-a's valid lease!
+        spoofed_release = {
+            "databaseId": 203,
+            "createdAt": "2026-11-28T12:00:05Z",
+            "author": {"login": "bob"},
+            "body": '<!-- pm:release {"agentId":"other-agent","leaseId":"stale-lease","force":true,"releasedAt":"2026-11-28T12:00:05Z"} -->',
+        }
+        still_winner = extract_latest_remote_claim([*skew_comments[1:], spoofed_release])
+        self.assertIsNotNone(still_winner)
+        self.assertEqual(still_winner["agentId"], "fast-clock-a")
+
+        # Self-contained heartbeat reconstructs lease when original `pm:claim` was evicted from the fetch window!
+        hb_only = [{
+            "databaseId": 900,
+            "createdAt": "2026-11-28T12:30:00Z",
+            "author": {"login": "alice"},
+            "body": f'<!-- pm:heartbeat {{"agentId":"worker-a","leaseId":"lease-win","claimedAt":"2026-11-28T12:00:00Z","heartbeatAt":"2026-11-28T12:30:00Z","expiresAt":"{future_exp}","issue":10,"viewer":"alice"}} -->',
+        }]
+        reconstructed = extract_latest_remote_claim(hb_only)
+        self.assertIsNotNone(reconstructed)
+        self.assertEqual(reconstructed["agentId"], "worker-a")
+        self.assertEqual(reconstructed["leaseId"], "lease-win")
+
+        self._write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "pm": {"maxMode": "supervised", "maxConcurrentTasks": 2, "claimTtlMinutes": 30},
+        })
+        _git(self.repo, "add", ".claude/qstack.json")
+        _git(self.repo, "commit", "-q", "-m", "chore: enable remote claim tests")
+        _git(self.repo, "push", "-q", "origin", "main")
+
+        # 2. Remote claim -> auto-synced heartbeat -> auto-synced release cleans up GitHub comment state + assignee!
+        self._write_fixture({"boardFields": self._default_board_fields(), "issues": [_mk_gql_issue(10, "Remote task")], "prs": []})
+        c10 = self._run_qstack(["pm", "claim", "10", "--agent-id", "worker-a", "--sync-github", "--json"])
+        self.assertEqual(c10.returncode, 0, c10.stderr)
+        c10_data = json.loads(c10.stdout)["claim"]
+        self.assertTrue(c10_data["remoteSynced"])
+        self.assertTrue(c10_data.get("leaseId"))
+
+        hb10 = self._run_qstack(["pm", "heartbeat", "10", "--agent-id", "worker-a", "--ttl-minutes", "120", "--json"])
+        self.assertEqual(hb10.returncode, 0, hb10.stderr)
+        hb_claim = json.loads(hb10.stdout)["claim"]
+        self.assertTrue(hb_claim.get("remoteHeartbeatAt"))
+        with open(self.fixture_path, encoding="utf-8") as fh:
+            fix_after_hb = json.load(fh)
+        remote_after_hb = extract_latest_remote_claim(fix_after_hb["issueViewState"]["10"]["comments"])
+        self.assertEqual(remote_after_hb["agentId"], "worker-a")
+        self.assertEqual(remote_after_hb["expiresAt"], hb_claim["expiresAt"])
+
+        rel10 = self._run_qstack(["pm", "release", "10", "--agent-id", "worker-a", "--json"])
+        self.assertEqual(rel10.returncode, 0, rel10.stderr)
+        rel_data = json.loads(rel10.stdout)["released"]
+        self.assertTrue(rel_data["remoteRelease"]["released"])
+        with open(self.fixture_path, encoding="utf-8") as fh:
+            fix_after_rel = json.load(fh)
+        self.assertIsNone(extract_latest_remote_claim(fix_after_rel["issueViewState"]["10"]["comments"]))
+        self.assertEqual(fix_after_rel["issueViewState"]["10"]["assignees"], [])
+
+        # 2b. Remote heartbeat against a LOST remote lease MUST fail WITHOUT extending the local lease (marks remote-lost)!
+        c10b = self._run_qstack(["pm", "claim", "10", "--agent-id", "worker-a", "--sync-github", "--json"])
+        self.assertEqual(c10b.returncode, 0, c10b.stderr)
+        orig_exp_10b = json.loads(c10b.stdout)["claim"]["expiresAt"]
+        # Simulate another machine taking over issue #10 on GitHub after worker-a's remote lease disappeared.
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [_mk_gql_issue(10, "Remote task")],
+            "prs": [],
+            "issueViewState": {
+                "10": {
+                    "assignees": [{"login": "bob"}],
+                    "comments": [{
+                        "databaseId": 701,
+                        "createdAt": _iso_days_ago(0),
+                        "author": {"login": "bob"},
+                        "body": f'<!-- pm:claim {{"agentId":"machine-b","leaseId":"lease-b-live","claimedAt":"{_iso_days_ago(0)}","expiresAt":"{future_exp}","issue":10,"viewer":"bob"}} -->',
+                    }],
+                }
+            },
+        })
+        hb_lost = self._run_qstack(["pm", "heartbeat", "10", "--agent-id", "worker-a", "--ttl-minutes", "180"])
+        self.assertEqual(hb_lost.returncode, 1)
+        self.assertIn("machine-b", hb_lost.stderr)
+        cfg = Config(cwd=self.repo)
+        p10 = _claim_path(resolve_pm_dir(cfg), 10)
+        with open(p10, encoding="utf-8") as fh:
+            rec10 = json.load(fh)
+        self.assertEqual(rec10["expiresAt"], orig_exp_10b)
+        self.assertEqual(rec10["syncState"], "remote-lost")
+        # Force-releasing stale local claim MUST NOT wipe machine-b's active GitHub lease!
+        rel_force = self._run_qstack(["pm", "release", "10", "--agent-id", "worker-a", "--force"])
+        self.assertEqual(rel_force.returncode, 0, rel_force.stderr)
+        with open(self.fixture_path, encoding="utf-8") as fh:
+            fix_after_force = json.load(fh)
+        rem_b = extract_latest_remote_claim(fix_after_force["issueViewState"]["10"]["comments"])
+        self.assertIsNotNone(rem_b)
+        self.assertEqual(rem_b["agentId"], "machine-b")
+
+        # 3. Heartbeat on an expired local claim MUST fail cleanly rather than reviving a dead lease!
+        c11 = self._run_qstack(["pm", "claim", "11", "--agent-id", "worker-a", "--json"])
+        self.assertEqual(c11.returncode, 0, c11.stderr)
+        p11 = _claim_path(resolve_pm_dir(cfg), 11)
+        with open(p11, encoding="utf-8") as fh:
+            rec11 = json.load(fh)
+        rec11["expiresAt"] = _iso_days_ago(1)
+        with open(p11, "w", encoding="utf-8") as fh:
+            json.dump(rec11, fh)
+        hb_exp = self._run_qstack(["pm", "heartbeat", "11", "--agent-id", "worker-a"])
+        self.assertEqual(hb_exp.returncode, 1)
+        self.assertIn("expired", hb_exp.stderr)
+        self._run_qstack(["pm", "release", "11", "--agent-id", "worker-a"])
+
+        # 4. Losing remote race retracts via DELETE (and falls back to pm:release tombstone when DELETE fails).
+        earlier_ts = _iso_days_ago(1)
+        for idx_mode, delete_fails in enumerate((False, True)):
+            inum = 12 + idx_mode
+            self._write_fixture({
+                "boardFields": self._default_board_fields(),
+                "issues": [_mk_gql_issue(inum, f"Race {inum}")],
+                "prs": [],
+                "deleteCommentFails": delete_fails,
+                "injectRemoteRaceClaim": {
+                    str(inum): {
+                        "databaseId": 500 + idx_mode,
+                        "url": f"https://github.com/acme/widgets/issues/{inum}#issuecomment-{500 + idx_mode}",
+                        "body": f'<!-- pm:claim {{"agentId":"cloud-bot","claimedAt":"{earlier_ts}","expiresAt":"{future_exp}","issue":{inum},"leaseId":"cloud-lease","viewer":"bob"}} -->',
+                        "author": {"login": "bob"},
+                        "createdAt": earlier_ts,
+                    }
+                },
+            })
+            race_res = self._run_qstack(["pm", "claim", str(inum), "--agent-id", "worker-local", "--sync-github"])
+            self.assertEqual(race_res.returncode, 1)
+            self.assertIn("retracted", race_res.stderr)
+            with open(self.fixture_path, encoding="utf-8") as fh:
+                fstate = json.load(fh)["issueViewState"][str(inum)]
+            # Assignee added by losing worker was removed; if cloud-bot later releases, worker-local does NOT resurrect!
+            self.assertEqual(fstate["assignees"], [])
+            comments_plus_win_release = list(fstate["comments"]) + [{
+                "databaseId": 9999,
+                "createdAt": _iso_days_ago(0),
+                "author": {"login": "bob"},
+                "body": f'<!-- pm:release {{"agentId":"cloud-bot","issue":{inum},"leaseId":"cloud-lease","releasedAt":"{_iso_days_ago(0)}"}} -->',
+            }]
+            self.assertIsNone(extract_latest_remote_claim(comments_plus_win_release))
+
+        # 5. Local revision CAS prevents overwriting or deleting a newer claim written during remote network I/O!
+        self._write_fixture({"boardFields": self._default_board_fields(), "issues": [_mk_gql_issue(15, "CAS task")], "prs": []})
+        p15 = _claim_path(resolve_pm_dir(cfg), 15)
+        retracted_calls = []
+
+        def fake_sync_concurrent_override(_cfg, issue_num, _claim, *, force=False):
+            # Simulate another process replacing the local claim with --force while network I/O was in flight!
+            newer = {
+                "issue": issue_num,
+                "leaseId": "newer-lease-999",
+                "agentId": "worker-newer",
+                "worktree": self.repo,
+                "claimedAt": _iso_days_ago(0),
+                "heartbeatAt": _iso_days_ago(0),
+                "expiresAt": future_exp,
+                "ttlMinutes": 60,
+                "remoteSynced": False,
+                "revision": 99,
+            }
+            with open(p15, "w", encoding="utf-8") as wfh:
+                json.dump(newer, wfh)
+            return {"repo": "acme/widgets", "viewer": "alice", "verified": True, "commentId": 777, "addedAssignee": True}
+
+        with mock.patch("lib.pm._sync_github_claim", side_effect=fake_sync_concurrent_override), \
+             mock.patch("lib.pm._retract_github_claim", side_effect=lambda *a, **kw: retracted_calls.append((a, kw)) or {}):
+            with self.assertRaises(RuntimeError) as ctx:
+                claim_issue(cfg, 15, agent_id="worker-old", sync_github=True)
+            self.assertIn("modified concurrently", str(ctx.exception))
+        # Newer local claim survived intact AND stale remote claim was retracted!
+        with open(p15, encoding="utf-8") as fh:
+            survived = json.load(fh)
+        self.assertEqual(survived["agentId"], "worker-newer")
+        self.assertEqual(survived["revision"], 99)
+        self.assertEqual(len(retracted_calls), 1)
+        os.unlink(p15)
+
+    def test_v0132_p1_cycle_cumulative_budget_sessions_and_atomic_batch_claims(self):
+        from lib.config import Config
+        from lib.pm import run_pm_cycle
+        from lib.project import extract_latest_remote_claim
+
+        self._write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "board": {"enabled": True, "number": 1, "statusField": "Status", "inProgress": "In Progress"},
+            "pm": {
+                "maxMode": "autonomous",
+                "maxConcurrentTasks": 2,
+                "maxTasksPerRun": 2,
+                "budgetMinutes": 60,
+                "autoReconcile": False,
+                "requireApprovalFor": ["dependency_cycle"],
+            },
+        })
+        _git(self.repo, "add", ".claude/qstack.json")
+        _git(self.repo, "commit", "-q", "-m", "chore: autonomous budget & batch claim config")
+        _git(self.repo, "push", "-q", "origin", "main")
+        self._write_json(".claude/qstack.local.json", {"autonomy": {"pmMode": "autonomous"}})
+
+        # 1. Cumulative maxTasksPerRun=2 across multiple cycles (even after releasing claims)!
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [
+                _mk_gql_issue(1, "Task 1", priority="P0", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+                _mk_gql_issue(2, "Task 2", priority="P1", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+                _mk_gql_issue(3, "Task 3", priority="P2", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+            ],
+            "prs": [],
+        })
+        c1 = json.loads(self._run_qstack(["pm", "cycle", "--new-run", "--claim", "--limit", "1", "--agent-id", "coord", "--json"]).stdout)
+        self.assertEqual(c1["action"], "dispatch")
+        self.assertEqual(c1["budget"]["tasksDispatched"], 1)
+        self.assertEqual(c1["budget"]["remainingTasks"], 1)
+        self.assertEqual(self._run_qstack(["pm", "release", "1", "--agent-id", "coord"]).returncode, 0)
+
+        # Remove #1 from open issues; Cycle 2 dispatches #2 -> reaches 2/2 cumulative tasks!
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [
+                _mk_gql_issue(2, "Task 2", priority="P1", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+                _mk_gql_issue(3, "Task 3", priority="P2", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+            ],
+            "prs": [],
+        })
+        c2 = json.loads(self._run_qstack(["pm", "cycle", "--claim", "--limit", "1", "--agent-id", "coord", "--json"]).stdout)
+        self.assertEqual(c2["action"], "dispatch")
+        self.assertEqual(c2["budget"]["tasksDispatched"], 2)
+        self.assertEqual(c2["budget"]["remainingTasks"], 0)
+        self.assertEqual(self._run_qstack(["pm", "release", "2", "--agent-id", "coord"]).returncode, 0)
+
+        # Cycle 3 MUST hit `budget_exhausted` (`max_tasks_per_run`) even though slots are free and #3 is ready!
+        c3 = json.loads(self._run_qstack(["pm", "cycle", "--claim", "--agent-id", "coord", "--json"]).stdout)
+        self.assertEqual(c3["action"], "budget_exhausted")
+        self.assertTrue(c3["budget"]["exhausted"])
+        self.assertEqual(c3["budget"]["exhaustedReason"], "max_tasks_per_run")
+        self.assertEqual(c3["claimed"], [])
+
+        run_st = json.loads(self._run_qstack(["pm", "run", "status", "--json"]).stdout)
+        self.assertTrue(run_st["budget"]["exhausted"])
+
+        # 2. Cumulative budgetMinutes enforcement & assisted-mode cycle skips --apply-reconcile!
+        from unittest import mock
+        asst_rec = json.loads(self._run_qstack(["pm", "cycle", "--mode", "assisted", "--apply-reconcile", "--json"]).stdout)
+        self.assertEqual(asst_rec["action"], "recommend")
+        self.assertIn("explicit developer confirmation", asst_rec["reconcile"]["skippedReason"])
+
+        fresh_start = self._run_qstack(["pm", "run", "start", "--run-id", "timed-run", "--agent-id", "coord", "--json"])
+        self.assertEqual(fresh_start.returncode, 0, fresh_start.stderr)
+        cfg = Config(cwd=self.repo)
+        future_now = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=65)
+        with mock.patch.dict(os.environ, {"PATH": self.bindir + os.pathsep + os.environ.get("PATH", ""), "QSTACK_USER_FILE": ""}):
+            res_time = run_pm_cycle(cfg, run_id="timed-run", agent_id="coord", claim_selected=True, now_utc=future_now)
+        self.assertEqual(res_time["action"], "budget_exhausted")
+        self.assertEqual(res_time["budget"]["exhaustedReason"], "budget_minutes")
+
+        # 3. Atomic batch claim rollback on partial failure (2nd issue fails during GitHub sync -> 1st issue rolled back locally & remotely!).
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [
+                _mk_gql_issue(20, "Batch A", priority="P0", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+                _mk_gql_issue(21, "Batch B", priority="P1", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+            ],
+            "prs": [],
+            "failClaimOnIssues": [21],
+        })
+        atomic_res = self._run_qstack([
+            "pm", "cycle", "--new-run", "--claim", "--sync-github", "--agent-id", "batch-bot", "--json",
+        ])
+        self.assertEqual(atomic_res.returncode, 1)
+        atomic_data = json.loads(atomic_res.stdout)
+        self.assertEqual(atomic_data["action"], "claim_failed")
+        self.assertEqual(atomic_data["claimed"], [])
+        self.assertEqual(atomic_data["rolledBack"], [20])
+        self.assertEqual(atomic_data["rollbackErrors"], [])
+        self.assertEqual(atomic_data["claimFailures"][0]["issue"], 21)
+        self.assertEqual(atomic_data["budget"]["tasksDispatched"], 0)
+        self.assertEqual(json.loads(self._run_qstack(["pm", "claims", "--json"]).stdout)["activeCount"], 0)
+        with open(self.fixture_path, encoding="utf-8") as fh:
+            f_atomic = json.load(fh)
+        self.assertIsNone(extract_latest_remote_claim(f_atomic["issueViewState"]["20"]["comments"]))
+
+        # 4. Best-effort batch claim retains #20, reports exact failure for #21, and counts 1 dispatched task!
+        be_res = self._run_qstack([
+            "pm", "cycle", "--new-run", "--claim", "--claim-mode", "best-effort", "--sync-github", "--agent-id", "batch-bot", "--json",
+        ])
+        self.assertEqual(be_res.returncode, 0, be_res.stderr)
+        be_data = json.loads(be_res.stdout)
+        self.assertEqual(be_data["action"], "partial_dispatch")
+        self.assertEqual([r["claim"]["issue"] for r in be_data["claimed"]], [20])
+        self.assertEqual(be_data["claimFailures"][0]["issue"], 21)
+        self.assertEqual(be_data["rolledBack"], [])
+        self.assertEqual(be_data["budget"]["tasksDispatched"], 1)
+
+    def test_v0132_p1_per_ac_commit_bound_verification_and_staleness(self):
+        self._write_text(
+            "docs/requirements/core/55-granular.md",
+            "# REQ-55: Granular AC Verification\n\n"
+            "**Issue:** #55\n"
+            "**Status:** In Progress\n\n"
+            "## Acceptance Criteria\n"
+            "- [ ] AC-01: First criterion\n"
+            "- [ ] AC-02: Skipped criterion\n"
+            "- [ ] AC-03: Same-file sibling criterion\n"
+            "- [ ] AC-04: Separate-file criterion\n",
+        )
+        self._write_text(
+            "tests/test_ac_suite.py",
+            "import unittest\n\n"
+            "class TestAcSuite(unittest.TestCase):\n"
+            "    def test_ac_01(self):\n"
+            "        # #55 AC-01\n"
+            "        self.assertTrue(True)\n\n"
+            "    @unittest.skip('not ready')\n"
+            "    def test_ac_02(self):\n"
+            "        # #55 AC-02\n"
+            "        self.assertTrue(True)\n\n"
+            "    def test_ac_03(self):\n"
+            "        # #55 AC-03\n"
+            "        self.assertTrue(True)\n",
+        )
+        self._write_text(
+            "tests/test_ac_other.py",
+            "import unittest\n\n"
+            "class TestAcOther(unittest.TestCase):\n"
+            "    def test_ac_04(self):\n"
+            "        # #55 AC-04\n"
+            "        self.assertTrue(True)\n",
+        )
+        self._write_text("tests/test_zero_cases.py", "# #55 AC-04\n# no TestCase subclass here\n")
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-q", "-m", "add granular AC tests")
+        _git(self.repo, "checkout", "-q", "-b", "55-granular-ac")
+        sha1 = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [_mk_gql_issue(55, "Granular AC verification", board_status="In Progress")],
+            "prs": [{
+                "number": 550, "title": "feat: granular", "state": "OPEN",
+                "url": "https://github.com/acme/widgets/pull/550", "headRefName": "55-granular-ac",
+                "headRefOid": sha1, "isDraft": False, "mergeable": "MERGEABLE",
+                "createdAt": _iso_days_ago(1), "updatedAt": _iso_days_ago(0), "mergedAt": None,
+                "author": {"login": "alice"}, "closingIssuesReferences": [{"number": 55}],
+                "statusCheckRollup": [{"conclusion": "SUCCESS"}],
+                "body": "Closes #55",
+            }],
+        })
+
+        # 1. Arbitrary command (`python -c ok`), `--ac AC-01` alone with `true`, non-verbose unittest (hides skips),
+        #    `--collect-only`, and `Ran 0 tests` MUST NOT verify ANY AC (even with green PR CI!).
+        self.assertEqual(self._run_qstack(["verify", "--kind", "test", "--", sys.executable, "-c", "print('ok')"]).returncode, 0)
+        self.assertEqual(self._run_qstack(["verify", "--kind", "test", "--issue", "55", "--ac", "AC-01", "--", sys.executable, "-c", "print('ok')"]).returncode, 0)
+        self.assertEqual(self._run_qstack(["verify", "--kind", "test", "--", sys.executable, "-m", "unittest", "tests/test_ac_suite.py"]).returncode, 0)
+        # Python 3.12+ unittest exits 5 when 0 tests run; also verify a 0-exit script printing "Ran 0 tests" fails closed!
+        zero_ut = self._run_qstack(["verify", "--kind", "test", "--", sys.executable, "-m", "unittest", "tests/test_zero_cases.py"])
+        self.assertNotEqual(zero_ut.returncode, 0)
+        zero_fake = self._run_qstack(["verify", "--kind", "test", "--", sys.executable, "-c", "print('Ran 0 tests in 0.000s\\n\\nOK')"])
+        self.assertEqual(zero_fake.returncode, 1)
+        # Pre-existing / stale JUnit XML untouched by the command MUST be rejected (exit 2)!
+        stale_junit = os.path.join(self.tmp.name, "stale-junit.xml")
+        with open(stale_junit, "w", encoding="utf-8") as sj:
+            sj.write('<testsuite><testcase classname="tests.test_ac_other.TestAcOther" name="test_ac_04" file="tests/test_ac_other.py"/></testsuite>\n')
+        stale_res = self._run_qstack(["verify", "--kind", "test", "--junit", stale_junit, "--", sys.executable, "-c", "print('did not write junit')"])
+        self.assertEqual(stale_res.returncode, 2)
+        self.assertIn("stale/pre-existing", stale_res.stderr)
+
+        tr0 = json.loads(self._run_qstack(["pm", "trace", "--issue", "55", "--json"]).stdout)
+        acs0 = {a["acId"]: a for a in tr0["items"][0]["acs"]}
+        for ac_id in ("AC-01", "AC-02", "AC-03", "AC-04"):
+            self.assertEqual(acs0[ac_id]["coverageStatus"], "test-linked", f"{ac_id} should NOT be verified yet")
+
+        # 2. Running ONLY `test_ac_01` (with `-v` so test outcome is observed) verifies ONLY AC-01;
+        #    AC-02, AC-03, AC-04 MUST remain test-linked!
+        v1 = self._run_qstack([
+            "verify", "--kind", "test", "--",
+            sys.executable, "-m", "unittest", "-v", "tests.test_ac_suite.TestAcSuite.test_ac_01",
+        ])
+        self.assertEqual(v1.returncode, 0, v1.stderr)
+        tr1 = json.loads(self._run_qstack(["pm", "trace", "--issue", "55", "--json"]).stdout)
+        acs1 = {a["acId"]: a for a in tr1["items"][0]["acs"]}
+        self.assertEqual(acs1["AC-01"]["coverageStatus"], "verified")
+        self.assertEqual(acs1["AC-01"]["verificationProof"]["repo"], "acme/widgets")
+        self.assertEqual(acs1["AC-01"]["verificationProof"]["issue"], 55)
+        self.assertEqual(acs1["AC-01"]["verificationProof"]["testName"], "test_ac_01")
+        self.assertEqual(acs1["AC-01"]["verificationProof"]["sha"], sha1)
+        self.assertEqual(acs1["AC-02"]["coverageStatus"], "test-linked")
+        self.assertEqual(acs1["AC-03"]["coverageStatus"], "test-linked")
+        self.assertEqual(acs1["AC-04"]["coverageStatus"], "test-linked")
+
+        # 3. Running verbose `tests/test_ac_suite.py` verifies AC-01 & AC-03, keeps skipped AC-02 and untouched AC-04 as test-linked!
+        v2 = self._run_qstack(["verify", "--kind", "test", "--", sys.executable, "-m", "unittest", "-v", "tests/test_ac_suite.py"])
+        self.assertEqual(v2.returncode, 0, v2.stderr)
+        tr2 = json.loads(self._run_qstack(["pm", "trace", "--issue", "55", "--json"]).stdout)
+        acs2 = {a["acId"]: a for a in tr2["items"][0]["acs"]}
+        self.assertEqual(acs2["AC-01"]["coverageStatus"], "verified")
+        self.assertEqual(acs2["AC-02"]["coverageStatus"], "test-linked")  # skipped test MUST NOT be verified!
+        self.assertEqual(acs2["AC-03"]["coverageStatus"], "verified")
+        self.assertEqual(acs2["AC-04"]["coverageStatus"], "test-linked")
+
+        # 4. Fresh JUnit XML written DURING the verify command proves AC-04 precisely!
+        junit_file = os.path.join(self.tmp.name, "ac04-junit.xml")
+        xml_payload = (
+            '<testsuite name="ac">'
+            '<testcase classname="tests.test_ac_other.TestAcOther" name="test_ac_04" file="tests/test_ac_other.py"/>'
+            '</testsuite>\n'
+        )
+        v3 = self._run_qstack([
+            "verify", "--kind", "test", "--junit", junit_file, "--",
+            sys.executable, "-c",
+            f"open({junit_file!r}, 'w', encoding='utf-8').write({xml_payload!r})",
+        ])
+        self.assertEqual(v3.returncode, 0, v3.stderr)
+        tr3 = json.loads(self._run_qstack(["pm", "trace", "--issue", "55", "--json"]).stdout)
+        acs3 = {a["acId"]: a for a in tr3["items"][0]["acs"]}
+        self.assertEqual(acs3["AC-04"]["coverageStatus"], "verified")
+        self.assertEqual(acs3["AC-04"]["verificationProof"]["matchedBy"], "test-case")
+
+        # 5. Latest-record-wins regression on same SHA: failing AC-01 revokes its verified status!
+        v_fail = self._run_qstack(["verify", "--kind", "test", "--ac", "AC-01", "--", sys.executable, "-c", "import sys; sys.exit(1)"])
+        self.assertEqual(v_fail.returncode, 1)
+        tr_fail = json.loads(self._run_qstack(["pm", "trace", "--issue", "55", "--json"]).stdout)
+        acs_fail = {a["acId"]: a for a in tr_fail["items"][0]["acs"]}
+        self.assertEqual(acs_fail["AC-01"]["coverageStatus"], "test-linked")
+
+        # 6. Advancing HEAD to a new commit makes prior SHA evidence STALE!
+        self._write_text("README_TOUCH.txt", "new commit\n")
+        _git(self.repo, "add", "README_TOUCH.txt")
+        _git(self.repo, "commit", "-q", "-m", "advance HEAD")
+        sha2 = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [_mk_gql_issue(55, "Granular AC verification", board_status="In Progress")],
+            "prs": [{
+                "number": 550, "title": "feat: granular", "state": "OPEN",
+                "url": "https://github.com/acme/widgets/pull/550", "headRefName": "55-granular-ac",
+                "headRefOid": sha2, "isDraft": False, "mergeable": "MERGEABLE",
+                "createdAt": _iso_days_ago(1), "updatedAt": _iso_days_ago(0), "mergedAt": None,
+                "author": {"login": "alice"}, "closingIssuesReferences": [{"number": 55}],
+                "statusCheckRollup": [{"conclusion": "SUCCESS"}],
+                "body": "Closes #55",
+            }],
+        })
+        tr_stale = json.loads(self._run_qstack(["pm", "trace", "--issue", "55", "--json"]).stdout)
+        acs_stale = {a["acId"]: a for a in tr_stale["items"][0]["acs"]}
+        self.assertEqual(acs_stale["AC-03"]["coverageStatus"], "test-linked")
+        self.assertTrue(acs_stale["AC-03"]["staleVerification"])
+        self.assertEqual(acs_stale["AC-04"]["coverageStatus"], "test-linked")
+        self.assertTrue(acs_stale["AC-04"]["staleVerification"])
+
+    def test_v0132_concurrency_and_crash_recovery(self):
+        from lib.config import Config
+        from lib.pm import _active_run_pointer, _claim_path, resolve_pm_dir
+
+        self._write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "pm": {"maxMode": "supervised", "maxConcurrentTasks": 2, "claimTtlMinutes": 30},
+        })
+        _git(self.repo, "add", ".claude/qstack.json")
+        _git(self.repo, "commit", "-q", "-m", "chore: concurrency cap=2")
+        _git(self.repo, "push", "-q", "origin", "main")
+
+        env = dict(
+            os.environ,
+            HOME=self.home,
+            QSTACK_USER_FILE="",
+            QSTACK_EVENT_LOG=self.event_log_path,
+            PATH=self.bindir + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+        )
+
+        # 1. Six concurrent subprocesses racing for the SAME issue #30 -> strictly 1 winner, 5 losers!
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-I", QSTACK, "pm", "claim", "30", "--agent-id", f"racer-{i}", "--json"],
+                cwd=self.repo,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for i in range(6)
+        ]
+        results = [(p.communicate(), p.returncode) for p in procs]
+        winners = [json.loads(out)["claim"] for (out, _err), rc in results if rc == 0]
+        losers = [rc for (_out, _err), rc in results if rc != 0]
+        self.assertEqual(len(winners), 1, f"expected strictly 1 winner, got {winners}")
+        self.assertEqual(len(losers), 5)
+        self.assertEqual(self._run_qstack(["pm", "release", "30", "--agent-id", winners[0]["agentId"]]).returncode, 0)
+
+        # 2. Five concurrent subprocesses claiming distinct issues #31..#35 under maxConcurrentTasks=2 -> strictly 2 succeed!
+        cap_procs = [
+            subprocess.Popen(
+                [sys.executable, "-I", QSTACK, "pm", "claim", str(31 + i), "--agent-id", f"slot-{i}", "--json"],
+                cwd=self.repo,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for i in range(5)
+        ]
+        cap_results = [(p.communicate(), p.returncode) for p in cap_procs]
+        cap_ok = [json.loads(out)["claim"] for (out, _err), rc in cap_results if rc == 0]
+        self.assertEqual(len(cap_ok), 2)
+        claims_now = json.loads(self._run_qstack(["pm", "claims", "--json"]).stdout)
+        self.assertEqual(claims_now["activeCount"], 2)
+        for cl in cap_ok:
+            self.assertEqual(self._run_qstack(["pm", "release", str(cl["issue"]), "--agent-id", cl["agentId"]]).returncode, 0)
+
+        # 3. Concurrent `pm cycle --claim` runs against `maxTasksPerRun=1` (with 2 concurrency slots) MUST NOT overshoot budget!
+        self._write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "pm": {
+                "maxMode": "autonomous",
+                "maxConcurrentTasks": 2,
+                "maxTasksPerRun": 1,
+                "budgetMinutes": 60,
+                "requireApprovalFor": [],
+            },
+        })
+        _git(self.repo, "add", ".claude/qstack.json")
+        _git(self.repo, "commit", "-q", "-m", "chore: concurrent budget cap=1")
+        _git(self.repo, "push", "-q", "origin", "main")
+        self._write_json(".claude/qstack.local.json", {"autonomy": {"pmMode": "autonomous"}})
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [
+                _mk_gql_issue(61, "Budget race A", priority="P0", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+                _mk_gql_issue(62, "Budget race B", priority="P1", body="## Acceptance Criteria\n- [ ] AC-01\n"),
+            ],
+            "prs": [],
+        })
+        cyc_procs = [
+            subprocess.Popen(
+                [sys.executable, "-I", QSTACK, "pm", "cycle", "--claim", "--agent-id", f"cyc-{i}", "--json"],
+                cwd=self.repo,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for i in range(3)
+        ]
+        cyc_outs = [json.loads(p.communicate()[0]) for p in cyc_procs]
+        dispatched_runs = [o for o in cyc_outs if o["action"] == "dispatch"]
+        self.assertEqual(len(dispatched_runs), 1, f"expected strictly 1 dispatch under maxTasksPerRun=1, got {cyc_outs}")
+        run_after_race = json.loads(self._run_qstack(["pm", "run", "status", "--json"]).stdout)
+        self.assertEqual(run_after_race["budget"]["tasksDispatched"], 1)
+        for cl in dispatched_runs[0]["claimed"]:
+            self._run_qstack(["pm", "release", str(cl["claim"]["issue"]), "--agent-id", cl["claim"]["agentId"]])
+
+        # 4. Crash recovery: corrupt claim file & corrupt active-run.json degrade safely and recover cleanly!
+        cfg = Config(cwd=self.repo)
+        base_dir = resolve_pm_dir(cfg)
+        corrupt_claim = _claim_path(base_dir, 40)
+        os.makedirs(os.path.dirname(corrupt_claim), exist_ok=True)
+        with open(corrupt_claim, "w", encoding="utf-8") as fh:
+            fh.write("{corrupt-json")
+        with open(_active_run_pointer(base_dir), "w", encoding="utf-8") as fh:
+            fh.write("{corrupt-pointer")
+
+        self.assertEqual(self._run_qstack(["pm", "claims", "--json"]).returncode, 0)
+        self.assertEqual(self._run_qstack(["pm", "run", "status", "--json"]).returncode, 0)
+        hb_corrupt = self._run_qstack(["pm", "heartbeat", "40", "--agent-id", "a"])
+        self.assertEqual(hb_corrupt.returncode, 1)
+        self.assertIn("corrupt", hb_corrupt.stderr)
+        rel_corrupt = self._run_qstack(["pm", "release", "40", "--force", "--json"])
+        self.assertEqual(rel_corrupt.returncode, 0, rel_corrupt.stderr)
+        # Re-claim & start fresh run cleanly after corruption recovery!
+        self.assertEqual(self._run_qstack(["pm", "claim", "40", "--agent-id", "recovered"]).returncode, 0)
+        self.assertEqual(self._run_qstack(["pm", "run", "start", "--agent-id", "recovered"]).returncode, 0)
+
+        # 5. Enclosing test detection attributes a trailing comment at the end of test_a to test_a (NOT test_b)!
+        from lib.pm import _detect_enclosing_test_name
+        sample_lines = [
+            "def test_a():\n",
+            "    assert True\n",
+            "    # #55 AC-01\n",
+            "def test_b():\n",
+            "    assert True\n",
+        ]
+        self.assertEqual(_detect_enclosing_test_name(sample_lines, 2, "tests/test_sample.py"), "test_a")
 
 
 if __name__ == "__main__":
