@@ -4,7 +4,7 @@
 
 `qstack` separates **how software gets shipped** from **what is true about your repository** and **how much autonomy you personally grant an agent**:
 
-- **The plugin (`qstack`)** holds the workflow, 26 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands. An optional companion plugin (`qstack-dashboard@qstack`) adds the local project progress dashboard when desired.
+- **The plugin (`qstack`)** holds the workflow, 27 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands. An optional companion plugin (`qstack-dashboard@qstack`) adds the local project progress dashboard when desired.
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
@@ -19,7 +19,7 @@
 - [Install & Upgrade](#install--upgrade)
 - [Quick start: Set up a project](#quick-start-set-up-a-project)
 - [Daily usage cookbook](#daily-usage-cookbook)
-- [Skill catalog (26 built-in + 1 optional)](#skill-catalog-26-built-in--1-optional)
+- [Skill catalog (27 built-in + 1 optional)](#skill-catalog-27-built-in--1-optional)
 - [Configuration](#configuration)
 - [The `qstack` CLI](#the-qstack-cli)
 - [Safety guarantees](#safety-guarantees)
@@ -106,9 +106,9 @@ To keep complexity low and avoid fighting Git/GitHub as sources of truth, `qstac
 flowchart LR
     I["Issue / Idea"] --> S["1. Size tier<br/>Small / Medium / Large"]
     S --> A["A. Start<br/>qstack task start"]
-    A --> B["B. Spec<br/>to-spec or req+design doc"]
+    A --> B["B. Spec<br/>write-spec or req+design doc"]
     B --> C["C. Large Spec Gates<br/>grilling + domain-modeling<br/>→ peer-review-prd"]
-    C --> D["D. Split (if >1 PR)<br/>to-tickets"]
+    C --> D["D. Split (if >1 PR)<br/>write-plan"]
     D --> E["E. Implement<br/>tdd → targeted tests<br/>→ code-review"]
     E --> F["F. Independent Peer Review<br/>peer-review-code"]
     F --> G["G. Reconcile Spec"]
@@ -122,10 +122,10 @@ flowchart LR
 | Flow step | Small | Medium | Large |
 |---|:-:|:-:|:-:|
 | **A. Start** (`task start #n` / `git-worktree`) | worktree only (or issue if named) | ✓ | ✓ |
-| **B. Spec** | PR description | issue body (`qstack:to-spec`) | requirement + design docs |
+| **B. Spec** | PR description | issue body (`qstack:write-spec`) | requirement + design docs |
 | **C. Spec review gates** (`grilling` + `domain-modeling` → `peer-review-prd`) | — | — | ✓ |
-| **D. Split** (`qstack:to-tickets`) | — | if warranted | if warranted |
-| **E. Implement** (`tdd` → targeted tests → `code-review`) | inline + regression `tdd` | ✓ | ✓ (or `implement-spec`) |
+| **D. Split** (`qstack:write-plan`) | — | if warranted | if warranted |
+| **E. Implement** (`tdd` → targeted tests → `code-review`) | inline + regression `tdd` | ✓ | ✓ (or `execute-plan`) |
 | **F. `peer-review-code`** (runs cross-vendor `reviewers.default: ["auto"]`) | — | ✓ | ✓ |
 | **G. Reconcile requirement doc** | — | — | ✓ |
 | **H. Compound (7-lens retro)** | ✓ | ✓ | ✓ |
@@ -246,7 +246,7 @@ claude --plugin-dir ~/Projects/qstack
 
 ### Install on Codex (CLI & Desktop)
 
-`qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 26 core skills (plus the optional `qstack-dashboard@qstack` companion plugin):
+`qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 27 core skills (plus the optional `qstack-dashboard@qstack` companion plugin):
 
 ```bash
 codex plugin marketplace add qinscode/qstack --ref main
@@ -259,7 +259,7 @@ python3 -I ~/.codex/plugins/cache/qstack/qstack/*/bin/qstack setup-codex
 
 ### Install / Sync on Antigravity
 
-Generate live `.agents/skills/` wrappers for the 18 core model-invocable skills (automatically skipping and cleaning the 8 `disable-model-invocation: true` manual-only skills because Antigravity has no invocation lock yet) and idempotently wire `qstack` into `.agents/hooks.json`. Pass `--with-dashboard` (or install `qstack-dashboard@qstack`) to also sync the optional `dashboard` skill:
+Generate live `.agents/skills/` wrappers for the 19 core model-invocable skills (automatically skipping and cleaning the 8 `disable-model-invocation: true` manual-only skills because Antigravity has no invocation lock yet) and idempotently wire `qstack` into `.agents/hooks.json`. Pass `--with-dashboard` (or install `qstack-dashboard@qstack`) to also sync the optional `dashboard` skill:
 
 ```bash
 python3 -I ~/.claude/plugins/cache/qstack/qstack/*/bin/qstack sync-antigravity --repo /path/to/repo
@@ -296,16 +296,29 @@ QSTACK_TEAM_FILE=/path/to/qstack.json QSTACK_LOCAL_FILE=/path/to/qstack.local.js
 
 ## Daily usage cookbook
 
-### 1. Run the full issue-to-merged-PR flow
+### 1. Run manual step-by-step SDD (`qstack:sdd`)
 
-Ask explicitly by name (ordinary coding requests never trigger `flow`):
+Prefer hands-on, human-gated control at every stage (getting started with SDD or working on a sensitive change)? Run one stage at a time with explicit checkpoints — supporting both GitHub Issues and local `.scratch/<slug>/` Markdown files (see [`docs/sdd-guide.md`](docs/sdd-guide.md)):
+
+```text
+sdd: add CSV export to the weekly report page   # start at Stage 1 (Brainstorm) and stop at each gate
+sdd #42                                         # inspect live progress for issue #42 and resume
+sdd next                                        # advance exactly one stage (or one slice in TDD)
+sdd spec | worktree | plan | implement | review | ship
+```
+
+Or call the individual atomic skills directly in order: `grilling` → `/qstack:write-spec` → `task start` / `git-worktree` → `/qstack:write-plan` → `/qstack:execute-plan` (`tdd`) → `code-review` → `pr` + `/qstack:git-commit`.
+
+### 2. Run the automated issue-to-merged-PR flow (`qstack:flow`)
+
+Once you want one command to drive the whole pipeline (with your personal `balanced` or `autonomous` switches), ask explicitly by name (ordinary coding requests never trigger `flow`):
 
 ```text
 flow #42
 flow: add CSV export to the weekly report page
 ```
 
-### 2. Manage issues & worktrees directly
+### 3. Manage issues & worktrees directly
 
 ```text
 task list                                  # my open issues grouped by board Status
@@ -318,13 +331,13 @@ qstack dashboard                           # open project-scoped live progress d
 qstack dashboard build                     # export self-contained static HTML snapshot to dashboard.outputPath (requires optional qstack-dashboard)
 ```
 
-### 3. Ship verified changes
+### 4. Ship verified changes
 
 ```text
 /qstack:git-commit                         # format → logical commits → push → issue → PR → board-sync → merge-watch → pull-main
 ```
 
-### 4. Standalone engineering skills
+### 5. Standalone engineering skills
 
 - **Stress-test a design or terminology:** `grill this design` (`qstack:grilling` + `qstack:domain-modeling`)
 - **Two-axis review against standards & spec:** `review this branch against origin/main` (`qstack:code-review`)
@@ -335,12 +348,13 @@ qstack dashboard build                     # export self-contained static HTML s
 
 ---
 
-## Skill catalog (26 built-in + 1 optional)
+## Skill catalog (27 built-in + 1 optional)
 
 ### Orchestration & delivery
 
 | Skill | Invocation | What it does |
 |---|---|---|
+| `qstack:sdd` | Explicit (`sdd: ...` / `sdd #n` / `sdd next`) | Manual, human-gated 7-stage SDD workflow (Brainstorm → Write Spec → Worktree → Write Plan → Execute Plan via TDD → Review & Verify → Ship), pausing after every stage and supporting both GitHub Issues and local `.scratch/` Markdown files ([`docs/sdd-guide.md`](docs/sdd-guide.md)). |
 | `qstack:flow` | Explicit (`flow #n` / `flow: ...`) | Drives one change end-to-end across tiers (size → start → spec → gates → implement → reviews → retro → ship → close-out). |
 | `qstack:autopilot` | Manual (`/qstack:autopilot`, `autopilot #n`, `autopilot pause/resume`) | Guarded `poteto-mode`-inspired autonomous front door & router (`autonomous-run`, `pause-safely`, `session-pickup`) backed by `qstack autopilot`, `qstack trail`, hard circuit breakers, cross-model trail auditing, and `merge-watch --unattended` (`disable-model-invocation: true`). |
 | `qstack:project-manager` | Manual (`/qstack:project-manager`, `pm status`, `pm next`, `pm reconcile`) | Stateless portfolio coordinator backed by deterministic `qstack pm` CLI (`status`, `graph`, `trace`, `next`, `reconcile`). Audits project health, DAG cycles/critical path, `REQ → AC → Test → PR → Evidence` traceability, and tiered drift, then recommends ranked next work and routes approved execution to native `qstack:*` skills (`disable-model-invocation: true`). |
@@ -354,8 +368,8 @@ qstack dashboard build                     # export self-contained static HTML s
 |---|---|---|
 | `qstack:grilling` | Model-invocable & slash | Design-tree frontier grilling in rounds; supports interactive mode or autonomous spec-gate mode per `autonomy.selfAnswerSpecGates`. |
 | `qstack:domain-modeling` | Model-invocable & slash | Sharpens domain terms, maintains `GLOSSARY.md` inline (no implementation detail), and records ADRs only when the 3-part bar holds. |
-| `qstack:to-spec` | Manual (`/qstack:to-spec`) or via explicit `flow` | Synthesises conversation context into a structured spec (with seams, `AC-nn`, and Out of Scope) on a new or existing issue (`disable-model-invocation: true`). |
-| `qstack:to-tickets` | Manual (`/qstack:to-tickets`) or via explicit `flow` | Splits a spec into vertical tracer-bullet tickets (or expand–contract batches for wide refactors) with native sub-issues and blocking edges (`disable-model-invocation: true`). |
+| `qstack:write-spec` | Manual (`/qstack:write-spec`) or via explicit `sdd` / `flow` | Synthesises conversation context into a structured spec (with seams, `AC-nn`, and Out of Scope) on a GitHub Issue or local `.scratch/<slug>/spec.md` (`disable-model-invocation: true`). |
+| `qstack:write-plan` | Manual (`/qstack:write-plan`) or via explicit `sdd` / `flow` | Breaks a spec into vertical tracer-bullet slices (or expand–contract batches for wide refactors) with blocking edges on GitHub sub-issues or local `.scratch/<slug>/issues/` (`disable-model-invocation: true`). |
 | `qstack:wayfinder` | Manual (`/qstack:wayfinder`) | Charts multi-session foggy initiatives as a shared map of HITL/AFK decision tickets (`research`, `prototype`, `grilling`, `task`). |
 | `qstack:triage` | Manual (`/qstack:triage`) | Moves issues and external PRs through triage roles, verifies claims, writes durable `AGENT-BRIEF.md` briefs, and maintains `.out-of-scope/`. |
 
@@ -365,7 +379,7 @@ qstack dashboard build                     # export self-contained static HTML s
 |---|---|---|
 | `qstack:tdd` | Model-invocable & slash | Vertical red–green TDD at pre-agreed seams (`tests.md`, `mocking.md`), naming proven ACs per `spec.acceptanceIdFormats`. |
 | `qstack:codebase-design` | Model-invocable & slash | Shared deep-module vocabulary (`module`, `interface`, `depth`, `seam`, `adapter`, `leverage`, `locality`), plus `DEEPENING.md` and `DESIGN-IT-TWICE.md`. |
-| `qstack:implement-spec` | Manual (`/qstack:implement-spec`) or via explicit `flow` | Executes a multi-ticket task graph onto one integration branch via parallel worktree subagents (`disable-model-invocation: true`). |
+| `qstack:execute-plan` | Manual (`/qstack:execute-plan`) or via explicit `sdd` / `flow` | Executes a spec plan either step-by-step via `qstack:tdd` (one unblocked slice per human checkpoint) or across parallel worktree subagents onto one integration branch (`disable-model-invocation: true`). |
 | `qstack:code-review` | Model-invocable & slash | Parallel two-axis review: **Standards** (`CODING_STANDARDS.md` + Fowler smell baseline) and **Spec** (issue/requirement alignment). |
 | `qstack:pr` | Model-invocable & slash | High-signal PR bodies with visual summaries (pseudocode, trees, Mermaid, diffs), before/after evidence, Merge Danger, and `## AC → evidence`. |
 
@@ -600,7 +614,8 @@ qstack/
 │   ├── pace.md                 # Incident-backed pace & budget rules
 │   ├── autonomy.md             # Autonomy switches & non-overridable holds
 │   └── worker.md               # Subagent worker-rules template
-├── skills/                     # 25 core native skills (each with SKILL.md + agents/openai.yaml + companions)
+├── docs/sdd-guide.md           # Manual 7-stage SDD workflow & Manual → Guided → Autonomous guide
+├── skills/                     # 27 core native skills (each with SKILL.md + agents/openai.yaml + companions)
 ├── plugins/
 │   └── qstack-dashboard/       # Optional companion plugin (qstack-dashboard@qstack: bin/, dashboard_lib/, skills/dashboard/)
 ├── evals/                      # Zero-dependency stdlib A/B evaluation harness & suites
@@ -647,7 +662,8 @@ claude plugin validate .
 
 ## Release history
 
-- **`v0.11.0` (2026-11-28)** — Project Intelligence & Guided Portfolio Management (`lib/project.py`, `qstack pm`, and `qstack:project-manager`):
+- **`v0.11.0` (2026-11-28)** — Manual SDD Workflow (`qstack:sdd`, `write-spec`, `write-plan`, `execute-plan`) & Project Intelligence (`lib/project.py`, `qstack pm`, `qstack:project-manager`):
+  - **Manual human-gated SDD & intuitive skill names (`qstack:sdd`, `docs/sdd-guide.md`):** added explicit 7-stage manual SDD workflow (`qstack:sdd`, synced across Claude Code, Codex, and Antigravity) with per-stage human checkpoints and stateless progress derivation; renamed `to-spec` → `write-spec` (adding local `.scratch/<feature-slug>/spec.md` dual storage alongside GitHub Issues), `to-tickets` → `write-plan`, and `implement-spec` → `execute-plan` (adding default step-by-step TDD checkpoint execution alongside parallel worktree mode), updating `upstream-skills.json` mappings cleanly.
   - **Shared core project state engine (`lib/project.py`):** extracted read-only GitHub/Spec/Roadmap/Triage/Drift/Worktree/Evidence collection out of optional `qstack-dashboard` into core `lib/project.py` so both core CLI agents and `qstack-dashboard` consume a single deterministic projection without duplication (keeping 100% backward-compatible re-exports in `dashboard_data.py`).
   - **Deterministic `qstack pm` CLI (`lib/pm.py`):** added `qstack pm status` (portfolio health, evidence-backed delivery risks including `events.jsonl` rework rate, stale backlog, and semantic-review duplicate candidates), `qstack pm graph` (Tarjan SCC cycle detection + `--check`, weighted critical path, transitive unblock leverage, dangling blockers, and parent-all-children-closed anomalies), `qstack pm trace` (`REQ → AC → Test → Issue → PR → Evidence` traceability scanning repository test files against `spec.acceptanceIdFormats`), `qstack pm next` (transparent, convergence-first signal ranking excluding blocked/`ready-for-human`/Wayfinder items with explicit route recommendations), and `qstack pm reconcile` (read-only 3-tier audit by default; `--apply` strictly confined to trusted `safe-mechanical` board/worktree sync without ever silently editing specs, code, or closing issues).
   - **Locked `qstack:project-manager` skill & `evals/` coverage:** added explicit-only `skills/project-manager/` (`disable-model-invocation: true`, `allow_implicit_invocation: false`, omitted from Antigravity auto-triggers), team-only `pm.*` config defaults and `qstack doctor` validation, comprehensive `tests/test_pm.py`, and explicit/negative trigger cases in `evals/suites/triggers.json`.

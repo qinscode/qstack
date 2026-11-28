@@ -1,0 +1,5 @@
+interface:
+  display_name: "Write Plan"
+  short_description: "Break a spec into vertical tracer-bullet slices with blocking edges (GitHub or local .scratch/)"
+policy:
+  allow_implicit_invocation: false

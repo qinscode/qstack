@@ -8,8 +8,8 @@ description: Orchestrator that drives one change from issue to merged PR through
 One invocation drives one change through the project's workflow, at the tier the change needs.
 This file says **when** each step runs. **What the project requires** of a step comes from the
 project's configuration and the documents it points to. Every engineering skill this flow invokes
-(`qstack:grilling`, `qstack:domain-modeling`, `qstack:to-spec`, `qstack:to-tickets`, `qstack:tdd`,
-`qstack:code-review`, `qstack:implement-spec`, `qstack:pr`, `qstack:wayfinder`, `qstack:peer-review-*`, `qstack:codex-*`)
+(`qstack:grilling`, `qstack:domain-modeling`, `qstack:write-spec`, `qstack:write-plan`, `qstack:tdd`,
+`qstack:code-review`, `qstack:execute-plan`, `qstack:pr`, `qstack:wayfinder`, `qstack:peer-review-*`, `qstack:codex-*`)
 lives natively inside `qstack` and reads `.claude/qstack.json` directly.
 
 ## Configuration (read first, every run)
@@ -48,7 +48,7 @@ as far as `cfg.autonomy` allows, and nothing beyond them. A write the list does 
   `qstack:<name>` name. The bare `code-review` is Claude Code's built-in review: it reads neither
   the spec nor `cfg.docs.codingStandards`, so it is never a substitute for step E's review. If
   `cfg.docs.workflow` explicitly names a different team review skill, follow `cfg.docs.workflow`.
-- **Manual-only outward-writing skills** (`to-spec`, `to-tickets`, `implement-spec`) carry
+- **Manual-only outward-writing skills** (`write-spec`, `write-plan`, `execute-plan`) carry
   `disable-model-invocation: true` (and `allow_implicit_invocation: false` for Codex) so an agent
   can never trigger them spontaneously on an ordinary request. When an explicit `flow` run reaches
   one of those steps, read its bundled sibling file `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`
@@ -85,10 +85,10 @@ requires; this table decides when qstack runs each step.
 | Flow step | Small | Medium | Large |
 |-----------|:-:|:-:|:-:|
 | A. Start (task skill `start`) | — (only when an issue is named) | ✓ | ✓ |
-| B. Spec | — (PR description) | issue body (`qstack:to-spec`) | requirement + design document |
+| B. Spec | — (PR description) | issue body (`qstack:write-spec`) | requirement + design document |
 | C. Spec review gates (`qstack:grilling` + `qstack:domain-modeling`, then `qstack:peer-review-prd`) | — | — | ✓ |
-| D. Split (`qstack:to-tickets`) | — | only when warranted | only when warranted |
-| E. Implement (`qstack:tdd` → targeted tests → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:implement-spec`) |
+| D. Split (`qstack:write-plan`) | — | only when warranted | only when warranted |
+| E. Implement (`qstack:tdd` → targeted tests → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:execute-plan`) |
 | F. `qstack:peer-review-code` | — | ✓ | ✓ |
 | G. Reconcile the requirement document | — | — | ✓ |
 | H. Compound (session retro) | ✓ | ✓ | ✓ |
@@ -118,11 +118,11 @@ The task skill's `note` runs at every stop (see [Notes](#notes)).
 The spec files for this change are what the gates review and what `qstack:code-review` checks:
 
 - **Medium:** the issue body. If it lacks a user story, Given/When/Then acceptance criteria numbered
-  `AC-nn`, the test seams, or Out of Scope, read `${CLAUDE_PLUGIN_ROOT}/skills/to-spec/SKILL.md` and
+  `AC-nn`, the test seams, or Out of Scope, read `${CLAUDE_PLUGIN_ROOT}/skills/write-spec/SKILL.md` and
   update the issue in place. The medium tier has no spec review gates (step C is large only). For
   the reviews in steps E and F, save the body to `<main checkout>/<cfg.task.workDir>/<n>/issue-<n>.md`
   after every edit and use that path.
-- **Large:** written by hand; do not use `qstack:to-spec`. The requirement document goes under
+- **Large:** written by hand; do not use `qstack:write-spec`. The requirement document goes under
   `cfg.spec.large.requirementDir` as `cfg.spec.large.fileName`, from
   `cfg.spec.large.requirementTemplate`, with the id `cfg.spec.large.idFormat` and every heading
   `cfg.spec.large.requirementContract` requires; its design document goes under
@@ -150,7 +150,7 @@ The spec files for this change are what the gates review and what `qstack:code-r
 Split when the change is more than one PR-sized deliverable: deliverables that merge and are verified
 on their own, or a production schema change that must land as expand, then use. Otherwise skip.
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/to-tickets/SKILL.md` and follow it. After the split, each
+Read `${CLAUDE_PLUGIN_ROOT}/skills/write-plan/SKILL.md` and follow it. After the split, each
 sub-issue is its own PR. Unless the developer asks otherwise, stop here with a task note and offer
 one flow run per sub-issue, in blocker order.
 
@@ -169,8 +169,8 @@ one flow run per sub-issue, in blocker order.
      from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards` and
      spec alignment); do not add extra reviewer or lens agents beyond this and step F's
      `qstack:peer-review-code`. Do not commit yet — steps F–I follow.
-- **`implement-spec`** (read `${CLAUDE_PLUGIN_ROOT}/skills/implement-spec/SKILL.md`) only when the
-  developer explicitly asks for a whole multi-ticket spec in one run (confirm one integration PR may
+- **`execute-plan`** (read `${CLAUDE_PLUGIN_ROOT}/skills/execute-plan/SKILL.md`) only when the
+  developer explicitly asks for a whole multi-ticket plan in one run (parallel worktree mode; confirm one integration PR may
   close the parent and every sub-issue before starting).
 - **Small:** implement directly in the worktree. Call `qstack:tdd` when the fix has a natural
   regression test; run the targeted tests and the cheap gates. No `code-review`.

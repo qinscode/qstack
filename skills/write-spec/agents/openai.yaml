@@ -1,0 +1,5 @@
+interface:
+  display_name: "Write Spec"
+  short_description: "Synthesize conversation into a structured spec on GitHub Issues or local .scratch/ Markdown"
+policy:
+  allow_implicit_invocation: false

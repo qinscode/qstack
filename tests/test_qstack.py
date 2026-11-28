@@ -75,13 +75,20 @@ class QstackTest(unittest.TestCase):
         import re
         skills_dir = os.path.join(ROOT, "skills")
         dirs = sorted(d for d in os.listdir(skills_dir) if os.path.isdir(os.path.join(skills_dir, d)))
-        self.assertEqual(len(dirs), 26)
+        self.assertEqual(len(dirs), 27)
         self.assertIn("peer-review-code", dirs)
         self.assertIn("peer-review-prd", dirs)
         self.assertIn("project-manager", dirs)
+        self.assertIn("sdd", dirs)
+        self.assertIn("write-spec", dirs)
+        self.assertIn("write-plan", dirs)
+        self.assertIn("execute-plan", dirs)
         self.assertNotIn("dashboard", dirs)
         self.assertNotIn("codex-review-code", dirs)
         self.assertNotIn("codex-review-prd", dirs)
+        self.assertNotIn("to-spec", dirs)
+        self.assertNotIn("to-tickets", dirs)
+        self.assertNotIn("implement-spec", dirs)
         link_re = re.compile(r"\]\(([^)\s]+)\)")
         for name in dirs:
             skill_md = os.path.join(skills_dir, name, "SKILL.md")
@@ -93,6 +100,9 @@ class QstackTest(unittest.TestCase):
             self.assertNotIn("qstack resolve", text, skill_md)
             self.assertNotIn("codex-review-code", text, skill_md)
             self.assertNotIn("codex-review-prd", text, skill_md)
+            self.assertNotIn("qstack:to-spec", text, skill_md)
+            self.assertNotIn("qstack:to-tickets", text, skill_md)
+            self.assertNotIn("qstack:implement-spec", text, skill_md)
             # Check relative markdown links resolve inside the skill folder.
             cleaned = re.sub(r"(?ms)^```.*?^```[^\n]*$", "", text)
             cleaned = re.sub(r"`[^`\n]*`", "", cleaned)
@@ -108,10 +118,10 @@ class QstackTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(codex_yaml), f"missing {codex_yaml}")
 
         # Outward-writing and manual-only skills must stay locked in Claude Code and Codex.
-        for locked in ("autopilot", "project-manager", "to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff"):
+        for locked in ("autopilot", "project-manager", "write-spec", "write-plan", "execute-plan", "triage", "wayfinder", "handoff"):
             text = read(os.path.join(skills_dir, locked, "SKILL.md"))
             self.assertIn("disable-model-invocation: true", text, f"{locked} must lock model invocation")
-        for explicit_only in ("autopilot", "project-manager", "to-spec", "to-tickets", "implement-spec", "triage", "wayfinder", "handoff", "flow", "arena", "swarm"):
+        for explicit_only in ("autopilot", "project-manager", "write-spec", "write-plan", "execute-plan", "triage", "wayfinder", "handoff", "sdd", "flow", "arena", "swarm"):
             codex_yaml = os.path.join(skills_dir, explicit_only, "agents", "openai.yaml")
             self.assertIn("allow_implicit_invocation: false", read(codex_yaml), codex_yaml)
 

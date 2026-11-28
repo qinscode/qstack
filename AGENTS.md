@@ -1,6 +1,6 @@
 # AGENTS.md (`qstack`)
 
-`qstack` is a self-contained, zero-dependency issue-to-merged-PR workflow plugin for coding agents (Claude Code, Codex, and Antigravity). It bundles 26 native engineering skills, always-on rules, a `SessionStart` hook, and a deterministic Python CLI (`bin/qstack`) backed by `lib/`, plus an optional companion plugin (`qstack-dashboard@qstack` under `plugins/qstack-dashboard/`).
+`qstack` is a self-contained, zero-dependency issue-to-merged-PR workflow plugin for coding agents (Claude Code, Codex, and Antigravity). It bundles 27 native engineering skills, always-on rules, a `SessionStart` hook, and a deterministic Python CLI (`bin/qstack`) backed by `lib/`, plus an optional companion plugin (`qstack-dashboard@qstack` under `plugins/qstack-dashboard/`).
 
 ## Repository Layout
 
@@ -12,7 +12,8 @@
 - `defaults.json` — Layer-1 schema and default configuration values.
 - `upstream-skills.json` — Pinned upstream skill baseline for `qstack upstream`.
 - `rules/` — Plugin-shipped rules (`session.md`, `codex.md`, `antigravity.md`, `pace.md`, `autonomy.md`, `worker.md`). Note: these are shipped to repos using `qstack`, not project rules for developing `qstack` itself.
-- `skills/` — 26 bundled core skills, each with `SKILL.md`, `agents/openai.yaml`, and any companion docs.
+- `skills/` — 27 bundled core skills, each with `SKILL.md`, `agents/openai.yaml`, and any companion docs.
+- `docs/sdd-guide.md` — Manual 7-stage SDD workflow guide (`qstack:sdd`, `write-spec`, `write-plan`, `execute-plan`) and Manual → Guided → Autonomous progression.
 - `hooks/hooks.json` — Claude Code `SessionStart` hook (`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" session-context`).
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` — Plugin and marketplace manifests for Claude Code and Codex.
 - `evals/` — Zero-dependency A/B benchmarking and evaluation framework (`cli.py`, `runner.py`, `sandbox.py`, `adapters.py`, `graders.py`, `extra_graders.py`, `extra_mock.py`, `schema.py`, `stats.py`, `report.py`, `compare.py`, `suites/`, `README.md`, `LESSONS.md`).
@@ -49,10 +50,10 @@
 - Every folder under `skills/<name>/` must contain:
   - `SKILL.md` with matching YAML frontmatter `name: <name>` and valid relative links inside the skill folder.
   - `agents/openai.yaml` for Codex packaging.
-- Do not introduce references to legacy `mattpocock-skills`, `qstack resolve`, `codex-review-code`, or `codex-review-prd`.
+- Do not introduce references to legacy `mattpocock-skills`, `qstack resolve`, `codex-review-code`, `codex-review-prd`, `to-spec`, `to-tickets`, or `implement-spec`.
 - Keep invocation locks intact:
-  - Must have `disable-model-invocation: true` in `SKILL.md` AND `allow_implicit_invocation: false` in `agents/openai.yaml`: `autopilot`, `project-manager`, `to-spec`, `to-tickets`, `implement-spec`, `triage`, `wayfinder`, `handoff`.
-  - Must also have `allow_implicit_invocation: false` in `agents/openai.yaml`: `flow`, `arena`, `swarm`.
+  - Must have `disable-model-invocation: true` in `SKILL.md` AND `allow_implicit_invocation: false` in `agents/openai.yaml`: `autopilot`, `project-manager`, `write-spec`, `write-plan`, `execute-plan`, `triage`, `wayfinder`, `handoff`.
+  - Must also have `allow_implicit_invocation: false` in `agents/openai.yaml`: `sdd`, `flow`, `arena`, `swarm`.
 - `${CLAUDE_PLUGIN_ROOT}` is expanded by Claude Code in skill bodies and hook commands, **not** in prompts sent to subagents or external reviewer CLIs—always pass resolved absolute paths.
 - Keep versions synchronized across `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `README.md` (`**Status:**` and release history), as enforced by `test_plugin_version_matches_readme`.
 

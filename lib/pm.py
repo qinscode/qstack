@@ -822,7 +822,7 @@ def _recommend_route(task, graph_node):
     sub_total = int((task.get("subIssues") or {}).get("total") or 0)
     sub_done = int((task.get("subIssues") or {}).get("completed") or 0)
     if sub_total > 0 and sub_done < sub_total:
-        return {"skill": "qstack:implement-spec", "command": f"/qstack:implement-spec #{num}", "why": "multi-ticket spec with open sub-issues"}
+        return {"skill": "qstack:execute-plan", "command": f"/qstack:execute-plan #{num}", "why": "multi-ticket spec with open sub-issues"}
     labels_low = {lb["name"].strip().lower() for lb in (task.get("labels") or []) if lb.get("name")}
     if "needs-triage" in labels_low or ("needs-info" in labels_low and task.get("reporterReplied")):
         return {"skill": "qstack:triage", "command": f"/qstack:triage #{num}", "why": "issue requires triage before implementation"}

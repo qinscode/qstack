@@ -1,0 +1,5 @@
+interface:
+  display_name: "Manual SDD"
+  short_description: "Step-by-step human-gated Spec-Driven Development workflow (manual control over each stage)"
+policy:
+  allow_implicit_invocation: false

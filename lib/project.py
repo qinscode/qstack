@@ -172,7 +172,7 @@ def parse_spec_acceptance_criteria(text, max_items=80):
 
     Prefers `- [ ]` / `- [x]` checkboxes inside `## Acceptance Criteria` (and related verification
     sections). Also extracts `### AC-nn` Given/When/Then headings, numbered/bulleted `AC-nn` items
-    (per `qstack:to-spec`), and Markdown table `| AC-nn | ... |` rows when criteria are written
+    (per `qstack:write-spec`), and Markdown table `| AC-nn | ... |` rows when criteria are written
     without checkboxes. Falls back to document checkboxes outside non-AC sections
     (`## Affected Components`, `## Out of Scope`) for compact specs/issues without an AC heading.
     """
@@ -1768,7 +1768,7 @@ def collect_triage(cfg, tasks):
 
 
 def collect_scratch_tickets(cfg):
-    """Scan local-only `qstack:to-tickets` files under `.scratch/<feature>/issues/*.md`."""
+    """Scan local-only `qstack:write-plan` files under `.scratch/<feature>/issues/*.md` (and optional `spec.md`)."""
     root = cfg.checkout or cfg.main_checkout or cfg.cwd
     if not root:
         return []
@@ -1777,9 +1777,12 @@ def collect_scratch_tickets(cfg):
         return []
     features = []
     for feat in sorted(os.listdir(scratch_root)):
-        issues_dir = os.path.join(scratch_root, feat, "issues")
+        feat_dir = os.path.join(scratch_root, feat)
+        issues_dir = os.path.join(feat_dir, "issues")
         if not os.path.isdir(issues_dir) or os.path.islink(issues_dir):
             continue
+        spec_full = os.path.join(feat_dir, "spec.md")
+        spec_rel = os.path.relpath(spec_full, root).replace(os.sep, "/") if os.path.isfile(spec_full) else None
         tickets = []
         for full, rel in _scan_markdown_files(issues_dir, root):
             try:
@@ -1810,13 +1813,16 @@ def collect_scratch_tickets(cfg):
             })
         if tickets:
             done_n = sum(1 for x in tickets if x["done"])
-            features.append({
+            entry = {
                 "feature": feat,
                 "total": len(tickets),
                 "completed": done_n,
                 "pct": _safe_pct(done_n, len(tickets)),
                 "tickets": tickets,
-            })
+            }
+            if spec_rel:
+                entry["specPath"] = spec_rel
+            features.append(entry)
     return features
 
 

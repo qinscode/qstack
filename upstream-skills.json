@@ -35,8 +35,8 @@
           "localDir": "skills/handoff",
           "upstreamDir": "skills/productivity/handoff"
         },
-        "implement-spec": {
-          "localDir": "skills/implement-spec",
+        "execute-plan": {
+          "localDir": "skills/execute-plan",
           "upstreamDir": "skills/engineering/implement-spec"
         },
         "pr": {
@@ -51,12 +51,12 @@
           "localDir": "skills/tdd",
           "upstreamDir": "skills/engineering/tdd"
         },
-        "to-spec": {
-          "localDir": "skills/to-spec",
+        "write-spec": {
+          "localDir": "skills/write-spec",
           "upstreamDir": "skills/engineering/to-spec"
         },
-        "to-tickets": {
-          "localDir": "skills/to-tickets",
+        "write-plan": {
+          "localDir": "skills/write-plan",
           "upstreamDir": "skills/engineering/to-tickets"
         },
         "triage": {

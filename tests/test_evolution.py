@@ -369,7 +369,7 @@ exit 0
         # Pre-seed .agents/skills (stale locked wrapper + stale flow wrapper + custom skill + custom override) and hooks.json.
         agents_dir = os.path.join(self.repo, ".agents")
         for rel, body in (
-            ("skills/to-spec/SKILL.md", "# to-spec (Antigravity live wrapper for `qstack:to-spec`)\nold\n"),
+            ("skills/write-spec/SKILL.md", "# write-spec (Antigravity live wrapper for `qstack:write-spec`)\nold\n"),
             ("skills/flow/SKILL.md", "# flow (Antigravity live wrapper for `qstack:flow`)\nold\n"),
             ("skills/triage/SKILL.md", "---\nname: triage\ndescription: custom user triage\n---\ncustom override\n"),
             ("skills/my-custom/SKILL.md", "---\nname: my-custom\ndescription: custom\n---\ncustom\n"),
@@ -395,7 +395,7 @@ exit 0
         # Dry run touches nothing.
         dry = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir, "--dry-run"], self.repo, self.home)
         self.assertEqual(dry.returncode, 0, dry.stderr)
-        self.assertTrue(os.path.exists(os.path.join(agents_dir, "skills", "to-spec", "SKILL.md")))
+        self.assertTrue(os.path.exists(os.path.join(agents_dir, "skills", "write-spec", "SKILL.md")))
         self.assertNotIn("qstack", json.loads(read_text(hooks_path)))
 
         # Real sync (default omits optional dashboard unless installed or --with-dashboard).
@@ -406,14 +406,19 @@ exit 0
 
         synced = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
         self.assertEqual(synced.returncode, 0, synced.stderr)
-        # 18 core wrappers exist (flow updated, stale dashboard removed; 5 locked deleted/skipped; triage custom untouched).
-        self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "to-spec", "SKILL.md")))
+        # 19 core wrappers exist (flow updated, sdd created, stale dashboard removed; locked skills deleted/skipped; triage custom untouched).
+        self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "write-spec", "SKILL.md")))
         self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", "dashboard", "SKILL.md")))
         self.assertIn("Removed optional: dashboard", synced.stdout)
-        for locked in ("autopilot", "project-manager", "to-tickets", "implement-spec", "wayfinder", "handoff"):
+        for locked in ("autopilot", "project-manager", "write-plan", "execute-plan", "wayfinder", "handoff"):
             self.assertFalse(os.path.exists(os.path.join(agents_dir, "skills", locked, "SKILL.md")))
         self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
         self.assertIn("<!-- qstack-wrapper: flow -->", read_text(os.path.join(agents_dir, "skills", "flow", "SKILL.md")))
+        self.assertTrue(os.path.isfile(os.path.join(agents_dir, "skills", "sdd", "SKILL.md")))
+        sdd_wrapper = read_text(os.path.join(agents_dir, "skills", "sdd", "SKILL.md"))
+        self.assertIn("<!-- qstack-wrapper: sdd -->", sdd_wrapper)
+        self.assertIn(os.path.join(ROOT, "skills", "sdd", "stages.md"), sdd_wrapper)
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", sdd_wrapper)
         self.assertIn("custom override", read_text(os.path.join(agents_dir, "skills", "triage", "SKILL.md")))
         self.assertIn("custom", read_text(os.path.join(agents_dir, "skills", "my-custom", "SKILL.md")))
         self.assertIn("leaving non-qstack skill untouched", synced.stderr)
@@ -427,7 +432,7 @@ exit 0
         # Re-running sync-antigravity is idempotent.
         again = run(["sync-antigravity", "--repo", self.repo, "--bin-dir", bin_dir], self.repo, self.home)
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertIn("created=0 updated=0 unchanged=18", again.stdout)
+        self.assertIn("created=0 updated=0 unchanged=19", again.stdout)
         self.assertIn("Hooks:            unchanged", again.stdout)
 
         # Opt-in `--with-dashboard` adds the single-hop companion dashboard wrapper pointing to `bin/qstack-dashboard`.

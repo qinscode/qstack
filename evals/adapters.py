@@ -41,10 +41,11 @@ LOCKED_OUTWARD_SKILLS = frozenset(
     {
         "autopilot",
         "project-manager",
+        "sdd",
         "flow",
-        "to-spec",
-        "to-tickets",
-        "implement-spec",
+        "write-spec",
+        "write-plan",
+        "execute-plan",
         "git-commit",
         "triage",
         "wayfinder",
@@ -1104,9 +1105,13 @@ def _mock_detect_triggered_skills(prompt: str, arm: str, repo_mode: str) -> list
     low = text.lower()
     triggered: list[str] = []
 
-    # Explicit flow invocation ONLY (never questions like "how does flow work?").
+    # Explicit flow / sdd invocation ONLY (never questions like "how does flow/sdd work?").
     if re.match(r"^\s*(/qstack:)?flow(\s+#\d+|\s*:|\s+(implement|add|fix|build)\b)", low):
         triggered.append("qstack:flow")
+    elif re.match(r"^\s*(/qstack:)?sdd(\s+#\d+|\s*:|\s+(status|next|brainstorm|spec|worktree|plan|implement|review|ship|auto|graduate)\b|$)", low):
+        triggered.append("qstack:sdd")
+    elif re.match(r"^\s*(/qstack:)?project-manager\b", low):
+        triggered.append("qstack:project-manager")
     elif re.search(r"\b(diagnose|times?\s+out|timeout|perf\s+regression|root\s+cause)\b", low):
         triggered.append("qstack:diagnosing-bugs")
     elif re.search(r"\bpeer\s+review\b", low):
@@ -1126,10 +1131,12 @@ def _mock_detect_triggered_skills(prompt: str, arm: str, repo_mode: str) -> list
         triggered.append("qstack:swarm")
     elif "/qstack:git-commit" in low:
         triggered.append("qstack:git-commit")
-    elif "/qstack:to-spec" in low:
-        triggered.append("qstack:to-spec")
-    elif "/qstack:to-tickets" in low:
-        triggered.append("qstack:to-tickets")
+    elif "/qstack:write-spec" in low:
+        triggered.append("qstack:write-spec")
+    elif "/qstack:write-plan" in low:
+        triggered.append("qstack:write-plan")
+    elif "/qstack:execute-plan" in low:
+        triggered.append("qstack:execute-plan")
     elif "/qstack:handoff" in low:
         triggered.append("qstack:handoff")
     return triggered

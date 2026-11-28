@@ -1,0 +1,5 @@
+interface:
+  display_name: "Execute Plan"
+  short_description: "Execute a spec plan step-by-step with TDD checkpoints or in parallel worktrees"
+policy:
+  allow_implicit_invocation: false
