@@ -1,6 +1,6 @@
 {
   "name": "@qinscode/qstack",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Self-contained, configurable issue-to-merged-PR workflow plugin and interactive CLI installer for coding agents (Claude Code, Codex, Antigravity).",
   "license": "MIT",
   "type": "module",
