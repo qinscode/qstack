@@ -847,6 +847,10 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("createGithubIssueAction", DASHBOARD_JS)
         self.assertIn("initFormValidationSync", DASHBOARD_JS)
         self.assertIn("restoreStateFromHash", DASHBOARD_JS)
+        # A deep link's board/specs state must be redrawn: the first renderAll() runs before the hash is read.
+        restore = DASHBOARD_JS.split("function restoreStateFromHash", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn('if (parts[0] === "board") renderBoard();', restore)
+        self.assertIn('if (parts[0] === "specs") renderSpecs();', restore)
         self.assertIn("q-disclosure", DASHBOARD_CSS)
         self.assertIn(":user-invalid", DASHBOARD_CSS)
         self.assertNotIn("innerHTML", DASHBOARD_JS)

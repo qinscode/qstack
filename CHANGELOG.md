@@ -2,6 +2,7 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.15.1` (2026-12-10)** — Dashboard links that name a board view or filter (`#board?view=epics`, `#board?f=completed`) or a Requirements sub-tab now open on it instead of the default view.
 - **`v0.15.0` (2026-12-10)** — Dashboard Epics overview: see every parent issue's progress in one place:
   - **Epics view on the Board tab (`#board?view=epics`):** one card per issue that has sub-issues, with a done / in-progress bar, `done/total`, blocked count and an expandable sub-issue list. It ignores the sprint and board filters, so an epic outside the current sprint or off the project board still shows.
   - **Epics card on Overview:** the open epics with their progress bars, linking to the full view.
