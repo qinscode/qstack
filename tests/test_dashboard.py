@@ -847,6 +847,11 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("createGithubIssueAction", DASHBOARD_JS)
         self.assertIn("initFormValidationSync", DASHBOARD_JS)
         self.assertIn("restoreStateFromHash", DASHBOARD_JS)
+        # Velocity draws merged PRs on the issue axis (the axis max includes them) with its own legend entry.
+        velocity = DASHBOARD_JS.split("function buildVelocityChart", 1)[1].split("function buildWorkloadChart", 1)[0]
+        self.assertIn("w.prsMerged || 0)));", velocity)
+        self.assertIn("prLine", velocity)
+        self.assertIn('tr("legendPrsMerged")', DASHBOARD_JS)
         # A deep link's board/specs state must be redrawn: the first renderAll() runs before the hash is read.
         restore = DASHBOARD_JS.split("function restoreStateFromHash", 1)[1].split("\n  }\n", 1)[0]
         self.assertIn('if (parts[0] === "board") renderBoard();', restore)

@@ -2,6 +2,7 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.18.0` (2026-12-10)** — The Weekly Velocity chart draws merged PRs as a dashed line on the same axis as created and completed issues, with a legend entry, instead of showing them only in the hover tooltip.
 - **`v0.17.0` (2026-12-10)** — Dashboard caches every merged PR too, so the velocity chart's merged-PR counts cover all 8 weeks instead of the last 50 merged PRs:
   - **Merged-PR history cache:** the same rules as the closed-issue cache (`<workDir>/dashboard-cache/merged-prs-<owner>__<repo>.json`, full first run, incremental after, weekly full resync, cached copy on failure).
 - **`v0.16.0` (2026-12-10)** — Dashboard keeps a cached history of every closed issue, so the Epics view and the velocity chart cover the whole repository instead of the last 50 closed issues:
