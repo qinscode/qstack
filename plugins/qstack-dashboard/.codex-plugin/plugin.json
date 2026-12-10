@@ -1,6 +1,6 @@
 {
   "name": "qstack-dashboard",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Optional project-scoped management progress dashboard companion plugin for qstack (live local server, static HTML export, and JSON snapshot).",
   "author": {
     "name": "qinscode"

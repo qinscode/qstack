@@ -1816,6 +1816,9 @@
           if (params.get("view") && ["kanban", "table", "hierarchy", "epics"].includes(params.get("view"))) state.boardView = params.get("view");
         }
         selectTab(state.activeTab, false);
+        // The initial renderAll() ran before the hash was read: redraw the panels whose state the hash sets.
+        if (parts[0] === "board") renderBoard();
+        if (parts[0] === "specs") renderSpecs();
       }
     } finally {
       suppressHashSync = false;
