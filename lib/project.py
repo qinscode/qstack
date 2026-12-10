@@ -848,7 +848,7 @@ def _build_issue_gql_fields(board_info, rich=True):
 
     rel_fields = (
         "parent { number title state } "
-        "subIssues(first: 20) { nodes { number title state } } "
+        "subIssues(first: 100) { nodes { number title state } } "
         "blockedBy(first: 20) { nodes { number title state } } "
         "blocking(first: 20) { nodes { number title state } } "
     ) if rich else ""

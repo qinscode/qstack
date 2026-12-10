@@ -2,6 +2,9 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.18.1` (2026-12-10)** — An epic shows sub-issues linked to it after it closed, and lists up to 100 sub-issues instead of 20.
+  - **Daily closed-issue resync:** linking a sub-issue to a closed parent changes neither issue's update time, so the incremental sync never saw it; the closed-issue cache now resyncs in full daily instead of weekly (merged PRs stay weekly).
+  - **100 sub-issues per epic:** the Epics view and the detail drawer list up to 100 sub-issues (GitHub's limit per parent) for open and closed epics; before, an epic past 20 showed "N more not loaded".
 - **`v0.18.0` (2026-12-10)** — The Weekly Velocity chart draws merged PRs as a dashed line on the same axis as created and completed issues, with a legend entry, instead of showing them only in the hover tooltip.
 - **`v0.17.0` (2026-12-10)** — Dashboard caches every merged PR too, so the velocity chart's merged-PR counts cover all 8 weeks instead of the last 50 merged PRs:
   - **Merged-PR history cache:** the same rules as the closed-issue cache (`<workDir>/dashboard-cache/merged-prs-<owner>__<repo>.json`, full first run, incremental after, weekly full resync, cached copy on failure).

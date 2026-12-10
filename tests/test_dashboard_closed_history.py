@@ -111,13 +111,30 @@ class ClosedHistoryTest(unittest.TestCase):
         cached = read_cache(closed_history.cache_path(self.cfg, REPO))
         self.assertEqual(sorted(cached["issues"]), ["1"])
 
-    def test_full_resync_after_seven_days_drops_issues_github_no_longer_returns(self):
+    def test_full_resync_after_a_day_drops_issues_github_no_longer_returns(self):
         self.sync(FakeGh(pages=[[node(2), node(1)]]))
         gh = FakeGh(pages=[[node(1)]])
-        res, _ = self.sync(gh, now=T0 + datetime.timedelta(days=8))
+        res, _ = self.sync(gh, now=T0 + datetime.timedelta(hours=25))
         self.assertEqual(res["mode"], "full")
         self.assertNotIn("since", gh.calls[0])
         self.assertEqual([i["number"] for i in res["issues"]], [1])
+
+    def test_daily_full_resync_picks_up_sub_issues_linked_to_an_old_closed_parent(self):
+        # Linking a sub-issue changes neither issue's updatedAt, so the incremental run cannot see it.
+        self.sync(FakeGh(pages=[[node(10), node(11)]]))
+        res, _ = self.sync(FakeGh(pages=[[]]), now=T0 + datetime.timedelta(hours=23))
+        self.assertEqual(res["mode"], "incremental")
+        linked = node(10, sub=(1, 1), subs=(11,))
+        res, _ = self.sync(FakeGh(pages=[[linked, node(11)]]), now=T0 + datetime.timedelta(hours=25))
+        self.assertEqual(res["mode"], "full")
+        parent = next(i for i in res["issues"] if i["number"] == 10)
+        self.assertEqual(parent["subIssues"], {"total": 1, "completed": 1})
+        self.assertEqual([s["number"] for s in parent["subIssuesList"]], [11])
+
+    def test_query_lists_up_to_one_hundred_sub_issues_per_parent(self):
+        gh = FakeGh(pages=[[node(1)]])
+        self.sync(gh)
+        self.assertIn("subIssues(first: 100)", gh.calls[0]["query"])
 
     def test_github_failure_keeps_cache_and_warns(self):
         self.sync(FakeGh(pages=[[node(1)]]))
@@ -212,6 +229,13 @@ class MergedPrHistoryTest(unittest.TestCase):
         self.assertEqual(len(gh.calls), 1)
         self.assertNotIn("since", gh.calls[0])  # pullRequests has no since filter; the cut-off is client-side
         self.assertEqual([p["number"] for p in res["issues"]], [5, 4, 1])
+
+    def test_merged_prs_resync_in_full_weekly_not_daily(self):
+        self.sync(FakeGh(pages=[[pr_node(1, "2026-11-20T00:00:00Z")]], conn="pullRequests"))
+        res, _ = self.sync(FakeGh(pages=[[]], conn="pullRequests"), now=T0 + datetime.timedelta(days=2))
+        self.assertEqual(res["mode"], "incremental")
+        res, _ = self.sync(FakeGh(pages=[[pr_node(1, "2026-11-20T00:00:00Z")]], conn="pullRequests"), now=T0 + datetime.timedelta(days=8))
+        self.assertEqual(res["mode"], "full")
 
     def test_github_failure_keeps_cache_and_names_merged_pr_history(self):
         self.sync(FakeGh(pages=[[pr_node(1, "2026-11-20T00:00:00Z")]], conn="pullRequests"))

@@ -5,9 +5,12 @@ recently updated closed issues and the 50 most recently merged PRs with full det
 and the velocity chart need all of them, but only a few fields of each, so this module keeps them in
 local caches (one file per kind and repository):
 
-* the first run (or a run when the last full sweep is older than `FULL_RESYNC_DAYS`) pages through
-  every closed issue with a small field set;
+* the first run (or a run when the last full sweep is older than the kind's full-resync interval)
+  pages through every closed issue with a small field set;
 * every later run asks only for closed issues updated since the last sync (usually one page);
+* closed issues resync in full daily (`CLOSED_ISSUE_FULL_RESYNC`) because linking a sub-issue to a
+  closed parent changes neither issue's `updatedAt`, so only a full sweep sees the new link; merged
+  PRs, which do not change after the merge, resync weekly (`MERGED_PR_FULL_RESYNC`);
 * an issue that is open again is dropped from the issue cache (a merged PR never changes state);
 * a failed GitHub call keeps the cached copy and reports one warning.
 
@@ -22,15 +25,18 @@ import os
 from lib.common import run_cmd, write_atomic
 
 CACHE_VERSION = 1
-FULL_RESYNC_DAYS = 7
+CLOSED_ISSUE_FULL_RESYNC = datetime.timedelta(days=1)
+MERGED_PR_FULL_RESYNC = datetime.timedelta(days=7)
 PAGE_SIZE = 100
+# GitHub's maximum page size for a connection; also its limit of sub-issues per parent.
+SUB_ISSUE_LIMIT = 100
 # Overlap the incremental window so an issue updated during the previous sync is never missed.
 SINCE_OVERLAP = datetime.timedelta(hours=1)
 
 ISSUE_NODE_FIELDS = (
     "number title url createdAt closedAt updatedAt "
     "subIssuesSummary { total completed } "
-    "subIssues(first: 20) { nodes { number title state } } "
+    f"subIssues(first: {SUB_ISSUE_LIMIT}) {{ nodes {{ number title state }} }} "
     "parent { number }"
 )
 PR_NODE_FIELDS = "number title url createdAt mergedAt updatedAt"
@@ -194,7 +200,7 @@ def collect_closed_history(cfg, repo_slug, open_numbers, allow_network=True, war
     """
     return _sync_history(
         cfg, repo_slug, "closed-issues", _fetch_closed, "Closed-issue history",
-        "Epics and velocity show recent issues only", drop_numbers=open_numbers,
+        "Epics and velocity show recent issues only", CLOSED_ISSUE_FULL_RESYNC, drop_numbers=open_numbers,
         allow_network=allow_network, warnings=warnings,
     )
 
@@ -204,12 +210,12 @@ def collect_merged_pr_history(cfg, repo_slug, allow_network=True, warnings=None)
     `collect_closed_history` (the list key is `issues` for both kinds)."""
     return _sync_history(
         cfg, repo_slug, "merged-prs", _fetch_merged_prs, "Merged-PR history",
-        "velocity counts recent PRs only", drop_numbers=(),
+        "velocity counts recent PRs only", MERGED_PR_FULL_RESYNC, drop_numbers=(),
         allow_network=allow_network, warnings=warnings,
     )
 
 
-def _sync_history(cfg, repo_slug, kind, fetch, label, fallback_note, drop_numbers, allow_network, warnings):
+def _sync_history(cfg, repo_slug, kind, fetch, label, fallback_note, full_resync, drop_numbers, allow_network, warnings):
     warnings = warnings if warnings is not None else []
     if not repo_slug or "/" not in repo_slug:
         return None
@@ -221,7 +227,7 @@ def _sync_history(cfg, repo_slug, kind, fetch, label, fallback_note, drop_number
     if allow_network:
         full_at = _parse_iso((cache or {}).get("fullSyncAt"))
         synced_at = _parse_iso((cache or {}).get("syncedAt"))
-        need_full = cache is None or full_at is None or synced_at is None or (now - full_at) > datetime.timedelta(days=FULL_RESYNC_DAYS)
+        need_full = cache is None or full_at is None or synced_at is None or (now - full_at) > full_resync
         try:
             if need_full:
                 fetched = fetch(cfg, repo_slug)
