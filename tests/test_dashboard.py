@@ -1117,9 +1117,10 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         snap = json.loads(out.stdout)
 
-        # Truncation warnings emitted for both open and closed limits.
+        # Open truncation still warns; the closed one is replaced by the full closed-issue history.
         self.assertTrue(any("open issues truncated" in w for w in snap["warnings"]))
-        self.assertTrue(any("closed issues truncated" in w for w in snap["warnings"]))
+        self.assertFalse(any("closed issues truncated" in w for w in snap["warnings"]))
+        self.assertEqual(snap["closedHistory"]["mode"], "full")
 
         # #42: inherits local spec ACs cleanly, retains firstComments status note, NOT falsely verifyPending because PR #102 is open.
         t42 = next(t for t in snap["tasks"] if t["number"] == 42)
