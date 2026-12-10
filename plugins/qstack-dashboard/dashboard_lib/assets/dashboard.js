@@ -154,11 +154,12 @@
       legendTodo: "Todo",
       legendSpec: "Spec",
       velocityTitle: "Weekly Velocity",
-      velocitySub: "Last 8 ISO weeks — created vs completed tasks + commit trend",
+      velocitySub: "Last 8 ISO weeks — created vs completed tasks, merged PRs + commit trend",
       velocityEmpty: "No weekly velocity data yet",
       legendCreated: "Created",
       legendCompleted: "Completed",
       legendCommitsTrend: "Commits trend",
+      legendPrsMerged: "Merged PRs",
       statusBreakdownTitle: "Status Breakdown",
       statusBreakdownSub: "Hover segments for exact counts and share",
       donutItems: "Items",
@@ -600,11 +601,12 @@
       legendTodo: "待开始",
       legendSpec: "需求规格",
       velocityTitle: "周交付速度与提交趋势",
-      velocitySub: "近 8 周新增任务 vs 完成交付 + 提交曲线",
+      velocitySub: "近 8 周新增任务 vs 完成交付、合并 PR + 提交曲线",
       velocityEmpty: "暂无周交付速度数据",
       legendCreated: "新增任务",
       legendCompleted: "完成任务",
       legendCommitsTrend: "提交趋势",
+      legendPrsMerged: "合并 PR",
       statusBreakdownTitle: "任务状态分布环",
       statusBreakdownSub: "悬停查看各状态数量与占比",
       donutItems: "总工作项",
@@ -3275,7 +3277,8 @@
     const padB = 28;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-    const maxBar = Math.max(1, ...weeks.map((w) => Math.max(w.created || 0, w.completed || 0)));
+    // Merged PRs share the left axis with the issue bars (all weekly counts); commits keep their own scale.
+    const maxBar = Math.max(1, ...weeks.map((w) => Math.max(w.created || 0, w.completed || 0, w.prsMerged || 0)));
     const maxCommit = Math.max(1, ...weeks.map((w) => w.commits || 0));
     const step = plotW / weeks.length;
     const barW = Math.max(8, Math.min(18, step * 0.27));
@@ -3290,6 +3293,7 @@
     }
 
     const trendPts = [];
+    const prPts = [];
     weeks.forEach((w, idx) => {
       const cx = padL + idx * step + step / 2;
       const hCreated = ((w.created || 0) / maxBar) * plotH;
@@ -3305,6 +3309,7 @@
 
       const ty = padT + plotH - ((w.commits || 0) / maxCommit) * (plotH * 0.86);
       trendPts.push({ x: cx, y: ty, w });
+      prPts.push({ x: cx, y: padT + plotH - ((w.prsMerged || 0) / maxBar) * plotH, w });
 
       const xLbl = svgEl("text", { x: cx.toFixed(1), y: String(H - 6), "text-anchor": "middle", "font-size": "10", fill: "var(--text-muted)" });
       xLbl.textContent = w.week;
@@ -3316,6 +3321,14 @@
     for (const pt of trendPts) {
       const c = svgEl("circle", { class: "chart-hover-target", cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: "2.4", fill: "var(--text)" });
       attachTooltip(c, `${pt.w.week} ${tr("legendCommitsTrend")}`, [`Commits: ${pt.w.commits}`, `${tr("legendCompleted")}: ${pt.w.completed} · PRs: ${pt.w.prsMerged}`]);
+      nodes.push(c);
+    }
+
+    const prLine = prPts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    nodes.push(svgEl("path", { d: prLine, fill: "none", stroke: "var(--info)", "stroke-width": "1.8", "stroke-dasharray": "5 3", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    for (const pt of prPts) {
+      const c = svgEl("circle", { class: "chart-hover-target", cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: "2.8", fill: "var(--surface, #fff)", stroke: "var(--info)", "stroke-width": "1.6" });
+      attachTooltip(c, `${pt.w.week} ${tr("legendPrsMerged")}`, [`PRs: ${pt.w.prsMerged}`, `${tr("legendCompleted")}: ${pt.w.completed} · Commits: ${pt.w.commits}`]);
       nodes.push(c);
     }
 
@@ -3946,6 +3959,7 @@
         { className: "legend-row", style: { marginBlockStart: "0.55rem" } },
         el("span", { className: "legend-item" }, el("span", { className: "legend-dot", style: { background: "var(--text-muted)", opacity: "0.55" } }), tr("legendCreated")),
         el("span", { className: "legend-item" }, el("span", { className: "legend-dot", style: { background: "var(--ok)" } }), tr("legendCompleted")),
+        el("span", { className: "legend-item" }, el("span", { className: "legend-dot", style: { background: "var(--info)" } }), tr("legendPrsMerged")),
         el("span", { className: "legend-item" }, el("span", { className: "legend-dot", style: { background: "var(--text)" } }), tr("legendCommitsTrend"))
       )
     );
