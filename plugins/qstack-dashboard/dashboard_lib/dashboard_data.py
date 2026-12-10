@@ -70,7 +70,7 @@ from lib.project import (  # noqa: F401 (re-exported for dashboard.py & tests/te
     toggle_markdown_checkbox_in_text,
 )
 
-from dashboard_lib.closed_history import collect_closed_history
+from dashboard_lib.closed_history import collect_closed_history, collect_merged_pr_history
 
 CLOSED_TRUNCATION_WARNING_PREFIX = "GitHub closed issues truncated:"
 
@@ -777,7 +777,7 @@ def _build_gantt(tasks, specs_data, roadmap_data, win_start, win_end, today):
     }
 
 
-def _build_velocity_and_heatmap(cfg, tasks, prs, today, history=None):
+def _build_velocity_and_heatmap(cfg, tasks, prs, today, history=None, pr_history=None):
     """Build 8-week velocity series and 12-week commit+event activity heatmap."""
     cur_monday = today - datetime.timedelta(days=today.weekday())
     heat_start = cur_monday - datetime.timedelta(weeks=11)
@@ -855,6 +855,15 @@ def _build_velocity_and_heatmap(cfg, tasks, prs, today, history=None):
                 if wm in vel_index:
                     vel_index[wm]["prsMerged"] += 1
 
+    # Merged PRs older than the fully fetched ones count too (merged-PR history).
+    pr_nums = {p["number"] for p in prs if p.get("number")}
+    for h in pr_history or []:
+        if h.get("number") in pr_nums:
+            continue
+        md = _parse_iso_date(h.get("mergedAt"))
+        if md and week_monday(md) in vel_index:
+            vel_index[week_monday(md)]["prsMerged"] += 1
+
     for d_str, cnt in commit_counts.items():
         try:
             d_obj = datetime.date.fromisoformat(d_str)
@@ -911,7 +920,7 @@ def _build_velocity_and_heatmap(cfg, tasks, prs, today, history=None):
     return vel_weeks, heatmap
 
 
-def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg, current_sprint, seen_statuses, status_counts, history=None):
+def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg, current_sprint, seen_statuses, status_counts, history=None, pr_history=None):
     """Assemble the complete visual PM chart payload."""
     today = datetime.date.today()
     win_start, win_end, is_sprint = _compute_sprint_window(sprint_cfg, current_sprint, today)
@@ -931,7 +940,7 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
 
     burndown = _build_burndown(tasks, current_sprint, win_start, win_end, today)
     gantt = _build_gantt(tasks, specs_data, roadmap_data, win_start, win_end, today)
-    velocity, heatmap = _build_velocity_and_heatmap(cfg, tasks, prs, today, history=history)
+    velocity, heatmap = _build_velocity_and_heatmap(cfg, tasks, prs, today, history=history, pr_history=pr_history)
 
     t_total = len(tasks)
     status_donut = []
@@ -1064,7 +1073,9 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
 
 
 def _collect_history_for_snapshot(cfg, state, offline=False, reuse_cached=False):
-    """Sync (or read) the closed-issue history and drop the closed-truncation warning it makes obsolete.
+    """Sync (or read) the closed-issue and merged-PR histories; drop the closed-truncation warning they make obsolete.
+
+    Returns `(closed_issue_history, merged_pr_history)`; either may be None.
 
     No network call when offline, when GitHub was unavailable, or when the snapshot reuses cached GitHub
     data (live-server edits): those read the local cache only.
@@ -1076,14 +1087,15 @@ def _collect_history_for_snapshot(cfg, state, offline=False, reuse_cached=False)
         try:
             repo_slug = resolve_repo_slug(cfg)
         except (RuntimeError, ValueError):
-            return None
+            return None, None
     if not repo_slug:
-        return None
+        return None, None
     open_numbers = [t["number"] for t in state.get("tasks") or [] if str(t.get("state") or "").upper() != "CLOSED"]
     history_data = collect_closed_history(cfg, repo_slug, open_numbers, allow_network=allow_network, warnings=state["warnings"])
     if history_data:
         state["warnings"][:] = [w for w in state["warnings"] if not str(w).startswith(CLOSED_TRUNCATION_WARNING_PREFIX)]
-    return history_data
+    pr_history_data = collect_merged_pr_history(cfg, repo_slug, allow_network=allow_network, warnings=state["warnings"])
+    return history_data, pr_history_data
 
 
 def collect_project_snapshot(
@@ -1110,8 +1122,9 @@ def collect_project_snapshot(
     todos_data = collect_local_todos(cfg)
     metrics_data = collect_metrics(cfg, days=stats_days)
 
-    history_data = _collect_history_for_snapshot(cfg, state, offline=offline, reuse_cached=cached_gh_data is not None)
+    history_data, pr_history_data = _collect_history_for_snapshot(cfg, state, offline=offline, reuse_cached=cached_gh_data is not None)
     history = (history_data or {}).get("issues") or []
+    pr_history = (pr_history_data or {}).get("issues") or []
 
     tasks = state["tasks"]
     prs = state["prs"]
@@ -1230,6 +1243,7 @@ def collect_project_snapshot(
         seen_statuses,
         status_counts,
         history=history,
+        pr_history=pr_history,
     )
 
     return {
@@ -1381,6 +1395,11 @@ def collect_project_snapshot(
             "syncedAt": (history_data or {}).get("syncedAt"),
             "mode": (history_data or {}).get("mode"),
         } if history_data else None,
+        "mergedPrHistory": {
+            "count": (pr_history_data or {}).get("count", 0),
+            "syncedAt": (pr_history_data or {}).get("syncedAt"),
+            "mode": (pr_history_data or {}).get("mode"),
+        } if pr_history_data else None,
         "prs": prs,
         "specs": specs_data,
         "roadmap": roadmap_data,

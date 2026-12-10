@@ -1,4 +1,4 @@
-"""Tests for the dashboard's cached closed-issue history (`dashboard_lib/closed_history.py`)."""
+"""Tests for the dashboard's cached closed-issue and merged-PR histories (`dashboard_lib/closed_history.py`)."""
 
 import datetime
 import json
@@ -45,9 +45,10 @@ def node(num, closed="2026-11-20T00:00:00Z", sub=(0, 0), subs=()):
 class FakeGh:
     """Stands in for `run_cmd`: serves pages of closed issues and records each call's variables."""
 
-    def __init__(self, pages=None, fail=False):
+    def __init__(self, pages=None, fail=False, conn="issues"):
         self.pages = pages or [[]]
         self.fail = fail
+        self.conn = conn
         self.calls = []
 
     def __call__(self, argv, cwd=None, input_text=None):
@@ -62,7 +63,7 @@ class FakeGh:
         page_idx = int(gvars["after"]) if "after" in gvars else 0
         nodes = self.pages[page_idx]
         has_next = page_idx + 1 < len(self.pages)
-        body = {"data": {"repository": {"issues": {
+        body = {"data": {"repository": {self.conn: {
             "pageInfo": {"hasNextPage": has_next, "endCursor": str(page_idx + 1) if has_next else None},
             "nodes": nodes,
         }}}}
@@ -166,6 +167,65 @@ class ClosedHistoryTest(unittest.TestCase):
         self.assertIn("rate limited", warnings[0])
 
 
+def pr_node(num, merged):
+    return {"number": num, "title": f"PR {num}", "url": "", "createdAt": merged, "mergedAt": merged, "updatedAt": merged}
+
+
+class MergedPrHistoryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = types.SimpleNamespace(
+            main_checkout=self.tmp.name, checkout=self.tmp.name, cwd=self.tmp.name, data={"task": {"workDir": ".work"}}
+        )
+
+    def sync(self, gh, now=T0, allow_network=True):
+        warnings = []
+        with mock.patch.object(closed_history, "run_cmd", gh), mock.patch.object(closed_history, "_utc_now", return_value=now):
+            res = closed_history.collect_merged_pr_history(self.cfg, REPO, allow_network=allow_network, warnings=warnings)
+        return res, warnings
+
+    def test_full_sweep_writes_its_own_cache_file(self):
+        gh = FakeGh(pages=[[pr_node(3, "2026-11-30T00:00:00Z")], [pr_node(2, "2026-11-20T00:00:00Z")]], conn="pullRequests")
+        res, warnings = self.sync(gh)
+        self.assertEqual(res["mode"], "full")
+        self.assertEqual([p["number"] for p in res["issues"]], [3, 2])
+        self.assertEqual(len(gh.calls), 2)
+        self.assertNotIn("since", gh.calls[0])
+        self.assertEqual(warnings, [])
+        path = closed_history.cache_path(self.cfg, REPO, "merged-prs")
+        self.assertTrue(path.endswith("merged-prs-acme__demo.json"))
+        self.assertEqual(sorted(read_cache(path)["issues"]), ["2", "3"])
+
+    def test_incremental_run_stops_paging_at_the_first_pr_updated_before_the_last_sync(self):
+        self.sync(FakeGh(pages=[[pr_node(1, "2026-11-20T00:00:00Z")]], conn="pullRequests"))
+        # Newest first: #5 is new, #4 was updated inside the 1 h overlap, #1 is older (stop), page 2 never requested.
+        gh = FakeGh(
+            pages=[
+                [pr_node(5, "2026-12-01T10:00:00Z"), pr_node(4, "2026-12-01T08:30:00Z"), pr_node(1, "2026-11-20T00:00:00Z")],
+                [pr_node(99, "2026-11-01T00:00:00Z")],
+            ],
+            conn="pullRequests",
+        )
+        res, _ = self.sync(gh, now=T0 + datetime.timedelta(hours=2))
+        self.assertEqual(res["mode"], "incremental")
+        self.assertEqual(len(gh.calls), 1)
+        self.assertNotIn("since", gh.calls[0])  # pullRequests has no since filter; the cut-off is client-side
+        self.assertEqual([p["number"] for p in res["issues"]], [5, 4, 1])
+
+    def test_github_failure_keeps_cache_and_names_merged_pr_history(self):
+        self.sync(FakeGh(pages=[[pr_node(1, "2026-11-20T00:00:00Z")]], conn="pullRequests"))
+        res, warnings = self.sync(FakeGh(fail=True), now=T0 + datetime.timedelta(hours=1))
+        self.assertEqual(res["mode"], "stale")
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("Merged-PR history sync failed"))
+
+    def test_github_failure_without_cache_returns_none_and_warns(self):
+        res, warnings = self.sync(FakeGh(fail=True))
+        self.assertIsNone(res)
+        self.assertIn("velocity counts recent PRs only", warnings[0])
+
+
 class HistoryConsumersTest(unittest.TestCase):
     def test_epics_include_closed_epics_known_only_from_history(self):
         history = [
@@ -194,6 +254,22 @@ class HistoryConsumersTest(unittest.TestCase):
         this_week = velocity[-1]
         self.assertEqual(this_week["completed"], 3)
         self.assertEqual(this_week["created"], 2)
+
+    def test_velocity_counts_merged_pr_history_not_already_in_prs(self):
+        today = datetime.date.today()
+        monday = today - datetime.timedelta(days=today.weekday())
+        stamp = f"{monday.isoformat()}T12:00:00Z"
+        prs = [{"number": 7, "state": "MERGED", "mergedAt": stamp, "updatedAt": stamp}]
+        pr_history = [
+            {"number": 7, "mergedAt": stamp},  # already in prs: not counted twice
+            {"number": 8, "mergedAt": stamp},
+            {"number": 9, "mergedAt": "2020-01-01T00:00:00Z"},  # outside the 8 weeks
+        ]
+        cfg = types.SimpleNamespace(checkout=None, cwd=os.getcwd(), data={"repo": {}}, main_checkout=None)
+        with mock.patch("dashboard_lib.dashboard_data.resolve_event_log_path", return_value=os.devnull):
+            velocity, _ = _build_velocity_and_heatmap(cfg, [], prs, today, pr_history=pr_history)
+        self.assertEqual(velocity[-1]["prsMerged"], 2)
+        self.assertEqual(sum(v["prsMerged"] for v in velocity), 2)
 
 
 if __name__ == "__main__":

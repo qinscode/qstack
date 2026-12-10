@@ -1,17 +1,18 @@
-"""Lightweight, cached history of every closed issue for `qstack dashboard`.
+"""Lightweight, cached history of every closed issue and every merged PR for `qstack dashboard`.
 
-The core issue fetch (`lib/project.collect_github`) loads only the `dashboard.closedIssueLimit` most
-recently updated closed issues with full detail. The Epics view and the velocity chart need every
-closed issue, but only a few fields of each, so this module keeps them in a local cache:
+The core fetch (`lib/project.collect_github`) loads only the `dashboard.closedIssueLimit` most
+recently updated closed issues and the 50 most recently merged PRs with full detail. The Epics view
+and the velocity chart need all of them, but only a few fields of each, so this module keeps them in
+local caches (one file per kind and repository):
 
 * the first run (or a run when the last full sweep is older than `FULL_RESYNC_DAYS`) pages through
   every closed issue with a small field set;
 * every later run asks only for closed issues updated since the last sync (usually one page);
-* an issue that is open again is dropped from the cache;
+* an issue that is open again is dropped from the issue cache (a merged PR never changes state);
 * a failed GitHub call keeps the cached copy and reports one warning.
 
-The cache lives at `<mainCheckout>/<task.workDir>/dashboard-cache/` (gitignored work folder), one
-file per repository.
+The caches live at `<mainCheckout>/<task.workDir>/dashboard-cache/` (gitignored work folder):
+`closed-issues-<owner>__<repo>.json` and `merged-prs-<owner>__<repo>.json`.
 """
 
 import datetime
@@ -26,12 +27,13 @@ PAGE_SIZE = 100
 # Overlap the incremental window so an issue updated during the previous sync is never missed.
 SINCE_OVERLAP = datetime.timedelta(hours=1)
 
-NODE_FIELDS = (
+ISSUE_NODE_FIELDS = (
     "number title url createdAt closedAt updatedAt "
     "subIssuesSummary { total completed } "
     "subIssues(first: 20) { nodes { number title state } } "
     "parent { number }"
 )
+PR_NODE_FIELDS = "number title url createdAt mergedAt updatedAt"
 
 
 def _utc_now():
@@ -51,11 +53,11 @@ def _parse_iso(value):
         return None
 
 
-def cache_path(cfg, repo_slug):
+def cache_path(cfg, repo_slug, kind="closed-issues"):
     root = cfg.main_checkout or cfg.checkout or cfg.cwd
     work_dir = ((cfg.data.get("task") or {}).get("workDir")) or ".work"
     safe = repo_slug.replace("/", "__")
-    return os.path.join(root, work_dir, "dashboard-cache", f"closed-issues-{safe}.json")
+    return os.path.join(root, work_dir, "dashboard-cache", f"{kind}-{safe}.json")
 
 
 def _load_cache(path, repo_slug):
@@ -69,6 +71,17 @@ def _load_cache(path, repo_slug):
     if not isinstance(data.get("issues"), dict):
         return None
     return data
+
+
+def _normalize_pr(node):
+    return {
+        "number": int(node["number"]),
+        "title": node.get("title") or "",
+        "url": node.get("url") or "",
+        "createdAt": node.get("createdAt"),
+        "mergedAt": node.get("mergedAt"),
+        "updatedAt": node.get("updatedAt"),
+    }
 
 
 def _normalize(node):
@@ -91,6 +104,19 @@ def _normalize(node):
     }
 
 
+def _run_page(cfg, argv):
+    res = run_cmd(argv, cwd=cfg.cwd)
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip())
+    try:
+        payload = json.loads(res.stdout or "{}")
+    except ValueError as err:
+        raise RuntimeError(f"unreadable GraphQL response: {err}") from err
+    if payload.get("errors"):
+        raise RuntimeError(json.dumps(payload["errors"])[:300])
+    return payload
+
+
 def _fetch_closed(cfg, repo_slug, since=None):
     """Page through closed issues (all of them, or those updated at or after `since`). Raises RuntimeError."""
     owner, repo_name = repo_slug.split("/", 1)
@@ -99,7 +125,7 @@ def _fetch_closed(cfg, repo_slug, since=None):
     gql = (
         f"query({var_defs}) {{ repository(owner: $owner, name: $repo) {{ "
         f"issues(states: [CLOSED], first: $first, after: $after{filter_arg}, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ "
-        f"pageInfo {{ hasNextPage endCursor }} nodes {{ {NODE_FIELDS} }} }} }} }}"
+        f"pageInfo {{ hasNextPage endCursor }} nodes {{ {ISSUE_NODE_FIELDS} }} }} }} }}"
     )
     items = []
     cursor = None
@@ -115,18 +141,45 @@ def _fetch_closed(cfg, repo_slug, since=None):
             argv.extend(["-f", f"since={since}"])
         if cursor is not None:
             argv.extend(["-f", f"after={cursor}"])
-        res = run_cmd(argv, cwd=cfg.cwd)
-        if res.returncode != 0:
-            raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip())
-        try:
-            payload = json.loads(res.stdout or "{}")
-        except ValueError as err:
-            raise RuntimeError(f"unreadable GraphQL response: {err}") from err
-        if payload.get("errors"):
-            raise RuntimeError(json.dumps(payload["errors"])[:300])
-        conn = (((payload.get("data") or {}).get("repository") or {}).get("issues")) or {}
+        conn = (((_run_page(cfg, argv).get("data") or {}).get("repository") or {}).get("issues")) or {}
         nodes = [n for n in (conn.get("nodes") or []) if isinstance(n, dict) and n.get("number")]
         items.extend(_normalize(n) for n in nodes)
+        page = conn.get("pageInfo") or {}
+        if not page.get("hasNextPage") or not page.get("endCursor") or not nodes:
+            return items
+        cursor = page["endCursor"]
+
+
+def _fetch_merged_prs(cfg, repo_slug, since=None):
+    """Page through merged PRs, newest update first. `pullRequests` has no `since` filter, so an
+    incremental run stops at the first PR updated before `since`. Raises RuntimeError."""
+    owner, repo_name = repo_slug.split("/", 1)
+    gql = (
+        "query($owner: String!, $repo: String!, $first: Int!, $after: String) { "
+        "repository(owner: $owner, name: $repo) { "
+        "pullRequests(states: [MERGED], first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) { "
+        f"pageInfo {{ hasNextPage endCursor }} nodes {{ {PR_NODE_FIELDS} }} }} }} }}"
+    )
+    since_dt = _parse_iso(since) if since else None
+    items = []
+    cursor = None
+    while True:
+        argv = [
+            "gh", "api", "graphql",
+            "-f", f"query={gql}",
+            "-f", f"owner={owner}",
+            "-f", f"repo={repo_name}",
+            "-F", f"first={PAGE_SIZE}",
+        ]
+        if cursor is not None:
+            argv.extend(["-f", f"after={cursor}"])
+        conn = (((_run_page(cfg, argv).get("data") or {}).get("repository") or {}).get("pullRequests")) or {}
+        nodes = [n for n in (conn.get("nodes") or []) if isinstance(n, dict) and n.get("number")]
+        for n in nodes:
+            upd = _parse_iso(n.get("updatedAt"))
+            if since_dt is not None and upd is not None and upd < since_dt:
+                return items
+            items.append(_normalize_pr(n))
         page = conn.get("pageInfo") or {}
         if not page.get("hasNextPage") or not page.get("endCursor") or not nodes:
             return items
@@ -139,10 +192,28 @@ def collect_closed_history(cfg, repo_slug, open_numbers, allow_network=True, war
     `open_numbers` are issues known to be open now; they are removed from the cache (reopened issues).
     `mode` is `full`, `incremental`, `cache` (no network allowed) or `stale` (GitHub failed, cache kept).
     """
+    return _sync_history(
+        cfg, repo_slug, "closed-issues", _fetch_closed, "Closed-issue history",
+        "Epics and velocity show recent issues only", drop_numbers=open_numbers,
+        allow_network=allow_network, warnings=warnings,
+    )
+
+
+def collect_merged_pr_history(cfg, repo_slug, allow_network=True, warnings=None):
+    """Return `{"issues": [<merged PR records>], "syncedAt", "mode", "count"}` or None; same rules as
+    `collect_closed_history` (the list key is `issues` for both kinds)."""
+    return _sync_history(
+        cfg, repo_slug, "merged-prs", _fetch_merged_prs, "Merged-PR history",
+        "velocity counts recent PRs only", drop_numbers=(),
+        allow_network=allow_network, warnings=warnings,
+    )
+
+
+def _sync_history(cfg, repo_slug, kind, fetch, label, fallback_note, drop_numbers, allow_network, warnings):
     warnings = warnings if warnings is not None else []
     if not repo_slug or "/" not in repo_slug:
         return None
-    path = cache_path(cfg, repo_slug)
+    path = cache_path(cfg, repo_slug, kind)
     cache = _load_cache(path, repo_slug)
     now = _utc_now()
     mode = "cache"
@@ -153,22 +224,22 @@ def collect_closed_history(cfg, repo_slug, open_numbers, allow_network=True, war
         need_full = cache is None or full_at is None or synced_at is None or (now - full_at) > datetime.timedelta(days=FULL_RESYNC_DAYS)
         try:
             if need_full:
-                fetched = _fetch_closed(cfg, repo_slug)
+                fetched = fetch(cfg, repo_slug)
                 issues = {str(i["number"]): i for i in fetched}
                 cache = {"version": CACHE_VERSION, "repo": repo_slug, "fullSyncAt": _iso(now), "issues": issues}
                 mode = "full"
             else:
-                fetched = _fetch_closed(cfg, repo_slug, since=_iso(synced_at - SINCE_OVERLAP))
+                fetched = fetch(cfg, repo_slug, since=_iso(synced_at - SINCE_OVERLAP))
                 for i in fetched:
                     cache["issues"][str(i["number"])] = i
                 mode = "incremental"
             cache["syncedAt"] = _iso(now)
         except RuntimeError as err:
             if cache is None:
-                warnings.append(f"Closed-issue history unavailable ({str(err)[:160]}); Epics and velocity show recent issues only.")
+                warnings.append(f"{label} unavailable ({str(err)[:160]}); {fallback_note}.")
                 return None
             warnings.append(
-                f"Closed-issue history sync failed ({str(err)[:160]}); using the cached copy from {cache.get('syncedAt')}."
+                f"{label} sync failed ({str(err)[:160]}); using the cached copy from {cache.get('syncedAt')}."
             )
             mode = "stale"
 
@@ -176,7 +247,7 @@ def collect_closed_history(cfg, repo_slug, open_numbers, allow_network=True, war
         return None
 
     removed = False
-    for num in open_numbers or ():
+    for num in drop_numbers or ():
         if cache["issues"].pop(str(num), None) is not None:
             removed = True
 
@@ -185,7 +256,7 @@ def collect_closed_history(cfg, repo_slug, open_numbers, allow_network=True, war
             os.makedirs(os.path.dirname(path), exist_ok=True)
             write_atomic(path, json.dumps(cache, separators=(",", ":"), sort_keys=True))
         except OSError as err:
-            warnings.append(f"Closed-issue history cache not saved ({err}).")
+            warnings.append(f"{label} cache not saved ({err}).")
 
     issues = sorted(cache["issues"].values(), key=lambda i: i["number"], reverse=True)
     return {"issues": issues, "syncedAt": cache.get("syncedAt"), "mode": mode, "count": len(issues)}
