@@ -22,7 +22,7 @@ for _p in (ROOT, DASHBOARD_PLUGIN_ROOT):
 
 from lib.config import Config  # noqa: E402
 from dashboard_lib.dashboard import start_dashboard_server  # noqa: E402
-from dashboard_lib.dashboard_data import parse_markdown_checkboxes  # noqa: E402
+from dashboard_lib.dashboard_data import build_epics, parse_markdown_checkboxes  # noqa: E402
 from dashboard_lib.dashboard_ui import DASHBOARD_JS  # noqa: E402
 
 
@@ -1143,6 +1143,36 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("off_board_open_issue", drift_cats)
         self.assertIn("spec_hygiene", drift_cats)
 
+    def test_build_epics_orders_groups_and_counts_unloaded_children(self):
+        def task(num, state="OPEN", sub=(0, 0), subs=(), bucket="todo", updated="2026-12-01", **kw):
+            return {
+                "number": num, "title": f"T{num}", "state": state, "url": "", "bucket": bucket,
+                "updatedAt": updated, "closedAt": "2026-12-02" if state == "CLOSED" else None,
+                "subIssues": {"total": sub[1], "completed": sub[0]},
+                "subIssuesList": [{"number": n, "title": f"T{n}", "state": st} for n, st in subs],
+                **kw,
+            }
+
+        tasks = [
+            # Idle open epic, newer; one child closed and not fetched, 18 children beyond the 20-node page.
+            task(1, sub=(1, 20), subs=[(90, "CLOSED"), (11, "OPEN")], updated="2026-12-05"),
+            task(11, bucket="todo"),
+            # Open epic with a child in progress, older: still listed first.
+            task(2, sub=(0, 1), subs=[(21, "OPEN")], updated="2026-11-01"),
+            task(21, bucket="in_progress"),
+            task(3, state="CLOSED", sub=(2, 2), subs=[(31, "CLOSED"), (32, "CLOSED")], bucket="completed"),
+            task(4, sub=(0, 1), subs=[(41, "OPEN")], isWayfinder=True),
+            task(5),
+        ]
+        epics = build_epics(tasks)
+        self.assertEqual([e["number"] for e in epics], [2, 1, 3])
+        e1 = next(e for e in epics if e["number"] == 1)
+        self.assertEqual((e1["done"], e1["inProgress"], e1["todo"], e1["pct"]), (1, 0, 19, 5))
+        self.assertEqual(e1["hiddenChildren"], 18)
+        self.assertEqual([(c["number"], c["bucket"], c["fetched"]) for c in e1["children"]], [(11, "todo", True), (90, "completed", False)])
+        self.assertEqual(epics[0]["inProgress"], 1)
+        self.assertFalse(epics[2]["open"])
+
     def test_hierarchy_blocking_frontier_triage_projects_v2_and_scratch_tickets(self):
         # Add .out-of-scope rejection record and .scratch local tickets.
         self._write_text(".out-of-scope/graphql-proxy.md", "# GraphQL Caching Proxy\n\nRejected in #33.\n")
@@ -1268,6 +1298,16 @@ class DashboardTest(unittest.TestCase):
         self.assertFalse(t202["isFrontier"])
         self.assertEqual(t202["openBlockers"][0]["number"], 201)
         self.assertEqual(snap["charts"]["burndown"]["totalScope"], 2)
+
+        # Epics roll-up: only issues with sub-issues, counts from subIssuesSummary, children enriched from tasks.
+        self.assertEqual([e["number"] for e in snap["epics"]], [200])
+        epic = snap["epics"][0]
+        self.assertTrue(epic["open"])
+        self.assertEqual((epic["done"], epic["total"], epic["pct"]), (0, 2, 0))
+        self.assertEqual([c["number"] for c in epic["children"]], [201, 202])
+        self.assertTrue(all(c["fetched"] for c in epic["children"]))
+        self.assertEqual(epic["blocked"], 1)
+        self.assertEqual(epic["hiddenChildren"], 0)
 
         # Triage intake queue + reporter replied detection + .out-of-scope + .scratch tickets.
         self.assertEqual(len(snap["triage"]["needsInfoReplied"]), 1)

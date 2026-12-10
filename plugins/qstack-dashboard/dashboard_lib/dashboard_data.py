@@ -408,6 +408,77 @@ def _compute_sprint_window(sprint_cfg, current_sprint_name, today):
     return today - datetime.timedelta(days=13), today, False
 
 
+_EPIC_CHILD_ORDER = {"in_progress": 0, "todo": 1, "completed": 2}
+
+
+def build_epics(tasks):
+    """Roll every issue that has sub-issues up into an epic entry, independent of sprint and board filters.
+
+    `done` and `total` come from GitHub's `subIssuesSummary` (authoritative even when the child list is
+    truncated); `inProgress` and the per-child status come from the child's own task when it was fetched.
+    """
+    by_num = {t["number"]: t for t in tasks if t.get("number")}
+    epics = []
+    for t in tasks:
+        sub = t.get("subIssues") or {}
+        total = int(sub.get("total") or 0)
+        if total <= 0 or t.get("isWayfinder"):
+            continue
+        done = min(int(sub.get("completed") or 0), total)
+        children = []
+        for s in t.get("subIssuesList") or []:
+            child = by_num.get(s.get("number"))
+            closed = str(s.get("state") or "").upper() == "CLOSED"
+            if child is not None:
+                bucket = child.get("bucket") or ("completed" if closed else "todo")
+            else:
+                bucket = "completed" if closed else "todo"
+            children.append({
+                "number": s.get("number"),
+                "title": (child or {}).get("title") or s.get("title") or "",
+                "state": s.get("state"),
+                "url": (child or {}).get("url") or "",
+                "bucket": bucket,
+                "boardStatus": (child or {}).get("boardStatus"),
+                "assignees": (child or {}).get("assignees") or [],
+                "isBlocked": bool((child or {}).get("isBlocked")),
+                "fetched": child is not None,
+            })
+        children.sort(key=lambda c: (_EPIC_CHILD_ORDER.get(c["bucket"], 1), c["number"] or 0))
+        in_progress = sum(1 for c in children if c["bucket"] == "in_progress")
+        blocked = sum(1 for c in children if c["isBlocked"] and c["bucket"] != "completed")
+        is_open = str(t.get("state") or "").upper() != "CLOSED"
+        epics.append({
+            "number": t["number"],
+            "title": t.get("title") or "",
+            "url": t.get("url") or "",
+            "state": t.get("state"),
+            "open": is_open,
+            "boardStatus": t.get("boardStatus"),
+            "assignees": t.get("assignees") or [],
+            "labels": t.get("labels") or [],
+            "updatedAt": t.get("updatedAt"),
+            "closedAt": t.get("closedAt"),
+            "reqDoc": t.get("reqDoc"),
+            "total": total,
+            "done": done,
+            "inProgress": in_progress,
+            "blocked": blocked,
+            "todo": max(total - done - in_progress, 0),
+            "pct": _safe_pct(done, total),
+            "children": children,
+            "hiddenChildren": max(total - len(children), 0),
+        })
+    # Open epics with work in progress first, then other open epics, then closed ones; newest first in each group.
+    def newest(items, field):
+        return sorted(items, key=lambda e: e[field] or "", reverse=True)
+
+    open_active = [e for e in epics if e["open"] and e["inProgress"]]
+    open_idle = [e for e in epics if e["open"] and not e["inProgress"]]
+    closed = [e for e in epics if not e["open"]]
+    return newest(open_active, "updatedAt") + newest(open_idle, "updatedAt") + newest(closed, "closedAt")
+
+
 def _dedupe_parent_tasks(task_list):
     """Avoid double-counting container parent issues when their child sub-issues are also present in `task_list`."""
     present_nums = {t["number"] for t in task_list if t.get("number")}
@@ -1230,6 +1301,7 @@ def collect_project_snapshot(
             "areas": sorted({r.get("area") or "general" for r in req_list if r.get("status") != "archived"}),
         },
         "tasks": tasks,
+        "epics": build_epics(tasks),
         "prs": prs,
         "specs": specs_data,
         "roadmap": roadmap_data,
