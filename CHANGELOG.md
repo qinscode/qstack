@@ -2,6 +2,10 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.16.0` (2026-12-10)** — Dashboard keeps a cached history of every closed issue, so the Epics view and the velocity chart cover the whole repository instead of the last 50 closed issues:
+  - **Closed-issue history cache:** the first run loads every closed issue with a few fields (one GraphQL call per 100 issues) into the gitignored `<workDir>/dashboard-cache/`; later runs fetch only what changed since the last sync, and a full resync runs weekly. `--offline` reads the cache.
+  - **Epics and velocity:** closed epics of any age appear in the Epics view, and the velocity chart counts every issue closed or created in its 8 weeks.
+  - **Warning:** the "closed issues truncated" warning is gone, since `dashboard.closedIssueLimit` now only limits which closed issues get full detail. A failed history sync keeps the cached copy and says so.
 - **`v0.15.1` (2026-12-10)** — Dashboard links that name a board view or filter (`#board?view=epics`, `#board?f=completed`) or a Requirements sub-tab now open on it instead of the default view.
 - **`v0.15.0` (2026-12-10)** — Dashboard Epics overview: see every parent issue's progress in one place:
   - **Epics view on the Board tab (`#board?view=epics`):** one card per issue that has sub-issues, with a done / in-progress bar, `done/total`, blocked count and an expandable sub-issue list. It ignores the sprint and board filters, so an epic outside the current sprint or off the project board still shows.

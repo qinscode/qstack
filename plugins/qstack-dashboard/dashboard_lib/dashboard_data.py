@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 
+from lib.board import resolve_repo_slug
 from lib.common import read_json, run_cmd, utc_now_iso, write_atomic
 from lib.events import _read_events, compute_stats, parse_iso_utc, resolve_event_log_path
 from lib.project import (  # noqa: F401 (re-exported for dashboard.py & tests/test_dashboard.py)
@@ -68,6 +69,10 @@ from lib.project import (  # noqa: F401 (re-exported for dashboard.py & tests/te
     resolve_pm_setting,
     toggle_markdown_checkbox_in_text,
 )
+
+from dashboard_lib.closed_history import collect_closed_history
+
+CLOSED_TRUNCATION_WARNING_PREFIX = "GitHub closed issues truncated:"
 
 
 def resolve_local_todos_path(cfg):
@@ -411,15 +416,43 @@ def _compute_sprint_window(sprint_cfg, current_sprint_name, today):
 _EPIC_CHILD_ORDER = {"in_progress": 0, "todo": 1, "completed": 2}
 
 
-def build_epics(tasks):
+def _history_as_task(h):
+    """Present a closed-history record with the task fields `build_epics` reads."""
+    return {
+        "number": h["number"],
+        "title": h.get("title") or "",
+        "url": h.get("url") or "",
+        "state": "CLOSED",
+        "bucket": "completed",
+        "boardStatus": None,
+        "assignees": [],
+        "labels": [],
+        "updatedAt": h.get("updatedAt"),
+        "closedAt": h.get("closedAt"),
+        "reqDoc": None,
+        "subIssues": h.get("subIssues") or {},
+        "subIssuesList": h.get("subIssuesList") or [],
+        "isHistoryOnly": True,
+    }
+
+
+def build_epics(tasks, history=None):
     """Roll every issue that has sub-issues up into an epic entry, independent of sprint and board filters.
 
     `done` and `total` come from GitHub's `subIssuesSummary` (authoritative even when the child list is
     truncated); `inProgress` and the per-child status come from the child's own task when it was fetched.
+    `history` (closed-issue history records) adds the closed epics and closed children that are older
+    than the fully fetched closed issues.
     """
     by_num = {t["number"]: t for t in tasks if t.get("number")}
+    candidates = list(tasks)
+    for h in history or []:
+        if h.get("number") and h["number"] not in by_num:
+            ht = _history_as_task(h)
+            by_num[h["number"]] = ht
+            candidates.append(ht)
     epics = []
-    for t in tasks:
+    for t in candidates:
         sub = t.get("subIssues") or {}
         total = int(sub.get("total") or 0)
         if total <= 0 or t.get("isWayfinder"):
@@ -429,6 +462,8 @@ def build_epics(tasks):
         for s in t.get("subIssuesList") or []:
             child = by_num.get(s.get("number"))
             closed = str(s.get("state") or "").upper() == "CLOSED"
+            if child is not None and child.get("isHistoryOnly") and not closed:
+                child = None
             if child is not None:
                 bucket = child.get("bucket") or ("completed" if closed else "todo")
             else:
@@ -442,7 +477,7 @@ def build_epics(tasks):
                 "boardStatus": (child or {}).get("boardStatus"),
                 "assignees": (child or {}).get("assignees") or [],
                 "isBlocked": bool((child or {}).get("isBlocked")),
-                "fetched": child is not None,
+                "fetched": child is not None and not child.get("isHistoryOnly"),
             })
         children.sort(key=lambda c: (_EPIC_CHILD_ORDER.get(c["bucket"], 1), c["number"] or 0))
         in_progress = sum(1 for c in children if c["bucket"] == "in_progress")
@@ -742,7 +777,7 @@ def _build_gantt(tasks, specs_data, roadmap_data, win_start, win_end, today):
     }
 
 
-def _build_velocity_and_heatmap(cfg, tasks, prs, today):
+def _build_velocity_and_heatmap(cfg, tasks, prs, today, history=None):
     """Build 8-week velocity series and 12-week commit+event activity heatmap."""
     cur_monday = today - datetime.timedelta(days=today.weekday())
     heat_start = cur_monday - datetime.timedelta(weeks=11)
@@ -799,6 +834,18 @@ def _build_velocity_and_heatmap(cfg, tasks, prs, today):
                 wm = week_monday(dd)
                 if wm in vel_index:
                     vel_index[wm]["completed"] += 1
+
+    # Closed issues older than the fully fetched ones count too (closed-issue history).
+    task_nums = {t["number"] for t in tasks if t.get("number")}
+    for h in history or []:
+        if h.get("number") in task_nums:
+            continue
+        cd = _parse_iso_date(h.get("createdAt"))
+        if cd and week_monday(cd) in vel_index:
+            vel_index[week_monday(cd)]["created"] += 1
+        dd = _parse_iso_date(h.get("closedAt"))
+        if dd and week_monday(dd) in vel_index:
+            vel_index[week_monday(dd)]["completed"] += 1
 
     for p in prs:
         if p["state"] == "MERGED":
@@ -864,7 +911,7 @@ def _build_velocity_and_heatmap(cfg, tasks, prs, today):
     return vel_weeks, heatmap
 
 
-def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg, current_sprint, seen_statuses, status_counts):
+def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg, current_sprint, seen_statuses, status_counts, history=None):
     """Assemble the complete visual PM chart payload."""
     today = datetime.date.today()
     win_start, win_end, is_sprint = _compute_sprint_window(sprint_cfg, current_sprint, today)
@@ -884,7 +931,7 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
 
     burndown = _build_burndown(tasks, current_sprint, win_start, win_end, today)
     gantt = _build_gantt(tasks, specs_data, roadmap_data, win_start, win_end, today)
-    velocity, heatmap = _build_velocity_and_heatmap(cfg, tasks, prs, today)
+    velocity, heatmap = _build_velocity_and_heatmap(cfg, tasks, prs, today, history=history)
 
     t_total = len(tasks)
     status_donut = []
@@ -1016,6 +1063,29 @@ def _build_charts_payload(cfg, tasks, prs, specs_data, roadmap_data, sprint_cfg,
     }
 
 
+def _collect_history_for_snapshot(cfg, state, offline=False, reuse_cached=False):
+    """Sync (or read) the closed-issue history and drop the closed-truncation warning it makes obsolete.
+
+    No network call when offline, when GitHub was unavailable, or when the snapshot reuses cached GitHub
+    data (live-server edits): those read the local cache only.
+    """
+    gh_data = state.get("ghData") or {}
+    allow_network = (not offline) and (not reuse_cached) and bool(gh_data.get("available"))
+    repo_slug = (cfg.data.get("repo") or {}).get("slug")
+    if not repo_slug and allow_network:
+        try:
+            repo_slug = resolve_repo_slug(cfg)
+        except (RuntimeError, ValueError):
+            return None
+    if not repo_slug:
+        return None
+    open_numbers = [t["number"] for t in state.get("tasks") or [] if str(t.get("state") or "").upper() != "CLOSED"]
+    history_data = collect_closed_history(cfg, repo_slug, open_numbers, allow_network=allow_network, warnings=state["warnings"])
+    if history_data:
+        state["warnings"][:] = [w for w in state["warnings"] if not str(w).startswith(CLOSED_TRUNCATION_WARNING_PREFIX)]
+    return history_data
+
+
 def collect_project_snapshot(
     cfg,
     offline=False,
@@ -1039,6 +1109,9 @@ def collect_project_snapshot(
     )
     todos_data = collect_local_todos(cfg)
     metrics_data = collect_metrics(cfg, days=stats_days)
+
+    history_data = _collect_history_for_snapshot(cfg, state, offline=offline, reuse_cached=cached_gh_data is not None)
+    history = (history_data or {}).get("issues") or []
 
     tasks = state["tasks"]
     prs = state["prs"]
@@ -1156,6 +1229,7 @@ def collect_project_snapshot(
         current_sprint,
         seen_statuses,
         status_counts,
+        history=history,
     )
 
     return {
@@ -1301,7 +1375,12 @@ def collect_project_snapshot(
             "areas": sorted({r.get("area") or "general" for r in req_list if r.get("status") != "archived"}),
         },
         "tasks": tasks,
-        "epics": build_epics(tasks),
+        "epics": build_epics(tasks, history),
+        "closedHistory": {
+            "count": (history_data or {}).get("count", 0),
+            "syncedAt": (history_data or {}).get("syncedAt"),
+            "mode": (history_data or {}).get("mode"),
+        } if history_data else None,
         "prs": prs,
         "specs": specs_data,
         "roadmap": roadmap_data,
