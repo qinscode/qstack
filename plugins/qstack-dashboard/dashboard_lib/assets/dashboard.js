@@ -383,6 +383,15 @@
       hideWayfinder: "Hide Wayfinder",
       allMilestones: "All milestones",
       viewHierarchy: "Hierarchy",
+      viewEpics: "Epics",
+      epicsTitle: "Epics",
+      epicsOpenView: "All epics",
+      epicsEmpty: "No issue has sub-issues yet.",
+      epicsShowClosed: "Show closed ({n})",
+      epicsCounts: "{d} done · {p} in progress · {t} to do",
+      epicsBlocked: "{n} blocked",
+      epicsHiddenChildren: "+{n} more not loaded",
+      epicsSubIssues: "Sub-issues ({n})",
       reqSubTriageDrift: "Triage & Drift ({n})",
       reqSubDocs: "Wayfinder, Designs & ADRs ({n})",
       triageTitle: "Triage Intake Queue ({n} need attention)",
@@ -820,6 +829,15 @@
       hideWayfinder: "隐藏 Wayfinder",
       allMilestones: "全部里程碑",
       viewHierarchy: "层级",
+      viewEpics: "Epics",
+      epicsTitle: "Epics",
+      epicsOpenView: "全部 Epics",
+      epicsEmpty: "还没有带子任务的 issue。",
+      epicsShowClosed: "显示已关闭 ({n})",
+      epicsCounts: "完成 {d} · 进行中 {p} · 待办 {t}",
+      epicsBlocked: "阻塞 {n}",
+      epicsHiddenChildren: "另有 {n} 个未加载",
+      epicsSubIssues: "子任务 ({n})",
       reqSubTriageDrift: "分诊与漂移 ({n})",
       reqSubDocs: "探索、设计与 ADR ({n})",
       triageTitle: "Triage 分诊收件箱（{n} 项待处理）",
@@ -944,6 +962,8 @@
     hideWayfinder: false,
     sortBy: "number",
     boardView: "kanban",
+    epicsShowClosed: false,
+    epicsExpanded: new Set(),
     specTab: "items",
     specFilter: "unfinished",
     specSourceFilter: "all",
@@ -1793,7 +1813,7 @@
           if (params.get("sprint")) state.sprintFilter = params.get("sprint");
           if (params.get("label")) state.labelFilter = params.get("label");
           if (params.get("ms")) state.milestoneFilter = params.get("ms");
-          if (params.get("view") && ["kanban", "table", "hierarchy"].includes(params.get("view"))) state.boardView = params.get("view");
+          if (params.get("view") && ["kanban", "table", "hierarchy", "epics"].includes(params.get("view"))) state.boardView = params.get("view");
         }
         selectTab(state.activeTab, false);
       }
@@ -3762,6 +3782,31 @@
 
     host.appendChild(el("section", { className: "two-col-container" }, el("div", { className: "two-col" }, burndownCard, ringCard)));
 
+    const openEpics = (snapshot.epics || []).filter((e) => e.open);
+    if (openEpics.length) {
+      host.appendChild(
+        el(
+          "section",
+          { className: "two-col-container" },
+          el(
+            "div",
+            { className: "card" },
+            el(
+              "div",
+              { className: "card-header" },
+              el("div", { className: "card-title-group" }, el("h2", { className: "card-title" }, tr("epicsTitle"))),
+              el("button", { type: "button", className: "btn btn-sm", onClick: () => { state.boardView = "epics"; selectTab("board", false); renderBoard(); } }, tr("epicsOpenView"))
+            ),
+            el(
+              "div",
+              { className: "epic-overview-list" },
+              openEpics.slice(0, 6).map((e) => el("div", { className: "epic-overview-row" }, buildEpicHead(e), epicBar(e)))
+            )
+          )
+        )
+      );
+    }
+
     const funnelCard = el(
       "div",
       { className: "card" },
@@ -3979,6 +4024,146 @@
   }
 
   /* ---- Tab 3: Board & Issues ---- */
+  function buildBoardViewSwitch() {
+    const views = [
+      ["kanban", tr("viewKanban")],
+      ["table", tr("viewList")],
+      ["hierarchy", tr("viewHierarchy")],
+      ["epics", tr("viewEpics")],
+    ];
+    return el(
+      "div",
+      { className: "seg-group", role: "group", "aria-label": tr("viewKanban") },
+      views.map(([val, text]) =>
+        el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === val ? "true" : "false", onClick: () => { state.boardView = val; syncHashFromState(); renderBoard(); } }, text)
+      )
+    );
+  }
+
+  function findTask(number) {
+    return (snapshot.tasks || []).find((t) => t.number === number) || null;
+  }
+
+  function epicBar(epic) {
+    const total = epic.total || 0;
+    const doneW = total ? (epic.done / total) * 100 : 0;
+    const progW = total ? (epic.inProgress / total) * 100 : 0;
+    return el(
+      "div",
+      { className: "bar-track bar-track-md", role: "progressbar", "aria-valuenow": epic.pct || 0, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": `#${epic.number} ${epic.title}` },
+      doneW > 0 ? el("div", { className: "bar-seg bar-fill-ok", style: { inlineSize: `${doneW}%` } }) : null,
+      progW > 0 ? el("div", { className: "bar-seg bar-fill-warn", style: { inlineSize: `${progW}%` } }) : null
+    );
+  }
+
+  function openEpic(epic) {
+    const task = findTask(epic.number);
+    if (task) openTaskDetail(task);
+    else if (safeHref(epic.url)) window.open(safeHref(epic.url), "_blank", "noopener");
+  }
+
+  function buildEpicHead(epic) {
+    return el(
+      "div",
+      { className: "epic-head" },
+      statusIcon(epic.open ? (epic.inProgress ? "in_progress" : "todo") : "completed"),
+      el("span", { className: "issue-id" }, `#${epic.number}`),
+      el("button", { type: "button", className: "epic-title", onClick: () => openEpic(epic) }, epic.title),
+      epic.blocked ? el("span", { className: "pill pill-danger" }, tr("epicsBlocked", { n: epic.blocked })) : null,
+      epic.assignees && epic.assignees[0] ? el("span", { className: "avatar", title: `@${epic.assignees[0]}` }, epic.assignees[0].slice(0, 1)) : null,
+      el("span", { className: "mono num epic-ratio" }, `${epic.done}/${epic.total}`),
+      el("span", { className: "mono num epic-pct" }, formatPct(epic.pct))
+    );
+  }
+
+  function buildEpicChildRow(child) {
+    const task = child.fetched ? findTask(child.number) : null;
+    const href = safeHref(child.url);
+    return el(
+      "button",
+      {
+        type: "button",
+        className: "issue-row issue-child-row",
+        onClick: () => {
+          if (task) openTaskDetail(task);
+          else if (href) window.open(href, "_blank", "noopener");
+        },
+      },
+      statusIcon(child.bucket),
+      el("span", { className: "issue-id" }, `#${child.number}`),
+      el("span", { className: "issue-title" }, child.title),
+      child.isBlocked && child.bucket !== "completed" ? el("span", { className: "pill pill-danger" }, tr("wfBlockedTag")) : null,
+      child.boardStatus ? pillForStatus(child.boardStatus, child.bucket === "completed") : null,
+      child.assignees && child.assignees[0] ? el("span", { className: "avatar", title: `@${child.assignees[0]}` }, child.assignees[0].slice(0, 1)) : null
+    );
+  }
+
+  function buildEpicCard(epic) {
+    const expanded = state.epicsExpanded.has(epic.number);
+    const details = el(
+      "details",
+      { className: "q-disclosure epic-children", open: expanded },
+      el("summary", null, tr("epicsSubIssues", { n: epic.total })),
+      el(
+        "div",
+        { className: "issue-list" },
+        (epic.children || []).map((c) => buildEpicChildRow(c)),
+        epic.hiddenChildren > 0 ? el("div", { className: "card-sub epic-hidden" }, tr("epicsHiddenChildren", { n: epic.hiddenChildren })) : null
+      )
+    );
+    details.addEventListener("toggle", () => {
+      if (details.open) state.epicsExpanded.add(epic.number);
+      else state.epicsExpanded.delete(epic.number);
+    });
+    return el(
+      "div",
+      { className: "card epic-card" },
+      buildEpicHead(epic),
+      epicBar(epic),
+      el(
+        "div",
+        { className: "card-sub mono num" },
+        tr("epicsCounts", { d: epic.done, p: epic.inProgress, t: epic.todo })
+      ),
+      details
+    );
+  }
+
+  function renderEpicsView(host) {
+    const epics = snapshot.epics || [];
+    const closedCount = epics.filter((e) => !e.open).length;
+    const q = (state.search || "").trim().toLowerCase();
+    const shown = epics.filter((e) => (state.epicsShowClosed || e.open) && (!q || `#${e.number} ${e.title}`.toLowerCase().includes(q)));
+    host.appendChild(
+      el(
+        "div",
+        { className: "filter-bar" },
+        el(
+          "div",
+          { className: "filter-group" },
+          closedCount > 0
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-sm",
+                  "aria-pressed": state.epicsShowClosed ? "true" : "false",
+                  onClick: () => { state.epicsShowClosed = !state.epicsShowClosed; renderBoard(); },
+                },
+                tr("epicsShowClosed", { n: closedCount })
+              )
+            : null
+        ),
+        el("div", { className: "filter-group" }, buildBoardViewSwitch())
+      )
+    );
+    if (!shown.length) {
+      host.appendChild(el("div", { className: "empty-state" }, tr("epicsEmpty")));
+      return;
+    }
+    host.appendChild(el("div", { className: "epic-list" }, shown.map((e) => buildEpicCard(e))));
+  }
+
   function renderBoard() {
     const host = document.getElementById("panel-board-inner");
     if (!host) return;
@@ -3995,6 +4180,11 @@
     const assigneeOpts = [{ value: "all", label: tr("allAssignees") }].concat((filters.assignees || []).map((a) => ({ value: a, label: `@${a}` })));
     const labelOpts = [{ value: "all", label: tr("allLabels") }].concat((filters.labels || []).map((lb) => ({ value: lb, label: lb })));
     const milestoneOpts = [{ value: "all", label: tr("allMilestones") }].concat((filters.milestones || []).map((ms) => ({ value: ms, label: ms })));
+
+    if (state.boardView === "epics") {
+      renderEpicsView(host);
+      return;
+    }
 
     const filtered = getFilteredTasks();
     const doneCnt = filtered.filter((x) => x.completed).length;
@@ -4043,13 +4233,7 @@
           { className: "filter-group" },
           canWriteGithubNow() ? el("button", { type: "button", className: "btn btn-sm btn-primary", onClick: () => openCreateIssueDrawer({}) }, tr("createIssueBtn")) : null,
           mkSelect(tr("sortNum"), state.sortBy, [{ value: "number", label: tr("sortNum") }, { value: "progress", label: tr("sortProg") }, { value: "updated", label: tr("sortUpd") }], (v) => { state.sortBy = v; }),
-          el(
-            "div",
-            { className: "seg-group", role: "group", "aria-label": tr("viewKanban") },
-            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === "kanban" ? "true" : "false", onClick: () => { state.boardView = "kanban"; syncHashFromState(); renderBoard(); } }, tr("viewKanban")),
-            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === "table" ? "true" : "false", onClick: () => { state.boardView = "table"; syncHashFromState(); renderBoard(); } }, tr("viewList")),
-            el("button", { type: "button", className: "seg-btn", "aria-pressed": state.boardView === "hierarchy" ? "true" : "false", onClick: () => { state.boardView = "hierarchy"; syncHashFromState(); renderBoard(); } }, tr("viewHierarchy"))
-          )
+          buildBoardViewSwitch()
         )
       )
     );
