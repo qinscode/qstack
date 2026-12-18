@@ -1,14 +1,22 @@
 """Worktree inspection, leftover detection, guarded sweep, and post-merge cleanup."""
 
 import argparse
+import contextlib
+import datetime
 import fnmatch
 import json
 import os
+import subprocess
 import sys
 
-from lib.common import git, run_cmd
+from lib import PLUGIN_ROOT
+from lib.common import file_lock, gh_json, git, run_cmd
 from lib.config import load_trusted_team_config
-from lib.events import emit_event
+from lib.events import emit_event, parse_iso_utc
+
+# A merged worktree that merge-watch did not remove may still serve a follow-up in a live session,
+# so the unattended sweep leaves it alone for this long after the merge.
+MERGED_SWEEP_GRACE = datetime.timedelta(hours=24)
 
 
 def parse_worktree_list_porcelain(output):
@@ -20,12 +28,14 @@ def parse_worktree_list_porcelain(output):
         if line == "":
             current = None
         elif line.startswith("worktree "):
-            current = {"path": line[len("worktree "):], "branch": None, "head": None, "bare": False}
+            current = {"path": line[len("worktree "):], "branch": None, "head": None, "bare": False, "locked": False}
             entries.append(current)
         elif line.startswith("HEAD ") and current is not None:
             current["head"] = line[len("HEAD "):]
         elif line == "bare" and current is not None:
             current["bare"] = True
+        elif (line == "locked" or line.startswith("locked ")) and current is not None:
+            current["locked"] = True
         elif line.startswith("branch ") and current is not None:
             ref = line[len("branch "):]
             current["branch"] = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
@@ -177,7 +187,11 @@ def _active_autopilot_worktrees(cfg):
         return {}, f"could not inspect autopilot runs ({err})"
 
 
-def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
+def _managed_prefix(main_checkout, wt_cfg):
+    return os.path.realpath(os.path.join(main_checkout, wt_cfg.get("dir") or ".worktree")) + os.sep
+
+
+def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
     """Scan all linked worktrees and classify each as REMOVABLE, KEEP, DESKTOP-APP, or MISSING."""
     if not cfg.main_checkout:
         raise RuntimeError("not inside a git checkout")
@@ -210,6 +224,8 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
     for raw in parse_worktree_list_porcelain(wt_out.stdout):
         wt_path = raw["path"]
         if os.path.realpath(wt_path) == real_main:
+            continue
+        if managed_only and not os.path.realpath(wt_path).startswith(_managed_prefix(main_checkout, wt_cfg)):
             continue
         branch = raw.get("branch")
         label = branch or "(detached)"
@@ -285,6 +301,8 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
             reasons.append(f"{ahead} commit(s) ahead of origin/{default_branch}")
         if leftovers:
             reasons.append(f"{len(leftovers)} non-regenerable leftover(s)")
+        if raw.get("locked"):
+            reasons.append("locked (git worktree lock)")
         if real_wt in active_autopilot_wts:
             reasons.append(f"bound to active autopilot run '{active_autopilot_wts[real_wt]}'")
         elif autopilot_state_err:
@@ -303,6 +321,107 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None):
             "reasons": reasons,
         })
     return entries
+
+
+def _process_cwds():
+    """Real cwd of every visible process, or None when they cannot be listed."""
+    if os.path.isdir("/proc/self"):
+        cwds = set()
+        for pid in os.listdir("/proc"):
+            if pid.isdigit():
+                try:
+                    cwds.add(os.path.realpath(os.readlink(f"/proc/{pid}/cwd")))
+                except OSError:
+                    continue
+        return cwds or None
+    # lsof exits 1 when it cannot read some processes; our own cwd is always in a usable listing.
+    out = run_cmd(["lsof", "-a", "-d", "cwd", "-Fn"])
+    return {os.path.realpath(ln[1:]) for ln in out.stdout.splitlines() if ln.startswith("n/")} or None
+
+
+def _unattended_keep_reason(entry, repo_slug, cwds, now):
+    """Why the unattended sweep must keep a REMOVABLE worktree, or None. Fails closed.
+
+    REMOVABLE alone is not enough without a person reading the list: a worktree created a minute ago
+    with no commit yet is also "merged, clean, not ahead". Only a merged PR for this exact HEAD counts.
+    """
+    wt, branch = entry["path"], entry.get("branch")
+    if not branch:
+        return "detached HEAD: no branch to match to a merged PR"
+    if cwds is None:
+        return "could not list running processes"
+    real_wt = os.path.realpath(wt)
+    if any(c == real_wt or c.startswith(real_wt + os.sep) for c in cwds):
+        return "a running process is using it"
+    head = git("rev-parse", "--verify", "HEAD", cwd=wt)
+    try:
+        prs = gh_json([
+            "pr", "list", *(["--repo", repo_slug] if repo_slug else []), "--head", branch, "--state", "merged",
+            "--json", "number,headRefOid,mergedAt",
+        ])
+    except OSError:
+        prs = None
+    if not isinstance(prs, list):
+        return "could not list merged PRs (gh failed)"
+    merged = [parse_iso_utc(p.get("mergedAt")) for p in prs if head and p.get("headRefOid") == head]
+    if not merged:
+        return "no merged PR has this exact HEAD"
+    if None in merged or now - max(merged) < MERGED_SWEEP_GRACE:
+        return "its PR merged less than 24 hours ago"
+    return None
+
+
+def keep_unless_pr_merged(entries, repo_slug):
+    """Turn every REMOVABLE entry the unattended sweep may not touch into KEEP, with the reason."""
+    if not any(e["status"] == "REMOVABLE" for e in entries):
+        return entries
+    cwds = _process_cwds()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for entry in entries:
+        if entry["status"] == "REMOVABLE":
+            reason = _unattended_keep_reason(entry, repo_slug, cwds, now)
+            if reason:
+                entry["status"] = "KEEP"
+                entry["reasons"].append(reason)
+    return entries
+
+
+def _sweep_state_path(main_checkout, suffix):
+    """Sweep lock and log live in the shared git directory: never tracked, one per repository."""
+    common = git("rev-parse", "--git-common-dir", cwd=main_checkout)
+    return os.path.join(main_checkout, common, f"qstack-worktree-sweep.{suffix}") if common else None
+
+
+def start_background_cleanup(cfg):
+    """Finish cleanups merge-watch never reached (held, hand-merged or interrupted PRs).
+
+    Detached, because deleting dependencies takes minutes: longer than a SessionStart hook may run, and
+    a closed terminal or Ctrl+C must not stop it halfway. Never raises into the caller.
+    """
+    main_checkout = cfg.main_checkout
+    if not main_checkout or not cfg.data["autonomy"].get("cleanupWorktreeOnMerge"):
+        return
+    try:
+        wt_cfg = load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
+        prefix = _managed_prefix(main_checkout, wt_cfg)
+        listed = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
+        if not any(os.path.realpath(w["path"]).startswith(prefix) for w in parse_worktree_list_porcelain(listed.stdout)):
+            return
+        log_path = _sweep_state_path(main_checkout, "log")
+        if not log_path:
+            return
+        # Append: a second start must not truncate the log of a sweep that is still running.
+        if os.path.isfile(log_path) and os.path.getsize(log_path) > 1_000_000:
+            os.unlink(log_path)
+        with open(log_path, "a", encoding="utf-8") as log:
+            subprocess.Popen(
+                [sys.executable, "-I", os.path.join(PLUGIN_ROOT, "bin", "qstack"),
+                 "worktree", "sweep", "--merged", "--apply", "--no-fetch"],
+                cwd=main_checkout, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+            )
+        print(f"[worktree-sweep] removing worktrees of merged PRs in the background (log: {log_path}).")
+    except (OSError, RuntimeError) as err:
+        print(f"qstack: [worktree-sweep] not started: {err}", file=sys.stderr)
 
 
 def remove_worktree_safely(cfg, wt, branch, worktree_cfg):
@@ -376,10 +495,16 @@ def apply_worktree_sweep(cfg, entries, worktree_cfg=None):
     desktop_count = sum(1 for e in entries if e["status"] == "DESKTOP-APP")
     kept_count = sum(1 for e in entries if e["status"] in ("KEEP", "MISSING"))
 
-    for entry in entries:
-        if entry["status"] != "REMOVABLE":
-            continue
-        res = remove_worktree_safely(cfg, entry["path"], entry.get("branch"), wt_cfg)
+    todo = [e for e in entries if e["status"] == "REMOVABLE"]
+    interrupted = False
+    for idx, entry in enumerate(todo, 1):
+        # Deleting dependencies takes a while per worktree; silence looks like a hang and gets Ctrl+C.
+        print(f"[{idx}/{len(todo)}] removing {entry['path']} ...", file=sys.stderr, flush=True)
+        try:
+            res = remove_worktree_safely(cfg, entry["path"], entry.get("branch"), wt_cfg)
+        except KeyboardInterrupt:
+            interrupted = True
+            break
         if res["ok"]:
             removed.append({
                 "path": res["path"],
@@ -395,8 +520,9 @@ def apply_worktree_sweep(cfg, entries, worktree_cfg=None):
         "failed": len(failed),
         "kept": kept_count,
         "desktopApp": desktop_count,
+        "interrupted": interrupted,
     })
-    return {"removed": removed, "failed": failed}
+    return {"removed": removed, "failed": failed, "interrupted": interrupted}
 
 
 def cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=None):
@@ -488,6 +614,10 @@ def cmd_worktree(cfg, args):
 
     p_sweep = sub.add_parser("sweep", help="classify and safely tear down merged/clean worktrees", allow_abbrev=False)
     p_sweep.add_argument("--apply", action="store_true", help="remove REMOVABLE non-desktop worktrees (never .claude/worktrees/*)")
+    p_sweep.add_argument(
+        "--merged", action="store_true",
+        help="only managed worktrees whose exact HEAD a PR merged over 24 hours ago and no process is using",
+    )
     p_sweep.add_argument("--no-fetch", action="store_true", help="skip git fetch origin <defaultBranch>")
     p_sweep.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
 
@@ -501,15 +631,22 @@ def cmd_worktree(cfg, args):
         return 2
 
     cfg.emit_warnings()
+    lock_path = _sweep_state_path(cfg.main_checkout, "lock") if ns.apply and cfg.main_checkout else None
     try:
-        trusted_data, _source = load_trusted_team_config(cfg, fetch=False)
-        wt_cfg = trusted_data["worktree"]
-        entries = scan_worktrees(cfg, fetch=not ns.no_fetch, worktree_cfg=wt_cfg)
+        with file_lock(lock_path, timeout=0) if lock_path else contextlib.nullcontext():
+            trusted_data, _source = load_trusted_team_config(cfg, fetch=False)
+            wt_cfg = trusted_data["worktree"]
+            entries = scan_worktrees(cfg, fetch=not ns.no_fetch, worktree_cfg=wt_cfg, managed_only=ns.merged)
+            if ns.merged:
+                keep_unless_pr_merged(entries, (trusted_data.get("repo") or {}).get("slug"))
+            apply_res = apply_worktree_sweep(cfg, entries, worktree_cfg=wt_cfg) if ns.apply else None
+    except TimeoutError:
+        print("qstack: another worktree sweep is already running; nothing done here", file=sys.stderr)
+        return 1
     except RuntimeError as err:
         print(f"qstack: {err}", file=sys.stderr)
         return 1
 
-    apply_res = apply_worktree_sweep(cfg, entries, worktree_cfg=wt_cfg) if ns.apply else None
     counts = {k: sum(1 for e in entries if e["status"] == k) for k in ("REMOVABLE", "KEEP", "DESKTOP-APP", "MISSING")}
 
     if ns.as_json:
@@ -537,6 +674,9 @@ def cmd_worktree(cfg, args):
                 print(f"  REMOVED {r['path']}{note}")
             for f in apply_res["failed"]:
                 print(f"  FAILED  {f['path']}: {f['error']}", file=sys.stderr)
+    if apply_res and apply_res["interrupted"]:
+        print("qstack: sweep interrupted; run the same command again to finish", file=sys.stderr)
+        return 130
     if apply_res and apply_res["failed"]:
         return 1
     return 0

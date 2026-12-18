@@ -3110,6 +3110,8 @@ def apply_reconcile_plan(
                         "category": "removable_worktree",
                         "error": f"{err_item['path']}: {err_item['error']}",
                     })
+                if sweep_res["interrupted"]:
+                    raise KeyboardInterrupt
         except RuntimeError as err:
             failed.append({"id": "worktree-sweep", "category": "removable_worktree", "error": str(err)})
 

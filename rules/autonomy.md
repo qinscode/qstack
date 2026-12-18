@@ -72,7 +72,10 @@ for the developer at the end of the report:
   matching managed worktree (strictly inside `<mainCheckout>/<worktree.dir>/`, matching the merged
   `headRefOid`, clean porcelain status, and zero trusted leftovers — never touching `.claude/worktrees/*`
   or `~/.gemini/antigravity/worktrees/*`, never using `--force` or `git branch -D`). Override per run
-  with `--cleanup-worktree` / `--no-cleanup-worktree`.
+  with `--cleanup-worktree` / `--no-cleanup-worktree`. A PR merged any other way is covered too:
+  `qstack pull-main` starts a background sweep that removes managed worktrees whose exact `HEAD` a PR
+  merged over 24 hours ago and that no process is using. So `--no-cleanup-worktree` keeps a worktree
+  for a day, not for good; to keep one longer, run `git worktree lock <path>`.
 - **Off:** keep the worktree on disk after merge (clean up later via `qstack worktree sweep --apply`).
 
 **Holds, whatever the switch says.** The agent opens but never merges a PR when:

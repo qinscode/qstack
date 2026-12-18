@@ -180,6 +180,21 @@ def cmd_merge_watch(cfg, args):
     repo_slug = (trusted_data.get("repo") or {}).get("slug") or (cfg.data.get("repo") or {}).get("slug")
     repo_args = ["--repo", repo_slug] if repo_slug else []
 
+    def clean_up_worktree(branch, oid):
+        want_cleanup = (
+            "--cleanup-worktree" in flags
+            or (bool(cfg.data["autonomy"].get("cleanupWorktreeOnMerge")) and "--no-cleanup-worktree" not in flags)
+        )
+        if not want_cleanup:
+            return None
+        cleanup = cleanup_merged_pr_worktree(cfg, branch, oid, worktree_cfg=trusted_data["worktree"])
+        if cleanup["status"] == "removed":
+            note = f" ({cleanup['branchNote']})" if cleanup.get("branchNote") else ""
+            print(f"Worktree removed: {cleanup['path']}{note}")
+        elif cleanup["status"] == "kept" and cleanup.get("path"):
+            print(f"Worktree kept: {cleanup['path']} ({cleanup['reason']})")
+        return cleanup.get("status")
+
     # 1. A conflicting PR dispatches no pull_request workflow, so only webhook checks would ever
     #    show and it would look green. Refuse before watching. Also pin headRefOid so a concurrent
     #    push after checks start cannot sneak an unverified commit into the merge.
@@ -193,6 +208,13 @@ def cmd_merge_watch(cfg, args):
             return 1
         if view.get("headRefName"):
             head_branch = (view.get("headRefName") or "").strip()
+        merged_oid = (view.get("headRefOid") or "").strip()
+        if view.get("state") == "MERGED" and merged_oid:
+            # Merged elsewhere (a held PR the developer merged): the cleanup step still has to run.
+            print(f"MERGED already (PR #{n}); nothing to merge")
+            cleanup_summary = clean_up_worktree(head_branch, merged_oid)
+            log_outcome("already-merged", head_oid=merged_oid, worktree_cleanup=cleanup_summary)
+            return 0
         if view.get("state") != "OPEN":
             why = f"the PR is {view.get('state')}"
             print(f"NOT MERGED - {why}")
@@ -378,19 +400,7 @@ def cmd_merge_watch(cfg, args):
         if merged.returncode != 0:
             # --delete-branch fails when a worktree still holds the branch; the merge has landed.
             print("The merge landed; only the local branch cleanup failed. Do not re-run the merge. " + merged.stderr.strip())
-        cleanup_summary = None
-        want_cleanup = (
-            "--cleanup-worktree" in flags
-            or (bool(cfg.data["autonomy"].get("cleanupWorktreeOnMerge")) and "--no-cleanup-worktree" not in flags)
-        )
-        if want_cleanup:
-            cleanup = cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=trusted_data["worktree"])
-            cleanup_summary = cleanup.get("status")
-            if cleanup["status"] == "removed":
-                note = f" ({cleanup['branchNote']})" if cleanup.get("branchNote") else ""
-                print(f"Worktree removed: {cleanup['path']}{note}")
-            elif cleanup["status"] == "kept" and cleanup.get("path"):
-                print(f"Worktree kept: {cleanup['path']} ({cleanup['reason']})")
+        cleanup_summary = clean_up_worktree(head_branch, head_oid)
         log_outcome("merged", head_oid=head_oid, merge_sha=merge_sha, worktree_cleanup=cleanup_summary)
         return 0
     why = "`gh pr merge` failed: " + (merged.stderr.strip() or merged.stdout.strip())
