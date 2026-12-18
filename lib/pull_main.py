@@ -3,9 +3,18 @@
 import sys
 
 from lib.common import must_run, run_cmd
+from lib.worktree import start_background_cleanup
 
 
 def cmd_pull_main(cfg, args):
+    code = _pull_main(cfg, args)
+    if code == 0:
+        # Runs after every merge, however the PR was merged, so this is where missed cleanups finish.
+        start_background_cleanup(cfg)
+    return code
+
+
+def _pull_main(cfg, args):
     if args:
         print("usage: qstack pull-main", file=sys.stderr)
         return 2

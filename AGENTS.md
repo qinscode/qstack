@@ -166,6 +166,7 @@ Test modules (for targeted debugging when needed):
 - `tests/test_qstack.py` — config layering, `doctor`, `hold-check`, skill/packaging self-checks, Codex setup, version sync.
 - `tests/test_merge_watch.py` — merge gates, anchor checks, holds, high-risk self-approval, sprint naming.
 - `tests/test_board_and_task.py` — `board-sync`, `pull-main`, `task` CLI against temporary git repos.
+- `tests/test_worktree.py` — `worktree sweep --merged` refusals, background cleanup after `pull-main`, sweep lock and interruption.
 - `tests/test_evolution.py` — `python3 -I` smoke, reviewer `--probe`, `evidence`, `events`/`stats`, `worktree sweep`, `sync-antigravity`.
 - `tests/test_autopilot.py` — `autopilot` state machine, circuit breakers, `trail` ledger, unattended merge gates.
 - `tests/test_dashboard.py` — optional `qstack-dashboard` companion plugin discovery/proxy, data snapshot, static HTML build, loopback server.

@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.18.1` (2026-12-10) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.18.2` (2026-12-18) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -478,7 +478,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `autonomy.commitWhenVerified` | `false` | Run the ship skill automatically once work is verified. |
 | `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
 | `autonomy.unattendedMerge` | `false` | Allow `qstack merge-watch <pr> --unattended` (used by `autopilot`) to merge green PRs when `mergeOnGreen` is also `true`, trusted `merge.agentMerge` is not `"never"`, and zero trusted `holdPaths` or `highRiskPaths` match. |
-| `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`. |
+| `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`; `pull-main` later removes the ones it missed (held, hand-merged or interrupted PRs). |
 | `autonomy.pmMode` | `"assisted"` | Preferred PM autonomy tier for `qstack:project-manager` & `qstack pm cycle` (`advisory` \| `assisted` \| `supervised` \| `autonomous`); effective mode is strictly clamped by trusted team `pm.maxMode`. |
 | `reviewers.enabled` | `true` | Master enable/disable switch for external peer review (`false` skips peer review cleanly without clearing saved `default` / `priority`). Toggle via `qstack reviewers disable` / `qstack reviewers enable` or `qstack reviewers setup`. |
 | `reviewers.default` | `["auto"]` | `["auto"]` (cross-vendor priority + fallback), static reviewer list (e.g. `["claude", "codex"]`), or `[]` to disable. Customize via `qstack reviewers setup`. |
@@ -538,13 +538,13 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack dashboard [serve\|build\|data] [...]` | Lazy CLI proxy to the optional `qstack-dashboard@qstack` companion plugin (`serve`: loopback-only live UI; `build`: static single-file HTML snapshot; `data`: JSON snapshot). Exits `1` with install instructions when not installed. | `0` ok, `1` not installed / error, `2` usage |
 | `qstack pm <brief\|status\|graph\|trace\|next\|reconcile\|claim\|heartbeat\|release\|claims\|run\|cycle> [...]` | Deterministic project intelligence, coordination leases, and tiered autonomy CLI: single-fetch portfolio brief (`brief`), health/risks (`status`), DAG cycles & critical path (`graph [--check]`), per-AC commit-bound `REQ → AC → Test → PR → Evidence` traceability (`trace`), strictly gated convergence-first ranking (`next`), mandatory plan-digest 3-tier drift reconciliation (`reconcile --apply --plan-digest <sha>`), two-layer TTL task claims with GitHub lifecycle sync & local CAS (`claim`/`heartbeat`/`release`/`claims`), cumulative budget sessions (`run start\|status\|stop`), and atomic batch-claim dispatch cycles (`cycle`). | `0` ok, `1` cycle/lease conflict/failed, `2` usage |
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
-| `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. | `0` synced/skipped, `1` failed, `2` usage |
+| `qstack pull-main` | Fetch first, then fast-forward `repo.defaultBranch` in `mainCheckout` with `--no-overwrite-ignore`. With `autonomy.cleanupWorktreeOnMerge` on, then starts `worktree sweep --merged --apply` in the background. | `0` synced/skipped, `1` failed, `2` usage |
 | `qstack task <list\|start\|status\|note\|done> [...]` | Full GitHub Issues + Projects v2 task CLI (`--help` per subcommand). | `0` ok, `1` failed, `2` usage |
 | `qstack reviewers [enable\|disable\|setup] [--select <spec>[,...]] [--large] [--probe] [--probe-timeout S] [--json]` | Resolve peer reviewers (`codex`, `antigravity`, `claude`, `<backend>:<model>`), toggle peer review on/off (`enable`/`disable`), run guided `setup`, check `PATH`, and optionally live-probe (`--probe`). | `0` ok, `1` unavailable/failed, `2` invalid spec |
 | `qstack sprint-name [--date YYYY-MM-DD]` | Print today's (or given date's) Sprint name from `board.sprint`. | `0` ok, `1` unconfigured |
 | `qstack tree-snapshot [path]` | Print a SHA-256 snapshot of staged/unstaged diffs and untracked files for pre/post clean-tree verification. | `0` ok, `2` error |
 | `qstack worktree-leftovers <path>` | List ignored files in a worktree not covered by `regenerable`, `linked`, or `copied`. | `0` clean, `1` leftovers, `2` error |
-| `qstack worktree sweep [--apply] [--no-fetch] [--json]` | Classify all linked worktrees (`REMOVABLE`, `KEEP`, `DESKTOP-APP`, `MISSING`) and safely remove `REMOVABLE` ones under `--apply`. | `0` ok, `1` error |
+| `qstack worktree sweep [--apply] [--merged] [--no-fetch] [--json]` | Classify all linked worktrees (`REMOVABLE`, `KEEP`, `DESKTOP-APP`, `MISSING`) and safely remove `REMOVABLE` ones under `--apply`. `--merged` keeps all but managed worktrees whose exact `HEAD` a PR merged over 24 hours ago and that no process is using. | `0` ok, `1` error or another sweep running, `130` interrupted |
 
 ---
 
@@ -569,6 +569,7 @@ Every destructive or external action is guarded in tested code (`tests/test_merg
 1. **Never uses `git pull`** (worktrees share one `FETCH_HEAD`) and **never resets, rebases, or force-updates**.
 2. **Fetches first and uses full refs** (`refs/remotes/origin/<default>`), preventing local branches named `origin/<default>` from shadowing the remote ref.
 3. **Protects ignored local files** with `git merge --ff-only --no-overwrite-ignore` (and skips dirty tracked trees; leaves ahead or diverged branches untouched and reported).
+4. **Finishes missed worktree cleanups** when `autonomy.cleanupWorktreeOnMerge` is on: starts a detached `worktree sweep --merged --apply`, so a hook timeout or a closed terminal cannot stop it halfway. Output goes to `<git dir>/qstack-worktree-sweep.log`. A worktree goes only when a merged PR has its exact `HEAD`, the merge is over 24 hours old, no process has its working directory inside, and it is clean, unlocked and free of unknown ignored files.
 
 ### `task` & `git-worktree`
 1. **Strict CLI parsing & repo scoping:** `argparse(..., allow_abbrev=False)` prevents abbreviated flags (`--arch`) and boolean flags (`--milestone`) from mis-parsing; every repo-scoped `gh` call passes `--repo <repo.slug>`.
@@ -636,6 +637,7 @@ qstack/
 │   ├── fake_gh.py              # Strict stand-in `gh` CLI for deterministic testing
 │   ├── test_qstack.py          # Config layering, doctor, hold-check, skill self-checks
 │   ├── test_merge_watch.py     # Merge gate, anchor, holds, self-approval, sprint-name
+│   ├── test_worktree.py        # sweep --merged, background cleanup after pull-main, sweep lock
 │   ├── test_board_and_task.py  # board-sync, pull-main, task CLI against real git repos
 │   ├── test_evolution.py       # probe, evidence, events/stats, worktree sweep, sync-antigravity
 │   ├── test_autopilot.py       # autopilot breakers, trail audit, patch-id carry-over, --unattended

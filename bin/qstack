@@ -54,7 +54,9 @@ Usage (run from any checkout or worktree of the project):
   qstack board-sync [--issue <N>] [--pr <M>]
                                 add issue/PR to the project board, set Status, ensure and set the
                                 active Sprint (triple-guarded against partial GraphQL responses)
-  qstack pull-main              fast-forward the default branch in the main checkout safely
+  qstack pull-main              fast-forward the default branch in the main checkout safely; with
+                                autonomy.cleanupWorktreeOnMerge on, also start
+                                `worktree sweep --merged --apply` in the background
   qstack task <list|start|status|note|done> [...]
                                 GitHub Issues + project board task workflow CLI
   qstack reviewers [enable|disable|setup] [--select <spec>[,...]] [--host-runtime <rt>] [--large] [--probe] [--json]
@@ -66,8 +68,10 @@ Usage (run from any checkout or worktree of the project):
   qstack worktree-leftovers <path>
                                 ignored files in a worktree that are NOT regenerable per the
                                 worktree section; exit 1 when there are any (do not remove it)
-  qstack worktree sweep [--apply] [--no-fetch] [--json]
-                                classify linked worktrees and safely tear down REMOVABLE ones
+  qstack worktree sweep [--apply] [--merged] [--no-fetch] [--json]
+                                classify linked worktrees and safely tear down REMOVABLE ones;
+                                --merged limits it to worktrees whose exact HEAD a PR merged over
+                                24 hours ago and that no process is using
 
 Layers, later wins:
   1. <plugin>/defaults.json

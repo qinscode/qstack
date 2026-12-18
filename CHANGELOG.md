@@ -2,6 +2,11 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.18.2` (2026-12-18)** — With `autonomy.cleanupWorktreeOnMerge` on, every merged PR's worktree gets cleaned up, not only those `merge-watch` merged itself:
+  - **Missed cleanups finish on their own:** `pull-main` starts a detached background sweep (`worktree sweep --merged --apply`) for PRs that were held, merged by hand or interrupted. It removes a worktree only when a merged PR has its exact `HEAD`, 24 hours have passed and no process is using it.
+  - **`merge-watch` on an already merged PR** now runs the cleanup step and exits `0` instead of reporting `NOT MERGED`.
+  - **Visible, resumable sweeps:** `worktree sweep --apply` prints each worktree before removing it, reports what it finished after Ctrl+C, and refuses to start while another sweep is running.
+  - **Locked worktrees stay:** `git worktree lock <path>` now keeps a worktree out of every sweep.
 - **`v0.18.1` (2026-12-10)** — An epic shows sub-issues linked to it after it closed, and lists up to 100 sub-issues instead of 20.
   - **Daily closed-issue resync:** linking a sub-issue to a closed parent changes neither issue's update time, so the incremental sync never saw it; the closed-issue cache now resyncs in full daily instead of weekly (merged PRs stay weekly).
   - **100 sub-issues per epic:** the Epics view and the detail drawer list up to 100 sub-issues (GitHub's limit per parent) for open and closed epics; before, an epic past 20 showed "N more not loaded".

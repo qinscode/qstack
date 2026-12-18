@@ -1,0 +1,212 @@
+"""Tests for lib/worktree.py: the unattended merged-PR sweep, its background start, lock and interruption."""
+
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+QSTACK = os.path.join(ROOT, "bin", "qstack")
+GIT_ID = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+sys.path.insert(0, ROOT)
+
+from lib import worktree  # noqa: E402
+from lib.common import file_lock  # noqa: E402
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *GIT_ID, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def hours_ago(hours):
+    then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+    return then.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class MergedSweepTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = os.path.realpath(tmp.name)
+        self.home, self.repo, self.bin = (os.path.join(base, d) for d in ("home", "repo", "bin"))
+        origin = os.path.join(base, "origin.git")
+        os.makedirs(os.path.join(self.home, ".claude"))
+        os.makedirs(self.bin)
+        shutil.copy(os.path.join(ROOT, "tests", "fake_gh.py"), os.path.join(self.bin, "gh"))
+        os.chmod(os.path.join(self.bin, "gh"), 0o755)
+        git(base, "init", "--bare", "-q", "-b", "main", origin)
+        git(base, "clone", "-q", origin, self.repo)
+        os.makedirs(os.path.join(self.repo, ".claude"))
+        self.write(os.path.join(self.repo, ".claude", "qstack.json"), json.dumps({
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "worktree": {"dir": ".worktree", "linked": [], "copied": [], "regenerable": ["node_modules"]},
+        }))
+        self.write(os.path.join(self.repo, ".gitignore"),
+                   ".claude/qstack.local.json\n.worktree/\n.claude/worktrees/\nnode_modules/\n")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "chore: setup")
+        git(self.repo, "push", "-q", "-u", "origin", "main")
+        self.set_cleanup(True)
+        self.sha = git(self.repo, "rev-parse", "HEAD")
+        self.scenario = os.path.join(base, "scenario.json")
+        self.prs = []
+        self.save_scenario()
+
+    def write(self, path, text):
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def set_cleanup(self, on):
+        self.write(os.path.join(self.repo, ".claude", "qstack.local.json"),
+                   json.dumps({"autonomy": {"cleanupWorktreeOnMerge": on}}))
+
+    def save_scenario(self, **extra):
+        self.write(self.scenario, json.dumps({"repo": "acme/widgets", "prList": self.prs, **extra}))
+
+    def add(self, branch, merged_hours=48, oid=None, parent=".worktree"):
+        wt = os.path.join(self.repo, parent, branch)
+        git(self.repo, "worktree", "add", "-q", "--no-track", "-b", branch, wt, "origin/main")
+        if merged_hours is not None:
+            self.prs.append({"number": len(self.prs) + 1, "state": "MERGED", "headRefName": branch,
+                             "headRefOid": oid or self.sha, "mergedAt": hours_ago(merged_hours)})
+            self.save_scenario()
+        return wt
+
+    def run_qstack(self, *args):
+        env = dict(os.environ, HOME=self.home, PATH=self.bin + os.pathsep + os.environ["PATH"],
+                   FAKE_GH=self.scenario, QSTACK_SLEEP_SCALE="0")
+        return subprocess.run([sys.executable, "-I", QSTACK, *args], cwd=self.repo, env=env,
+                              capture_output=True, text=True)
+
+    def assert_kept(self, wt, reason):
+        out = self.run_qstack("worktree", "sweep", "--merged", "--apply", "--json")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        entry = next(e for e in json.loads(out.stdout)["worktrees"] if os.path.realpath(e["path"]) == wt)
+        self.assertEqual(entry["status"], "KEEP")
+        self.assertIn(reason, "; ".join(entry["reasons"]))
+        self.assertTrue(os.path.isdir(wt))
+
+    def test_removes_worktree_whose_pr_merged_a_day_ago(self):
+        wt = self.add("feat-done")
+        os.makedirs(os.path.join(wt, "node_modules", "x"))
+        out = self.run_qstack("worktree", "sweep", "--merged", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("[1/1] removing", out.stderr)
+        self.assertFalse(os.path.exists(wt))
+        self.assertEqual(git(self.repo, "branch", "--list", "feat-done"), "")
+
+    def test_keeps_new_worktree_without_a_merged_pr(self):
+        self.assert_kept(self.add("feat-new", merged_hours=None), "no merged PR has this exact HEAD")
+
+    def test_keeps_worktree_whose_head_is_not_the_merged_one(self):
+        self.assert_kept(self.add("feat-moved", oid="f" * 40), "no merged PR has this exact HEAD")
+
+    def test_keeps_recently_merged_worktree(self):
+        self.assert_kept(self.add("feat-recent", merged_hours=1), "less than 24 hours ago")
+
+    def test_keeps_worktree_when_merge_time_is_unreadable(self):
+        wt = self.add("feat-no-time")
+        self.prs[0]["mergedAt"] = None
+        self.save_scenario()
+        self.assert_kept(wt, "less than 24 hours ago")
+
+    def test_keeps_worktree_when_gh_fails(self):
+        wt = self.add("feat-gh-down")
+        self.save_scenario(repo="other/repo")
+        self.assert_kept(wt, "gh failed")
+
+    def test_keeps_locked_worktree(self):
+        wt = self.add("feat-locked")
+        git(self.repo, "worktree", "lock", "--reason", "still needed", wt)
+        self.assert_kept(wt, "locked")
+
+    def test_keeps_detached_worktree(self):
+        wt = self.add("feat-detached")
+        git(wt, "checkout", "-q", "--detach")
+        self.assert_kept(wt, "detached HEAD")
+
+    def test_keeps_worktree_a_process_is_using(self):
+        wt = self.add("feat-busy")
+        proc = subprocess.Popen([sys.executable, "-c", "print('up', flush=True); input()"], cwd=wt,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            proc.stdout.readline()
+            self.assert_kept(wt, "a running process is using it")
+        finally:
+            proc.communicate("\n")
+
+    def test_keeps_worktree_when_processes_cannot_be_listed(self):
+        entry = {"path": self.add("feat-blind"), "branch": "feat-blind", "status": "REMOVABLE", "reasons": []}
+        with mock.patch.object(worktree, "_process_cwds", return_value=None):
+            worktree.keep_unless_pr_merged([entry], "acme/widgets")
+        self.assertEqual((entry["status"], entry["reasons"]), ("KEEP", ["could not list running processes"]))
+
+    def test_never_touches_desktop_worktrees(self):
+        wt = self.add("desk", parent=os.path.join(".claude", "worktrees"))
+        out = self.run_qstack("worktree", "sweep", "--merged", "--apply", "--json")
+        self.assertEqual(json.loads(out.stdout)["worktrees"], [])
+        self.assertTrue(os.path.isdir(wt))
+
+    def test_second_sweep_refuses_while_one_is_running(self):
+        wt = self.add("feat-race")
+        with file_lock(os.path.join(self.repo, ".git", "qstack-worktree-sweep.lock"), timeout=0):
+            out = self.run_qstack("worktree", "sweep", "--apply")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("already running", out.stderr)
+        self.assertTrue(os.path.isdir(wt))
+
+    def test_interrupted_sweep_reports_what_it_finished(self):
+        entries = [{"path": p, "branch": p, "status": "REMOVABLE"} for p in ("a", "b", "c")]
+        done = {"ok": True, "path": "a", "branch": "a", "branchDeleted": True, "branchNote": None}
+        with mock.patch.object(worktree, "remove_worktree_safely", side_effect=[done, KeyboardInterrupt]), \
+                mock.patch.object(worktree, "emit_event") as emit:
+            res = worktree.apply_worktree_sweep(types.SimpleNamespace(), entries, worktree_cfg={})
+        self.assertTrue(res["interrupted"])
+        self.assertEqual([r["path"] for r in res["removed"]], ["a"])
+        self.assertEqual(emit.call_args.args[2]["removed"], 1)
+
+    def test_pull_main_finishes_missed_cleanups_in_the_background(self):
+        wt = self.add("feat-held")
+        fresh = self.add("feat-fresh", merged_hours=None)
+        out = self.run_qstack("pull-main")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("[worktree-sweep]", out.stdout)
+        log = os.path.join(self.repo, ".git", "qstack-worktree-sweep.log")
+        deadline = time.monotonic() + 60
+        text = ""
+        while "Applied:" not in text and time.monotonic() < deadline:
+            time.sleep(0.1)
+            with open(log, encoding="utf-8") as fh:
+                text = fh.read()
+        self.assertIn("Applied: removed=1 failed=0", text)
+        self.assertFalse(os.path.exists(wt))
+        self.assertTrue(os.path.isdir(fresh))
+
+    def test_pull_main_starts_nothing_when_the_switch_is_off(self):
+        wt = self.add("feat-off")
+        self.set_cleanup(False)
+        out = self.run_qstack("pull-main")
+        self.assertNotIn("[worktree-sweep]", out.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "qstack-worktree-sweep.log")))
+        self.assertTrue(os.path.isdir(wt))
+
+    def test_merge_watch_cleans_up_a_pr_merged_elsewhere(self):
+        wt = self.add("feat-hand-merged", merged_hours=0)
+        self.save_scenario(view={"state": "MERGED", "headRefOid": self.sha, "headRefName": "feat-hand-merged"})
+        out = self.run_qstack("merge-watch", "1")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("MERGED already", out.stdout)
+        self.assertIn("Worktree removed:", out.stdout)
+        self.assertFalse(os.path.exists(wt))
+
+
+if __name__ == "__main__":
+    unittest.main()
