@@ -94,6 +94,7 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if PLUGIN_ROOT not in sys.path:
     sys.path.insert(0, PLUGIN_ROOT)
 
+from lib import newer_installed_cli  # noqa: E402
 from lib.adapters import cmd_session_context, cmd_setup_codex, cmd_sync_antigravity  # noqa: E402
 from lib.autopilot import cmd_autopilot  # noqa: E402
 from lib.board import cmd_board_sync, cmd_sprint_name, sprint_name  # noqa: E402,F401 (sprint_name imported by tests)
@@ -163,4 +164,10 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    newer = newer_installed_cli()
+    if newer:
+        try:
+            os.execv(sys.executable, [sys.executable, "-I", newer, *sys.argv[1:]])
+        except OSError as err:
+            print(f"qstack: could not start {newer} ({err}); going on with this version", file=sys.stderr)
     sys.exit(main(sys.argv[1:]))
