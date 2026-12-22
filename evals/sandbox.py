@@ -579,7 +579,27 @@ def main():
         if "graphql" in args:
             v = gql_vars()
             q = v.get("query", "")
-            if q.lstrip().startswith("mutation"):
+            if "statusCheckRollup" in q:
+                # The poll `qstack merge-watch` makes while it waits for the checks.
+                raw_view = scenario.get("view") or {}
+                conclusions = {"pass": "SUCCESS", "fail": "FAILURE", "cancel": "CANCELLED", "skipping": "SKIPPED"}
+                nodes = [
+                    {
+                        "name": c.get("name", "check"),
+                        "status": "IN_PROGRESS" if c.get("bucket") == "pending" else "COMPLETED",
+                        "conclusion": conclusions.get(c.get("bucket")),
+                    }
+                    for c in (scenario.get("checks") or [])
+                ]
+                pull = {
+                    "state": "MERGED" if os.path.exists(merged_marker) else raw_view.get("state", "OPEN"),
+                    "mergeable": raw_view.get("mergeable", "MERGEABLE"),
+                    "headRefOid": resolve_oid(raw_view.get("headRefOid", "deadbeef1111")),
+                    "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": nodes}} if nodes else None}}]},
+                }
+                emit_out(json.dumps({"data": {"repository": {"pullRequest": pull}}}) + "\n")
+                finish(0)
+            elif q.lstrip().startswith("mutation"):
                 emit_out(json.dumps(scenario.get("graphqlMutation", {})) + "\n")
                 finish(0)
             elif "repository(owner:" in q and "issue(number:" in q:

@@ -1,17 +1,92 @@
 """Hold-path enforcement and SHA-pinned PR merge watching."""
 
+import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import time
 
-from lib.common import gh_json, issue_number_from_branch_name, snooze
+from lib.common import gh_error, gh_retry, issue_number_from_branch_name, run_cmd, snooze
 from lib.config import load_trusted_team_config
 from lib.events import emit_event
 from lib.evidence import check_evidence
 from lib.worktree import cleanup_merged_pr_worktree
+
+
+POLL_SECONDS = 60
+MAX_POLLS = 180  # three hours
+ANCHOR_POLLS = 5  # how long the anchor check may take to register
+MERGE_ATTEMPTS = 5
+# Another merge landed at the same moment: GitHub refuses this one, and the same call works seconds later.
+MERGE_RACES = ("Base branch was modified", "Merge already in progress")
+# One request per poll (`gh pr checks` makes four). It only decides when to look: the gate reads `gh pr checks`.
+PROGRESS_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    state mergeable headRefOid
+    commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+      ... on CheckRun { name status conclusion }
+      ... on StatusContext { context state }
+    } } } } } }
+  } }
+}"""
+
+
+def _json_answer(out):
+    try:
+        json.loads(out.stdout)
+        return True
+    except ValueError:
+        return False
+
+
+def _gh_read(args):
+    """(data, None), or (None, why) once gh_retry gives up."""
+    out = gh_retry(args, accept=_json_answer)
+    try:
+        return json.loads(out.stdout), None
+    except ValueError:
+        return None, gh_error(out)
+
+
+def _read_checks(repo_args, number):
+    """`gh pr checks` rows, or (None, why). It exits non-zero on pending and failed checks, and prints
+    no JSON when there are no checks yet: neither is an error, and an error is never "no checks"."""
+    out = gh_retry(["pr", "checks", *repo_args, number, "--json", "name,bucket,link"],
+                   accept=lambda o: _json_answer(o) or "no checks reported" in o.stderr)
+    if "no checks reported" in out.stderr and not _json_answer(out):
+        return [], None
+    try:
+        return json.loads(out.stdout), None
+    except ValueError:
+        return None, gh_error(out)
+
+
+def _read_progress(repo_slug, number):
+    """The PR's state, mergeable and head SHA, plus its check names and whether any is pending or failed."""
+    if repo_slug:
+        owner, name = repo_slug.split("/", 1)
+        repo_fields = ["-f", f"owner={owner}", "-f", f"name={name}"]
+    else:
+        repo_fields = ["-F", "owner={owner}", "-F", "name={repo}"]  # gh fills these in; only -F does
+    out = gh_retry(["api", "graphql", "-f", f"query={PROGRESS_QUERY}", *repo_fields, "-F", f"number={number}"])
+    try:
+        pr = json.loads(out.stdout)["data"]["repository"]["pullRequest"]
+        commits = pr["commits"]["nodes"]
+        rollup = commits[0]["commit"]["statusCheckRollup"] if commits else None
+        contexts = rollup["contexts"]["nodes"] if rollup else []
+        return {
+            "state": pr["state"],
+            "mergeable": pr["mergeable"],
+            "head": pr["headRefOid"],
+            "names": {c.get("name") or c.get("context") for c in contexts},
+            "pending": any(c.get("status", "COMPLETED") != "COMPLETED" or c.get("state") in ("PENDING", "EXPECTED")
+                           for c in contexts),
+            "failed": any(c.get("conclusion") in ("FAILURE", "TIMED_OUT", "ACTION_REQUIRED")
+                          or c.get("state") in ("FAILURE", "ERROR") for c in contexts),
+        }, None
+    except (ValueError, KeyError, TypeError):
+        return None, gh_error(out)
 
 
 def held_paths(paths, patterns):
@@ -19,14 +94,13 @@ def held_paths(paths, patterns):
     return [p for p in paths if any(c.search(p) for c in compiled)]
 
 
-def pr_paths(cfg, number, repo_slug=None):
-    """Changed paths of a PR, rename sources included; None when gh failed."""
+def pr_paths(cfg, number, repo_slug=None, retry=False):
+    """Changed paths of a PR, rename sources included; None when gh failed (after waiting, with `retry`)."""
     # The files API, not `gh pr diff --name-only`: that drops rename sources and fails above 300 files.
     slug = repo_slug or cfg.data["repo"]["slug"]
-    out = subprocess.run(
-        ["gh", "api", "--paginate", f"repos/{slug}/pulls/{number}/files?per_page=100",
-         "-q", ".[] | .filename, (.previous_filename // empty)"],
-        capture_output=True, text=True)
+    args = ["api", "--paginate", f"repos/{slug}/pulls/{number}/files?per_page=100",
+            "-q", ".[] | .filename, (.previous_filename // empty)"]
+    out = gh_retry(args) if retry else run_cmd(["gh", *args])
     if out.returncode != 0:
         print(out.stderr.strip() or "qstack: gh api failed", file=sys.stderr)
         return None
@@ -195,14 +269,38 @@ def cmd_merge_watch(cfg, args):
             print(f"Worktree kept: {cleanup['path']} ({cleanup['reason']})")
         return cleanup.get("status")
 
+    def already_merged(oid):
+        # Merged elsewhere (a held PR the developer merged): the cleanup step still has to run.
+        print(f"MERGED already (PR #{n}); nothing to merge")
+        cleanup_summary = clean_up_worktree(head_branch, oid)
+        log_outcome("already-merged", head_oid=oid, worktree_cleanup=cleanup_summary)
+        return 0
+
+    def conflicting(oid=""):
+        why = "CONFLICTING: merge the default branch into the PR branch, resolve, push, then run this again. Close/reopen or an empty commit does not dispatch the workflows."
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", head_oid=oid, why="CONFLICTING")
+        return 1
+
+    def head_changed(new_oid):
+        print(f"NOT MERGED - PR head changed while watching checks ({head_oid} -> {new_oid}); re-run merge-watch")
+        log_outcome("failed", head_oid=head_oid, why="PR head changed while watching checks")
+        return 1
+
+    def unreadable(what, err):
+        why = f"could not read {what}: {err}"
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", head_oid=head_oid, why=why)
+        return 1
+
     # 1. A conflicting PR dispatches no pull_request workflow, so only webhook checks would ever
     #    show and it would look green. Refuse before watching. Also pin headRefOid so a concurrent
     #    push after checks start cannot sneak an unverified commit into the merge.
     view = None
     for _ in range(10):
-        view = gh_json(["pr", "view", *repo_args, n, "--json", "mergeable,mergeStateStatus,state,headRefOid,headRefName"])
+        view, err = _gh_read(["pr", "view", *repo_args, n, "--json", "mergeable,mergeStateStatus,state,headRefOid,headRefName"])
         if view is None:
-            why = "could not read the PR (gh failed; check `gh auth status`)"
+            why = f"could not read the PR: {err}"
             print(f"NOT MERGED - {why}")
             log_outcome("failed", why=why)
             return 1
@@ -210,11 +308,7 @@ def cmd_merge_watch(cfg, args):
             head_branch = (view.get("headRefName") or "").strip()
         merged_oid = (view.get("headRefOid") or "").strip()
         if view.get("state") == "MERGED" and merged_oid:
-            # Merged elsewhere (a held PR the developer merged): the cleanup step still has to run.
-            print(f"MERGED already (PR #{n}); nothing to merge")
-            cleanup_summary = clean_up_worktree(head_branch, merged_oid)
-            log_outcome("already-merged", head_oid=merged_oid, worktree_cleanup=cleanup_summary)
-            return 0
+            return already_merged(merged_oid)
         if view.get("state") != "OPEN":
             why = f"the PR is {view.get('state')}"
             print(f"NOT MERGED - {why}")
@@ -224,10 +318,7 @@ def cmd_merge_watch(cfg, args):
             break
         snooze(30)
     if view.get("mergeable") == "CONFLICTING":
-        why = "CONFLICTING: merge the default branch into the PR branch, resolve, push, then run this again. Close/reopen or an empty commit does not dispatch the workflows."
-        print(f"NOT MERGED - {why}")
-        log_outcome("failed", why="CONFLICTING")
-        return 1
+        return conflicting()
     if view.get("mergeable") == "UNKNOWN":
         why = "GitHub still reports mergeable=UNKNOWN after 5 minutes"
         print(f"NOT MERGED - {why}")
@@ -240,59 +331,75 @@ def cmd_merge_watch(cfg, args):
         log_outcome("failed", why=why)
         return 1
 
-    def checks():
-        return gh_json(["pr", "checks", *repo_args, n, "--json", "name,bucket,link"]) or []
+    def registered(names):
+        return anchor in names if anchor else bool(names)
 
-    def registered(current):
-        return any(c.get("name") == anchor for c in current) if anchor else bool(current)
-
-    # 2. Wait up to 5 minutes for the anchor check to register: webhook checks register first and
-    #    pass on their own.
-    current = checks()
-    for _ in range(10):
-        if registered(current):
+    # 2. Wait until the checks settle: none pending on two polls in a row, since a check can register
+    #    late, and the anchor check registered or given its time (webhook checks register first and pass
+    #    on their own). A merged, closed, conflicting or newly pushed PR and a failed check end the wait.
+    quiet = 0
+    current = None
+    for poll in range(MAX_POLLS):
+        if poll:
+            snooze(POLL_SECONDS)
+        pr, err = _read_progress(repo_slug, n)
+        if pr is None:
+            return unreadable("the PR", err)
+        if pr["state"] == "MERGED":
+            return already_merged(pr["head"])
+        if pr["state"] != "OPEN":
+            why = f"the PR is {pr['state']}"
+            print(f"NOT MERGED - {why}")
+            log_outcome("failed", head_oid=head_oid, why=why)
+            return 1
+        if pr["head"] != head_oid:
+            return head_changed(pr["head"])
+        if pr["mergeable"] == "CONFLICTING":
+            return conflicting(head_oid)
+        quiet = 0 if pr["pending"] else quiet + 1
+        settled = quiet >= 2 and (registered(pr["names"]) or poll >= ANCHOR_POLLS)
+        if not (settled or pr["failed"]):
+            continue
+        current, err = _read_checks(repo_args, n)
+        if current is None:
+            return unreadable("the checks", err)
+        buckets = {c.get("bucket") for c in current}
+        if "fail" in buckets or (settled and "pending" not in buckets):
             break
-        snooze(30)
-        current = checks()
+    else:
+        current, err = _read_checks(repo_args, n)
+        if current is None:
+            return unreadable("the checks", err)
 
-    # 3. Block until the checks settle. The watch's exit code is not a gate (it exits 0 with a
-    #    cancelled check); re-watch while anything is pending, since a check can register late.
-    for _ in range(3):
-        subprocess.run(["gh", "pr", "checks", *repo_args, n, "--watch", "--interval", "60"], capture_output=True)
-        snooze(60)
-        current = checks()
-        if not any(c.get("bucket") == "pending" for c in current):
-            break
-
-    # 4. The gate: anchor present (or, with no anchor configured, at least one check) and every
+    # 3. The gate: anchor present (or, with no anchor configured, at least one check) and every
     #    check pass or skipping.
     counts = {}
     for c in current:
         counts[c.get("bucket")] = counts.get(c.get("bucket"), 0) + 1
     tally = ", ".join(f"{bucket}={count}" for bucket, count in sorted(counts.items())) or "no checks"
     bad = [c for c in current if c.get("bucket") not in ("pass", "skipping")]
-    if not registered(current) or bad:
-        why = f"anchor check '{anchor}' never registered" if anchor and not registered(current) else (
-            "no checks reported" if not current else "a check is not pass/skipping")
+    if bad or not registered({c.get("name") for c in current}):
+        why = "a check is not pass/skipping" if bad else (
+            f"anchor check '{anchor}' never registered" if anchor else "no checks reported")
         print(f"NOT MERGED - {why} ({tally}):")
         for c in bad:
             print(f"{c.get('bucket')}\t{c.get('name')}\t{c.get('link')}")
         log_outcome("failed", head_oid=head_oid, why=why)
         return 1
 
-    # 4b. Re-verify head SHA did not move while watching checks (catches concurrent pushes before
+    # 4. Re-verify head SHA did not move while watching checks (catches concurrent pushes before
     #     editing any self-approval body or attempting the merge).
-    latest_head = ((gh_json(["pr", "view", *repo_args, n, "--json", "headRefOid"]) or {}).get("headRefOid") or "").strip()
+    latest, err = _gh_read(["pr", "view", *repo_args, n, "--json", "headRefOid"])
+    if latest is None:
+        return unreadable("the PR's head commit after checks settled", err)
+    latest_head = (latest.get("headRefOid") or "").strip()
     if not latest_head:
         why = "could not re-verify the PR's head commit SHA after checks settled"
         print(f"NOT MERGED - {why}")
         log_outcome("failed", head_oid=head_oid, why=why)
         return 1
     if latest_head != head_oid:
-        why = f"PR head changed while watching checks ({head_oid} -> {latest_head}); re-run merge-watch"
-        print(f"NOT MERGED - {why}")
-        log_outcome("failed", head_oid=head_oid, why="PR head changed while watching checks")
-        return 1
+        return head_changed(latest_head)
 
     # 5. Green. Merge only when trusted configuration, evidence, and holds allow it.
     reasons = []
@@ -305,7 +412,7 @@ def cmd_merge_watch(cfg, args):
             reasons.append("autonomy.mergeOnGreen is off")
         if unattended and not cfg.data["autonomy"].get("unattendedMerge"):
             reasons.append("autonomy.unattendedMerge is off (unattended autopilot stops at merge-ready)")
-    paths = pr_paths(cfg, n, repo_slug=repo_slug)
+    paths = pr_paths(cfg, n, repo_slug=repo_slug, retry=True)
     held = held_paths(paths, merge_cfg["holdPaths"]) if paths else []
     high_risk = held_paths(paths, merge_cfg.get("highRiskPaths") or []) if paths else []
     req_evidence = merge_cfg.get("requireEvidence") or []
@@ -346,7 +453,10 @@ def cmd_merge_watch(cfg, args):
             f"it touches high-risk paths ({', '.join(high_risk)}) and merge.selfApproval is not configured"
         )
     elif record and (high_risk or not reasons):
-        body = (gh_json(["pr", "view", *repo_args, n, "--json", "body"]) or {}).get("body") or ""
+        view, err = _gh_read(["pr", "view", *repo_args, n, "--json", "body"])
+        if view is None:
+            return unreadable("the PR body for its self-approval record", err)
+        body = view.get("body") or ""
         section = extract_markdown_section(body, record["heading"])
         if high_risk and section is None:
             reasons.append(
@@ -376,7 +486,7 @@ def cmd_merge_watch(cfg, args):
             with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as fh:
                 tmp_path = fh.name
                 fh.write(new_body)
-            edited = subprocess.run(["gh", "pr", "edit", *repo_args, n, "--body-file", tmp_path], capture_output=True, text=True)
+            edited = gh_retry(["pr", "edit", *repo_args, n, "--body-file", tmp_path])
         finally:
             if tmp_path and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
@@ -388,12 +498,18 @@ def cmd_merge_watch(cfg, args):
 
     # 7. Merge. Never --auto: without required status checks on the target branch it merges at once with checks pending.
     #    Pin --match-head-commit so a concurrent push between check verification and merge is rejected atomically by GitHub.
-    merged = subprocess.run(
-        ["gh", "pr", "merge", *repo_args, n, f"--{merge_cfg['method']}", "--delete-branch", "--match-head-commit", head_oid],
-        capture_output=True,
-        text=True,
-    )
-    after = gh_json(["pr", "view", *repo_args, n, "--json", "state,mergeCommit"]) or {}
+    for attempt in range(MERGE_ATTEMPTS):
+        if attempt:
+            snooze(15)
+        merged = gh_retry(
+            ["pr", "merge", *repo_args, n, f"--{merge_cfg['method']}", "--delete-branch", "--match-head-commit", head_oid],
+            retries=0,
+        )
+        after, err = _gh_read(["pr", "view", *repo_args, n, "--json", "state,mergeCommit"])
+        if after is None:
+            return unreadable("the PR after the merge call, so the merge may have landed (look at the PR first)", err)
+        if after.get("state") == "MERGED" or not any(text in merged.stderr for text in MERGE_RACES):
+            break
     if after.get("state") == "MERGED":
         merge_sha = (after.get("mergeCommit") or {}).get("oid", "")
         print(f"MERGED {merge_sha} ({tally})")

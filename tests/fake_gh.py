@@ -16,6 +16,21 @@ with open(scenario_path + ".log", "a", encoding="utf-8") as fh:
 merged_marker = scenario_path + ".merged"
 
 
+def call_count(call):
+    """How many times gh was called with these leading words, this call included."""
+    words = call.split()
+    with open(scenario_path + ".log", encoding="utf-8") as fh:
+        return sum(1 for line in fh if json.loads(line)[:len(words)] == words)
+
+
+# {"call": "pr view", "stderr": "...", "times": 2}: the first `times` calls fail (every call without it).
+for error in scenario.get("errors", []):
+    words = error["call"].split()
+    if args[:len(words)] == words and call_count(error["call"]) <= error.get("times", 10 ** 6):
+        print(error["stderr"], file=sys.stderr)
+        sys.exit(1)
+
+
 def flag_value(flag, default=""):
     return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else default
 
@@ -168,11 +183,30 @@ elif args[:2] == ["issue", "edit"]:
 elif args[:2] == ["issue", "comment"]:
     enforce_repo()
     print(scenario.get("commentUrl", "https://github.com/acme/widgets/issues/42#issuecomment-new"))
+elif args[:2] == ["api", "rate_limit"]:
+    print(json.dumps({"resources": scenario.get("rateLimit", {})}))
 elif args[0] == "api":
     if "graphql" in args:
         v = gql_vars()
         q = v.get("query", "")
-        if q.lstrip().startswith("mutation"):
+        if "statusCheckRollup" in q:
+            # merge-watch's poll. `polls` overrides one poll each ({"checks", "head", "state", "mergeable"}); the last repeats.
+            polls = scenario.get("polls") or [{}]
+            poll = polls[min(call_count("api graphql"), len(polls)) - 1]
+            done = {"pass": "SUCCESS", "fail": "FAILURE", "cancel": "CANCELLED", "skipping": "SKIPPED"}
+            nodes = [
+                {"name": c["name"], "status": "IN_PROGRESS" if c["bucket"] == "pending" else "COMPLETED",
+                 "conclusion": done.get(c["bucket"])}
+                for c in poll.get("checks", scenario.get("checks", []))
+            ]
+            view = scenario.get("view") or {}
+            print(json.dumps({"data": {"repository": {"pullRequest": {
+                "state": poll.get("state", "OPEN"),
+                "mergeable": poll.get("mergeable", "MERGEABLE"),
+                "headRefOid": poll.get("head", view.get("headRefOid", "deadbeef1111")),
+                "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": nodes}} if nodes else None}}]},
+            }}}}))
+        elif q.lstrip().startswith("mutation"):
             print(json.dumps(scenario.get("graphqlMutation", {})))
         elif "search(query:" in q:
             field_name = v.get("field", "Status")

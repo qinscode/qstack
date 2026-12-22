@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.19.0` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.19.1` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -555,8 +555,8 @@ Every destructive or external action is guarded in tested code (`tests/test_merg
 ### `merge-watch`
 1. **Trusted policy baseline:** `merge-watch`, `hold-check`, `pm`, and `worktree` leftover/sweep checks read team policy (`merge.*`, `worktree.*`, `pm.*`) from `origin/<defaultBranch>:.claude/qstack.json` (ignoring worktree overrides and `QSTACK_TEAM_FILE`), falling back to `<mainCheckout>/.claude/qstack.json` only when `.claude/qstack.json` is untracked on the default branch.
 2. **Refuses `CONFLICTING` PRs before watching** (GitHub dispatches no `pull_request` workflows on conflicts, so fast webhook checks would otherwise look green).
-3. **Waits up to 5 minutes for `merge.anchorCheck`** to register before evaluating greenness.
-4. **Never trusts `gh pr checks --watch`'s exit code** (which exits `0` on cancelled checks); gates strictly on every check bucket being `pass` or `skipping`.
+3. **Waits up to 5 minutes for `merge.anchorCheck`** to register before evaluating greenness, and stops the wait at once when a check fails, the PR gets a new push or a conflict, or it is closed or merged elsewhere.
+4. **Never reads a failed `gh` call as an answer:** it waits out GitHub's rate limit (up to 75 minutes), retries other failures, then refuses with `gh`'s own error. It gates strictly on every check bucket being `pass` or `skipping`.
 5. **Enforces holds & evidence mechanically:** checks `autonomy.mergeOnGreen` / `--approved` (or `autonomy.unattendedMerge` under `--unattended`), `merge.agentMerge`, `merge.holdPaths`, `merge.highRiskPaths` across all changed files including rename sources (empty file list = held), and SHA-bound `merge.requireEvidence` / `requireVerifiedKinds` / `verifyCommands`.
 6. **Enforces & completes high-risk self-approval:** refuses to merge a PR touching `merge.highRiskPaths` without a non-commented `merge.selfApproval.heading` section or with a missing/placeholder `statementLinePrefix` statement, and writes the `ciLinePrefix` result before merging (refusing if the CI line is missing).
 7. **Merges with `--<merge.method> --delete-branch`, never `--auto`.** Distinguishes local worktree branch-cleanup errors from failed merges so it never retries a landed merge.

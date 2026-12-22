@@ -95,6 +95,99 @@ class MergeWatchTest(unittest.TestCase):
         )
         self.assertIn("--repo", self.merge_calls()[0])
 
+    def polls(self):
+        return [c for c in self.calls() if c[:2] == ["api", "graphql"]]
+
+    def test_new_push_ends_the_watch_at_once(self):
+        running = [{"name": "ci/anchor", "bucket": "pending", "link": "u1"}]
+        out = self.watch({"checks": running, "view": {"headRefOid": "aaaa1111"}, "polls": [{}, {"head": "bbbb2222"}]})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("PR head changed while watching checks (aaaa1111 -> bbbb2222)", out.stdout)
+        self.assertEqual(len(self.polls()), 2)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_conflict_or_close_during_the_watch_ends_it(self):
+        running = [{"name": "ci/anchor", "bucket": "pending", "link": "u1"}]
+        for change, text in (({"mergeable": "CONFLICTING"}, "NOT MERGED - CONFLICTING"),
+                             ({"state": "CLOSED"}, "NOT MERGED - the PR is CLOSED")):
+            out = self.watch({"checks": running, "polls": [{}, change]})
+            self.assertEqual(out.returncode, 1)
+            self.assertIn(text, out.stdout)
+            self.assertEqual(len(self.polls()), 2)
+            self.assertEqual(self.merge_calls(), [])
+
+    def test_pr_merged_by_someone_else_during_the_watch(self):
+        out = self.watch({"checks": GREEN, "polls": [{"state": "MERGED"}]})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("MERGED already", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_failed_check_is_reported_while_others_still_run(self):
+        checks = [{"name": "ci/anchor", "bucket": "pending", "link": "u1"}, {"name": "lint", "bucket": "fail", "link": "u2"}]
+        out = self.watch({"checks": checks})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("NOT MERGED - a check is not pass/skipping (fail=1, pending=1)", out.stdout)
+        self.assertIn("fail\tlint\tu2", out.stdout)
+        self.assertIn("pending\tci/anchor\tu1", out.stdout)
+        self.assertEqual(len(self.polls()), 1)
+
+    def test_check_that_registers_late_is_waited_for(self):
+        late = GREEN + [{"name": "deploy", "bucket": "pending", "link": "u4"}]
+        out = self.watch({"checks": GREEN, "polls": [{"checks": GREEN}, {"checks": late}, {"checks": GREEN}]})
+        self.assertIn("MERGED abc1234", out.stdout)
+        self.assertEqual(len(self.polls()), 4)
+
+    def test_gate_reads_gh_pr_checks_not_the_poll(self):
+        checks = GREEN + [{"name": "host-tests", "bucket": "cancel", "link": "u9"}]
+        out = self.watch({"checks": checks, "polls": [{"checks": GREEN}]})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("cancel\thost-tests\tu9", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_rate_limit_is_waited_out_at_every_step(self):
+        limit = "GraphQL: API rate limit already exceeded for user ID 1."
+        for call in ("pr view", "api graphql", "pr checks", "api --paginate", "pr merge"):
+            out = self.watch({"checks": GREEN, "errors": [{"call": call, "stderr": limit, "times": 5}]})
+            self.assertEqual(out.returncode, 0, call + out.stdout + out.stderr)
+            self.assertIn("MERGED abc1234", out.stdout, call)
+            self.assertIn("rate limit reached", out.stderr, call)
+
+    def test_rate_limit_that_never_ends_refuses_with_its_real_reason(self):
+        for call in ("pr view", "api graphql", "pr checks"):
+            out = self.watch({"checks": GREEN, "errors": [{"call": call, "stderr": "gh: API rate limit exceeded"}]})
+            self.assertEqual(out.returncode, 1, call)
+            self.assertIn("API rate limit exceeded", out.stdout, call)
+            self.assertNotIn("never registered", out.stdout, call)
+            self.assertEqual(self.merge_calls(), [], call)
+
+    def test_other_gh_failures_are_retried_and_then_refuse(self):
+        body = "## High-risk self-approval\n- **CI result:** pending\n"
+        for call in ("pr view", "api graphql", "pr checks"):
+            scenario = {"checks": GREEN, "body": body, "errors": [{"call": call, "stderr": "HTTP 502", "times": 3}]}
+            self.assertIn("MERGED abc1234", self.watch(scenario).stdout, call)
+            del scenario["errors"][0]["times"]
+            out = self.watch(scenario)
+            self.assertEqual(out.returncode, 1, call)
+            self.assertIn("NOT MERGED - could not read", out.stdout, call)
+            self.assertIn("HTTP 502", out.stdout, call)
+            self.assertEqual(self.merge_calls(), [], call)
+
+    def test_unknown_pr_is_not_retried(self):
+        out = self.watch({"errors": [{"call": "pr view", "stderr": "GraphQL: Could not resolve to a PullRequest"}]})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("Could not resolve to a PullRequest", out.stdout)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_merge_race_is_retried_with_the_same_pinned_head(self):
+        for text in ("GraphQL: Base branch was modified. Review and try the merge again.", "GraphQL: Merge already in progress"):
+            out = self.watch({"checks": GREEN, "errors": [{"call": "pr merge", "stderr": text, "times": 2}]})
+            self.assertIn("MERGED abc1234", out.stdout)
+            self.assertEqual(len(self.merge_calls()), 3)
+            self.assertTrue(all(c[-2:] == ["--match-head-commit", "deadbeef1111"] for c in self.merge_calls()))
+        out = self.watch({"checks": GREEN, "errors": [{"call": "pr merge", "stderr": "Base branch was modified"}]})
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(len(self.merge_calls()), 5)
+
     def test_squash_method(self):
         self.watch({"checks": GREEN}, team={"method": "squash"})
         self.assertIn("--squash", self.merge_calls()[0])
