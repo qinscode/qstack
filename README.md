@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.20.1` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.20.2` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -204,6 +204,8 @@ Check whether a newer `qstack` version exists on GitHub, or update Claude Code, 
 qstack upgrade --check               # compare installed vs GitHub version (read-only)
 qstack upgrade --repo /path/to/repo  # update Claude + Codex + shim + .agents/skills/
 ```
+
+A session that is already open gets the new CLI too: an installed `bin/qstack` hands over to the newest version installed beside it (since `v0.20.2`; set `QSTACK_CLI=<path to bin/qstack>` to pin one). The rules and skills it has loaded stay as they were until it restarts.
 
 Manual equivalent for Claude Code only:
 

@@ -2,6 +2,7 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.20.2` (2026-12-22)** — An open session gets later fixes without a restart: an installed `bin/qstack` hands over to the newest version installed beside it. Before, a session kept the version it started with for as long as it ran. `QSTACK_CLI` pins one version.
 - **`v0.20.1` (2026-12-22)** — `task start` updates the dependencies of a worktree it adopts or reuses, by running `worktree.installCommand` when `worktree.depsProbe` already exists there. Before, the worktree kept the packages of its old commit and the first commit failed in a hook.
 - **`v0.20.0` (2026-12-22)** — Optional detailed log (`pace.detailLog: true`, experimental) for finding out where the workflow loses time:
   - **Commands:** every `qstack` command is logged with its exit code, duration, session id and version, plus the end of its output when it fails. `gh` retries and rate-limit waits are logged too.

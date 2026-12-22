@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -567,6 +568,70 @@ class QstackTest(unittest.TestCase):
                    extra_env={"PATH": agy_only + os.pathsep + "/usr/bin:/bin"})
         self.assertEqual(miss.returncode, 1)
         self.assertIn("requires CLI 'claude'", json.loads(miss.stdout)["errors"][0])
+
+
+class NewestInstalledCliTest(unittest.TestCase):
+    """An installed bin/qstack hands over to the newest version in the same plugin cache."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = os.path.join(self.tmp.name, "cache", "qstack", "qstack")
+        self.old = self.install("0.20.2", real=True)
+
+    def install(self, version, real=False, manifest=None):
+        root = os.path.join(self.cache, version)
+        os.makedirs(os.path.join(root, ".claude-plugin"))
+        if real:
+            for name in ("bin", "lib"):
+                shutil.copytree(os.path.join(ROOT, name), os.path.join(root, name), ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copy(os.path.join(ROOT, "defaults.json"), root)
+        else:
+            os.makedirs(os.path.join(root, "bin"))
+            with open(os.path.join(root, "bin", "qstack"), "w", encoding="utf-8") as fh:
+                fh.write(f"import sys\nprint({version!r}, sys.argv[1:], sys.stdin.read())\nsys.exit(7)\n")
+        with open(os.path.join(root, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": manifest or version}, fh)
+        return os.path.join(root, "bin", "qstack")
+
+    def run_old(self, *args, stdin="", **extra_env):
+        env = {k: v for k, v in os.environ.items() if k != "QSTACK_CLI"}
+        env.update(HOME=self.tmp.name, **extra_env)
+        return subprocess.run([sys.executable, "-I", self.old, *args], cwd=self.tmp.name, env=env, input=stdin,
+                              capture_output=True, text=True)
+
+    def assert_ran_itself(self, out):
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("qstack merge-watch <pr>", out.stdout)
+
+    def test_hands_over_to_the_highest_version_with_arguments_input_and_exit_code(self):
+        self.install("0.20.9")
+        self.install("0.100.0")
+        out = self.run_old("merge-watch", "42", "--no-merge", stdin="typed")
+        self.assertEqual(out.stdout.strip(), "0.100.0 ['merge-watch', '42', '--no-merge'] typed")
+        self.assertEqual(out.returncode, 7)
+
+    def test_newest_version_runs_itself(self):
+        self.install("0.19.2")
+        self.assert_ran_itself(self.run_old("--help"))
+
+    def test_partial_or_foreign_folders_are_ignored(self):
+        self.install("0.30.0", manifest="0.29.0")
+        os.unlink(self.install("0.31.0"))
+        self.install("0.32.0-beta")
+        os.makedirs(os.path.join(self.cache, "0.33.0"))
+        self.assert_ran_itself(self.run_old("--help"))
+
+    def test_qstack_cli_pins_the_version(self):
+        self.install("0.30.0")
+        self.assert_ran_itself(self.run_old("--help", QSTACK_CLI=self.old))
+
+    def test_a_checkout_never_hands_over(self):
+        self.install("0.30.0")
+        checkout = os.path.join(self.cache, "my-checkout")
+        shutil.copytree(os.path.join(self.cache, "0.20.2"), checkout)
+        self.old = os.path.join(checkout, "bin", "qstack")
+        self.assert_ran_itself(self.run_old("--help"))
 
 
 if __name__ == "__main__":
