@@ -146,8 +146,9 @@ What it does, so that you do not re-implement any of it by hand:
    webhook checks would show and it would look green).
 2. Waits up to 5 minutes for `cfg.merge.anchorCheck` to register (a check that runs on every PR;
    webhook checks register first and pass on their own).
-3. Blocks until the checks settle. The exit code of `gh pr checks --watch` is not a gate: it is 0
-   with a cancelled check.
+3. Waits until the checks settle (three hours at most). A failed check, a new push, a conflict or a
+   closed PR ends the wait at once. It waits out GitHub's rate limit by itself (up to 75 minutes)
+   and says so on stderr: leave it running.
 4. The gate: the anchor is present and every check is `pass` or `skipping`.
 5. When green, it merges only if nothing holds the PR (enforced against **trusted** `origin/<default>:.claude/qstack.json`, never a PR branch's edits): `cfg.autonomy.mergeOnGreen` is on,
    `cfg.merge.agentMerge` is not `never`, no changed path (rename sources included) matches
@@ -172,11 +173,11 @@ Flags:
 Wait for the background completion notification: do not poll, and do not run anything else against
 the branch meanwhile. Read the OUTPUT, not the notification's exit code:
 
-| Output starts with | Meaning | Then |
+| Result line starts with | Meaning | Then |
 |---|---|---|
 | `MERGED <sha>` | Merged. A second line may say only the local branch cleanup failed (a worktree still holds the branch): the merge has landed, never re-run it. | Record the sha for the final report; update the default branch (below). |
 | `GREEN … - not merged: <why>` | Every check passed, and the configuration or a hold kept the agent from merging. | Report the reason and leave the merge to the developer. |
-| `NOT MERGED - …` | A check failed, was cancelled, is still pending, never registered, or the PR conflicts. | Report the listed checks (bucket, name, link) and stop. |
+| `NOT MERGED - …` | A check failed, was cancelled, is still pending, never registered, or the PR conflicts. | Report the listed checks (bucket, name, link) and stop. `pending` rows next to a `fail` were still running: read their results too before you push a fix. |
 
 On `NOT MERGED`, do not merge, do not re-run failed jobs blind, do not push "fix CI" commits blind,
 and never merge around a red check: a red audit or a known flaky job is still red. Compare the

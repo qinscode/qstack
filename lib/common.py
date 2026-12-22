@@ -6,8 +6,10 @@ import datetime
 import errno
 import json
 import os
+import random
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -162,6 +164,53 @@ def gh_json(args):
         return json.loads(out.stdout)
     except ValueError:
         return None
+
+
+GH_RETRIES = 3
+GH_RETRY_SECONDS = 30
+RATE_LIMIT_MAX_WAIT_SECONDS = 75 * 60  # GitHub's quota window is one hour
+GH_PERMANENT_ERRORS = ("Could not resolve to", "gh auth login", "HTTP 401", "HTTP 404")
+
+
+def _rate_limit_wait_seconds():
+    """Seconds until GitHub answers this user again. Reading `rate_limit` costs no quota."""
+    out = run_cmd(["gh", "api", "rate_limit"])
+    try:
+        resources = json.loads(out.stdout)["resources"]
+        resets = [resources[name]["reset"] for name in ("core", "graphql") if resources[name]["remaining"] == 0]
+    except (ValueError, KeyError, TypeError):
+        resets = []
+    wait = max(resets) - time.time() if resets else 120  # none exhausted: a secondary limit
+    # Every watch on the machine hits the limit together; the random part keeps them from resuming together.
+    return max(wait, 30) + random.uniform(0, 60)
+
+
+def gh_retry(args, accept=None, retries=GH_RETRIES):
+    """Run gh, waiting out GitHub's rate limit and retrying other failures `retries` times.
+    Returns the last CompletedProcess. `accept(out)` marks a non-zero exit that still is an answer."""
+    waited = failures = 0
+    while True:
+        out = run_cmd(["gh", *args])
+        if out.returncode == 0 or (accept and accept(out)):
+            return out
+        if "rate limit" in out.stderr.lower():
+            wait = _rate_limit_wait_seconds()
+            if waited + wait > RATE_LIMIT_MAX_WAIT_SECONDS:
+                return out
+            print(f"qstack: GitHub API rate limit reached; trying again in {wait / 60:.0f} min", file=sys.stderr, flush=True)
+            waited += wait
+            snooze(wait)
+            continue
+        failures += 1
+        if failures > retries or any(text in out.stderr for text in GH_PERMANENT_ERRORS):
+            return out
+        snooze(GH_RETRY_SECONDS)
+
+
+def gh_error(out):
+    """One line that says why a gh call failed."""
+    lines = [line.strip() for line in (out.stderr or out.stdout or "").splitlines() if line.strip()]
+    return lines[0][:200] if lines else f"gh exited with code {out.returncode}"
 
 
 def parse_positive_int(raw, label):
