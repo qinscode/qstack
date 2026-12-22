@@ -84,9 +84,11 @@ perl -e 'alarm shift; exec @ARGV' "$CAP" codex exec -s read-only --color never \
 ### `antigravity` (`agy`)
 
 ```bash
-# CAP = entry.timeoutSeconds (600 / 900), MODEL = entry.model (empty when null)
+# CAP = entry.timeoutSeconds (600 / 900), MODEL = entry.model (empty when null), DIR = absolute path, no trailing slash
+GIT_COMMON="$(git -C "$DIR" rev-parse --path-format=absolute --git-common-dir)"
+AGY_SETTINGS='{"permissions":{"allow":["read_file('"$DIR"'/.git)","read_file('"$GIT_COMMON"')"],"deny":["mcp(*)"]}}'
 (cd "$DIR" && perl -e 'alarm shift; exec @ARGV' "$CAP" agy --sandbox \
-  --add-dir "$OUTDIR" ${MODEL:+--model "$MODEL"} \
+  --settings "$AGY_SETTINGS" --add-dir "$OUTDIR" ${MODEL:+--model "$MODEL"} \
   --print-timeout "${CAP}s" --log-file "$LOG" \
   --print "$(cat "$PROMPT_FILE")" < /dev/null > "$OUT" 2>> "$LOG")
 ```
@@ -95,6 +97,8 @@ perl -e 'alarm shift; exec @ARGV' "$CAP" codex exec -s read-only --color never \
 - **Always place `--print "$PROMPT"` LAST (or attach with `--print=...`).** `agy` consumes the very next argument after `-p` / `--print` as the prompt string — putting `--sandbox` after `-p` fails with exit 2.
 - **Always run from `(cd "$DIR" && ...)` and pass `--add-dir "$OUTDIR"`.** `agy` has no `-C` flag; cwd sets the repo root, and `--add-dir "$OUTDIR"` lets `agy` read saved issue files (`$OUTDIR/issue-<N>.md`) outside the workspace.
 - **Always redirect stdin (`< /dev/null`) and keep stdout clean (`> "$OUT" 2>> "$LOG"`).** `agy --print` prints the final review response cleanly to stdout; diagnostic logs go to `$LOG`.
+- **Always pass `--settings "$AGY_SETTINGS"`.** `--print` has nobody to answer a permission prompt: the first tool that needs one (any MCP tool, e.g. `batch_search` from the `agy-fast` plugin, or a worktree's `.git` file) cancels the whole run with exit 0 and an empty `$OUT`. A denied tool only returns an error, and `agy` carries on with its built-in file and shell tools. The setting lasts for this run only. Keep both git paths under `allow`: `$GIT_COMMON` lies outside a linked worktree, and without it every sandboxed `git` command exits 128, so `agy` reviews without seeing the diff.
+- **Never use `--dangerously-skip-permissions` instead** — it also approves file edits and shell commands. `--mode auto` does not help: the run is still cancelled.
 - **Omit `--model` when `model` is `null`** (run `agy models` to see exact labels accepted by the user's account, e.g. `"Claude Opus 5.5 (High)"`).
 - **Pre/post clean-tree verification is mandatory.** `agy --sandbox` isolates OS/network/sensitive paths (`~/.ssh`, `.env`), but allows writes inside the project directory. Capture `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-before-$TS.txt"` before launching any `antigravity` run and compare with `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" tree-snapshot "$DIR" > "$OUTDIR/tree-after-$TS.txt" && diff -u "$OUTDIR/tree-before-$TS.txt" "$OUTDIR/tree-after-$TS.txt"` after all runs complete. Never rely on `git status --porcelain` alone: it misses re-edits to already-`M` files and new or edited files inside already-untracked `?? dir/` directories. If `agy` modified or created any file in `<DIR>`, show the diff and revert the accidental edits immediately — a reviewer never edits the tree.
 
@@ -138,6 +142,7 @@ When `qstack reviewers` returns ≥2 entries:
 | `$LOG` shows | Meaning | Action |
 |---|---|---|
 | Hook error (`UserPromptSubmit Blocked`), invalid flag/model, HTTP 400, auth error, or "requires a newer version" before any work | Setup/model failure, not a review | Fix the cause (e.g. verify model name via `agy models` / `~/.codex/config.toml`, fix stale `.codex/hooks.json`), then retry once |
+| `soft-denying tool confirmation "<tool>"` (`agy`) | A tool needed a permission prompt, so `agy` cancelled the run | Check that `--settings "$AGY_SETTINGS"` was passed and `$DIR` is absolute, add the named tool to its `deny` list if it is not covered, then retry once |
 | Banner/startup only, then silence — no tool calls, no narrative, empty `$OUT` | API/network hang | Retry ONCE; if it hangs again proceed without that reviewer and say so explicitly |
 | Real tool calls / `exec` blocks reading diff/specs, possibly partial narrative | **Healthy but too slow** — hit the cap while working | Harvest partial leads from `$LOG` (for Codex: `rg -n '^codex$' "$LOG"`), then retry ONCE with `largeTimeoutSeconds` (`900`) and the **budget paragraph** below |
 
