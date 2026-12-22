@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 from lib import PLUGIN_ROOT
 from lib.common import file_lock, gh_json, git, run_cmd
@@ -17,6 +18,7 @@ from lib.events import emit_event, parse_iso_utc
 # A merged worktree that merge-watch did not remove may still serve a follow-up in a live session,
 # so the unattended sweep leaves it alone for this long after the merge.
 MERGED_SWEEP_GRACE = datetime.timedelta(hours=24)
+BACKGROUND_SWEEP_INTERVAL_SECONDS = 60 * 60
 
 
 def parse_worktree_list_porcelain(output):
@@ -397,6 +399,9 @@ def start_background_cleanup(cfg):
 
     Detached, because deleting dependencies takes minutes: longer than a SessionStart hook may run, and
     a closed terminal or Ctrl+C must not stop it halfway. Never raises into the caller.
+
+    At most once an hour: a sweep asks GitHub about every clean worktree, and one that waits 24 hours
+    after the merge gains nothing from running after each of a day's merges.
     """
     main_checkout = cfg.main_checkout
     if not main_checkout or not cfg.data["autonomy"].get("cleanupWorktreeOnMerge"):
@@ -410,9 +415,13 @@ def start_background_cleanup(cfg):
         log_path = _sweep_state_path(main_checkout, "log")
         if not log_path:
             return
-        # Append: a second start must not truncate the log of a sweep that is still running.
-        if os.path.isfile(log_path) and os.path.getsize(log_path) > 1_000_000:
-            os.unlink(log_path)
+        if os.path.isfile(log_path):
+            # Every background sweep writes the log, so its age is the time since the last one.
+            if 0 <= time.time() - os.path.getmtime(log_path) < BACKGROUND_SWEEP_INTERVAL_SECONDS:
+                return
+            # Append below: a second start must not truncate the log of a sweep that is still running.
+            if os.path.getsize(log_path) > 1_000_000:
+                os.unlink(log_path)
         with open(log_path, "a", encoding="utf-8") as log:
             subprocess.Popen(
                 [sys.executable, "-I", os.path.join(PLUGIN_ROOT, "bin", "qstack"),

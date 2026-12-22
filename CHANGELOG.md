@@ -2,6 +2,7 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.19.2` (2026-12-22)** — The background worktree cleanup after `pull-main` runs at most once an hour, so a busy day of merges no longer spends GitHub's API quota on it.
 - **`v0.19.1` (2026-12-22)** — `merge-watch` survives GitHub's API rate limit and stops waiting as soon as the outcome is known:
   - **Rate limit:** it waits until GitHub's quota resets and carries on, and retries other `gh` failures. When it gives up it prints `gh`'s own error; before, a failed call was reported as "anchor check never registered".
   - **Early stop:** a new push, a conflict, a closed PR or a failed check ends the watch within a minute. Checks still running at that point are listed as `pending`.
