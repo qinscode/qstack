@@ -190,6 +190,20 @@ class MergedSweepTest(unittest.TestCase):
         self.assertFalse(os.path.exists(wt))
         self.assertTrue(os.path.isdir(fresh))
 
+    def test_pull_main_sweeps_at_most_once_an_hour(self):
+        self.add("feat-recent", merged_hours=1)
+        log = os.path.join(self.repo, ".git", "qstack-worktree-sweep.log")
+        for minutes, starts in ((5, False), (59, False), (61, True)):
+            self.write(log, "Applied: removed=0 failed=0\n")
+            then = time.time() - minutes * 60
+            os.utime(log, (then, then))
+            with mock.patch.object(worktree, "subprocess") as subprocess_, \
+                    mock.patch.object(worktree, "load_trusted_team_config",
+                                      return_value=({"worktree": {"dir": ".worktree"}}, None)):
+                worktree.start_background_cleanup(types.SimpleNamespace(
+                    main_checkout=self.repo, data={"autonomy": {"cleanupWorktreeOnMerge": True}}))
+            self.assertEqual(subprocess_.Popen.called, starts, f"{minutes} minutes after the last sweep")
+
     def test_pull_main_starts_nothing_when_the_switch_is_off(self):
         wt = self.add("feat-off")
         self.set_cleanup(False)
