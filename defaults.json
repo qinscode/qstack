@@ -223,6 +223,7 @@
       "heartbeatMinutes": 15
     },
     "trialLog": "~/.claude/qstack/trial-log.tsv",
-    "eventLog": "~/.claude/qstack/events.jsonl"
+    "eventLog": "~/.claude/qstack/events.jsonl",
+    "detailLog": false
   }
 }

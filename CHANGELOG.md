@@ -2,6 +2,11 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.20.0` (2026-12-22)** — Optional detailed log (`pace.detailLog: true`, experimental) for finding out where the workflow loses time:
+  - **Commands:** every `qstack` command is logged with its exit code, duration, session id and version, plus the end of its output when it fails. `gh` retries and rate-limit waits are logged too.
+  - **Problems and fixes:** `qstack log --where … --problem … --cause … --fix …` writes down a workflow problem and what solved it. The session rules ask agents to use it while the switch is on.
+  - **`qstack stats`** shows runs and average time per command, `gh` retries, `merge-watch` runs that ended without a result, and the logged problems.
+  - **`merge_watch.result`** now names the failed checks and the checks that finished last, with the switch on or off.
 - **`v0.19.2` (2026-12-22)** — The background worktree cleanup after `pull-main` runs at most once an hour, so a busy day of merges no longer spends GitHub's API quota on it.
 - **`v0.19.1` (2026-12-22)** — `merge-watch` survives GitHub's API rate limit and stops waiting as soon as the outcome is known:
   - **Rate limit:** it waits until GitHub's quota resets and carries on, and retries other `gh` failures. When it gives up it prints `gh`'s own error; before, a failed call was reported as "anchor check never registered".

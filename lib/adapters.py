@@ -182,6 +182,9 @@ def cmd_session_context(cfg, args):
             .replace("{{AUTONOMY_OFF}}", ", ".join(off) or "none")
             .replace("{{EFFECTIVE_FACTS}}", effective_facts)
             .replace("{{PLUGIN_ROOT}}", PLUGIN_ROOT))
+    if pace.get("detailLog") is True:
+        with open(os.path.join(PLUGIN_ROOT, "rules", "detail-log.md"), encoding="utf-8") as fh:
+            text = text.rstrip("\n") + "\n\n" + fh.read().replace("{{PLUGIN_ROOT}}", PLUGIN_ROOT)
     if ns.runtime in ("codex", "antigravity"):
         with open(os.path.join(PLUGIN_ROOT, "rules", f"{ns.runtime}.md"), encoding="utf-8") as fh:
             adapter_text = fh.read().replace("{{PLUGIN_ROOT}}", PLUGIN_ROOT)

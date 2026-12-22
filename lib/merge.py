@@ -63,7 +63,7 @@ def _read_checks(repo_args, number):
 
 
 def _read_progress(repo_slug, number):
-    """The PR's state, mergeable and head SHA, plus its check names and whether any is pending or failed."""
+    """The PR's state, mergeable and head SHA, plus its check names, the pending ones, and whether any failed."""
     if repo_slug:
         owner, name = repo_slug.split("/", 1)
         repo_fields = ["-f", f"owner={owner}", "-f", f"name={name}"]
@@ -80,8 +80,8 @@ def _read_progress(repo_slug, number):
             "mergeable": pr["mergeable"],
             "head": pr["headRefOid"],
             "names": {c.get("name") or c.get("context") for c in contexts},
-            "pending": any(c.get("status", "COMPLETED") != "COMPLETED" or c.get("state") in ("PENDING", "EXPECTED")
-                           for c in contexts),
+            "pending": sorted(str(c.get("name") or c.get("context")) for c in contexts
+                              if c.get("status", "COMPLETED") != "COMPLETED" or c.get("state") in ("PENDING", "EXPECTED")),
             "failed": any(c.get("conclusion") in ("FAILURE", "TIMED_OUT", "ACTION_REQUIRED")
                           or c.get("state") in ("FAILURE", "ERROR") for c in contexts),
         }, None
@@ -225,6 +225,8 @@ def cmd_merge_watch(cfg, args):
     unattended = "--unattended" in flags
     started = time.monotonic()
     head_branch = ""
+    # For the event log: what the wait was spent on. `lastPending` are the checks that finished last.
+    watched = {"polls": 0, "lastPending": [], "failedChecks": []}
 
     def log_outcome(outcome, head_oid="", reasons=None, why=None, merge_sha=None, worktree_cleanup=None):
         emit_event(cfg, "merge_watch.result", {
@@ -239,6 +241,7 @@ def cmd_merge_watch(cfg, args):
             "why": why,
             "mergeSha": merge_sha,
             "worktreeCleanup": worktree_cleanup,
+            **watched,
         })
 
     try:
@@ -356,6 +359,8 @@ def cmd_merge_watch(cfg, args):
             return head_changed(pr["head"])
         if pr["mergeable"] == "CONFLICTING":
             return conflicting(head_oid)
+        watched["polls"] = poll + 1
+        watched["lastPending"] = pr["pending"] or watched["lastPending"]
         quiet = 0 if pr["pending"] else quiet + 1
         settled = quiet >= 2 and (registered(pr["names"]) or poll >= ANCHOR_POLLS)
         if not (settled or pr["failed"]):
@@ -378,6 +383,7 @@ def cmd_merge_watch(cfg, args):
         counts[c.get("bucket")] = counts.get(c.get("bucket"), 0) + 1
     tally = ", ".join(f"{bucket}={count}" for bucket, count in sorted(counts.items())) or "no checks"
     bad = [c for c in current if c.get("bucket") not in ("pass", "skipping")]
+    watched["failedChecks"] = [c.get("name") for c in bad if c.get("bucket") != "pending"]
     if bad or not registered({c.get("name") for c in current}):
         why = "a check is not pass/skipping" if bad else (
             f"anchor check '{anchor}' never registered" if anchor else "no checks reported")

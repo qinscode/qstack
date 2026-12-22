@@ -310,6 +310,9 @@ def cmd_doctor(cfg, args):
     pm_mode_val = data["autonomy"].get("pmMode")
     if pm_mode_val is not None and (not isinstance(pm_mode_val, str) or pm_mode_val.strip().lower() not in valid_pm_modes):
         add("FAIL", f"autonomy.pmMode = {pm_mode_val!r}: must be one of {', '.join(valid_pm_modes)}")
+    detail_log = (data.get("pace") or {}).get("detailLog")
+    if detail_log is not None and not isinstance(detail_log, bool):
+        add("FAIL", f"pace.detailLog = {detail_log!r}: must be a boolean")
     ap_cfg = (data.get("pace") or {}).get("autopilot")
     if isinstance(ap_cfg, dict):
         for key, minimum in (("maxIterations", 1), ("maxStagnant", 1), ("budgetMinutes", 5), ("heartbeatMinutes", 1)):

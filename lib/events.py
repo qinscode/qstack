@@ -29,6 +29,10 @@ def parse_iso_utc(raw_ts):
     return dt.astimezone(datetime.timezone.utc)
 
 
+# Set by lib/detail_log.py while a command runs with the detailed log on: ties its events to one run.
+RUN_CONTEXT = None
+
+
 def resolve_event_log_path(cfg):
     """Resolve the personal JSONL event log path, or None when disabled."""
     if "QSTACK_EVENT_LOG" in os.environ:
@@ -41,11 +45,11 @@ def resolve_event_log_path(cfg):
 
 
 def emit_event(cfg, event_name, data=None):
-    """Best-effort append to the personal JSONL event log. Never raises into callers."""
+    """Best-effort append to the personal JSONL event log. Never raises; False when nothing was written."""
     try:
         path = resolve_event_log_path(cfg)
         if not path:
-            return
+            return False
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -55,10 +59,15 @@ def emit_event(cfg, event_name, data=None):
             "repo": (cfg.data.get("repo") or {}).get("slug"),
             "data": data if isinstance(data, dict) else {},
         }
-        with open(path, "a", encoding="utf-8") as fh:
+        if RUN_CONTEXT:
+            record["run"] = RUN_CONTEXT
+        # Owner-only: the detailed log keeps the output of failed commands.
+        fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+        with open(fd, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return True
     except Exception:
-        pass
+        return False
 
 
 def _read_events(path, cutoff_utc, repo_filter):
@@ -164,7 +173,10 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
     ap_breakers = 0
     task_starts = {}
     issue_merges = {}
-
+    commands = {}
+    open_runs = {}
+    gh_retries = {"rateLimit": 0, "other": 0, "waitSeconds": 0}
+    problems = []
     for item in events:
         name = item.get("event")
         data = item.get("data") or {}
@@ -225,6 +237,19 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
             sweep_runs += 1
             sweep_removed += int(data.get("removed") or 0)
             sweep_failures += int(data.get("failed") or 0)
+        elif name == "command.start":
+            open_runs[(item.get("run") or {}).get("id")] = str(data.get("command"))
+        elif name == "command.run":
+            open_runs.pop((item.get("run") or {}).get("id"), None)
+            entry = commands.setdefault(str(data.get("command")), {"runs": 0, "failed": 0, "totalMs": 0})
+            entry["runs"] += 1
+            entry["failed"] += 1 if data.get("exitCode") != 0 else 0
+            entry["totalMs"] += int(data.get("durationMs") or 0)
+        elif name == "gh.retry":
+            gh_retries["rateLimit" if "rate limit" in str(data.get("error")).lower() else "other"] += 1
+            gh_retries["waitSeconds"] += int(data.get("waitSeconds") or 0)
+        elif name == "problem.logged":
+            problems.append({"ts": item.get("ts"), "repo": item_repo, **data})
         elif name == "autopilot.start":
             ap_started += 1
         elif name == "autopilot.tick":
@@ -309,6 +334,10 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
             "total": trial_total,
             "bySkill": trial_by_skill,
         },
+        "commands": commands,
+        "noResult": dict(Counter(open_runs.values())),
+        "ghRetries": gh_retries,
+        "problems": problems,
     }
 
 
@@ -369,4 +398,17 @@ def cmd_stats(cfg, args):
     )
     trial_txt = ", ".join(f"{k}={v}" for k, v in tr["bySkill"].items()) or "none"
     print(f"  Trials:         total={tr['total']} ({trial_txt})")
+    if summary["commands"]:
+        print("  Commands (exit code other than 0 = nonzero):")
+        for name, entry in sorted(summary["commands"].items(), key=lambda kv: -kv[1]["totalMs"]):
+            print(f"    - {name}: runs={entry['runs']} nonzero={entry['failed']} avg={_fmt_ms(round(entry['totalMs'] / entry['runs']))}")
+    for name, count in summary["noResult"].items():
+        print(f"  No result:      {count}x {name} (still running, or killed)")
+    gh = summary["ghRetries"]
+    if gh["rateLimit"] or gh["other"]:
+        print(f"  gh retries:     rate-limit={gh['rateLimit']} other={gh['other']} waited={gh['waitSeconds'] // 60}m")
+    if summary["problems"]:
+        print(f"  Problems:       {len(summary['problems'])} (newest 10; all with --json)")
+        for note in summary["problems"][-10:]:
+            print(f"    - {str(note['ts'])[:10]} [{note.get('where')}] {note.get('problem')} -> {note.get('fix')}")
     return 0
