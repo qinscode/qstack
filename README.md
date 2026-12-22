@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.18.2` (2026-12-18) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.19.0` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -640,6 +640,7 @@ qstack/
 │   ├── test_worktree.py        # sweep --merged, background cleanup after pull-main, sweep lock
 │   ├── test_board_and_task.py  # board-sync, pull-main, task CLI against real git repos
 │   ├── test_evolution.py       # probe, evidence, events/stats, worktree sweep, sync-antigravity
+│   ├── test_reviewers.py       # agy review permissions and probe
 │   ├── test_autopilot.py       # autopilot breakers, trail audit, patch-id carry-over, --unattended
 │   ├── test_dashboard.py       # dashboard data collectors, static HTML export, loopback server
 │   ├── test_evals.py           # eval schema validation, sandbox isolation, graders, stats, reports

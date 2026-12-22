@@ -21,6 +21,12 @@ REVIEWER_ALIASES = {"agy": "antigravity"}
 HOST_RUNTIMES = ("claude", "antigravity", "codex")
 DEFAULT_PRIORITY = ["codex", "claude", "antigravity"]
 PROBE_PROMPT = "Reply with exactly OK and nothing else."
+# agy only fails once a tool needs a confirmation, so its probe has to use a tool: the reply is the file's content.
+AGY_PROBE_FILE = "probe.txt"
+AGY_PROBE_PROMPT = (
+    f"Read the file {AGY_PROBE_FILE} in the current directory with your file viewing tool, "
+    "then reply with exactly its content and nothing else."
+)
 
 
 def _truthy_env(value):
@@ -306,7 +312,33 @@ def _first_diagnostic_line(*texts):
     return chosen if len(chosen) <= 200 else chosen[:197] + "..."
 
 
-def probe_reviewer(entry, timeout_seconds=30):
+def agy_review_settings(repo_dir, git_common_dir):
+    """Return the `agy --settings` JSON for a non-interactive review of `repo_dir`.
+
+    `agy --print` cancels the whole run (exit 0, empty output) when a tool needs a confirmation, while a
+    denied tool only returns an error the model works around. So every MCP tool is denied. Reading git data
+    is allowed: agy asks before it reads a worktree's `.git` pointer file, and without the common git
+    directory, which lies outside a linked worktree, every sandboxed `git` command exits 128.
+    """
+    return json.dumps({
+        "permissions": {
+            "allow": [f"read_file({os.path.join(repo_dir, '.git')})", f"read_file({git_common_dir})"],
+            "deny": ["mcp(*)"],
+        }
+    })
+
+
+def _agy_refused_tool(log_path):
+    """Return the tool whose unanswered confirmation made `agy --print` cancel the run, else None."""
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as fh:
+            match = re.search(r'soft-denying tool confirmation "([^"]+)"', fh.read())
+    except OSError:
+        return None
+    return match.group(1) if match else None
+
+
+def probe_reviewer(entry, timeout_seconds=60):
     """Run a minimal read-only live probe against a reviewer CLI backend."""
     backend = entry["backend"]
     model = entry.get("model")
@@ -318,6 +350,7 @@ def probe_reviewer(entry, timeout_seconds=30):
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
             out_file = os.path.join(tmpdir, "reply.txt")
+            agy_log = os.path.join(tmpdir, "agy.log")
             if backend == "codex":
                 cmd = [
                     "codex", "exec", "--skip-git-repo-check", "-s", "read-only", "--color", "never",
@@ -326,11 +359,15 @@ def probe_reviewer(entry, timeout_seconds=30):
                     "-o", out_file, "-C", tmpdir, PROBE_PROMPT,
                 ]
             elif backend == "antigravity":
+                with open(os.path.join(tmpdir, AGY_PROBE_FILE), "w", encoding="utf-8") as fh:
+                    fh.write("OK\n")
                 cmd = [
                     "agy", "--sandbox",
+                    "--settings", agy_review_settings(tmpdir, os.path.join(tmpdir, ".git")),
                     *(["--model", model] if model else []),
                     "--print-timeout", f"{timeout_seconds}s",
-                    "--print", PROBE_PROMPT,
+                    "--log-file", agy_log,
+                    "--print", AGY_PROBE_PROMPT,
                 ]
             elif backend == "claude":
                 cmd = [
@@ -363,6 +400,10 @@ def probe_reviewer(entry, timeout_seconds=30):
             else:
                 reply = (res.stdout or "").strip()
 
+            refused = _agy_refused_tool(agy_log) if backend == "antigravity" else None
+            if refused:
+                err = f"agy cancelled the run: tool {refused} needs a confirmation"
+                return {"ok": False, "latencyMs": elapsed_ms(), "error": err, "reply": reply or None}
             if res.returncode != 0:
                 diag = _first_diagnostic_line(res.stderr, res.stdout, reply) or f"exit {res.returncode}"
                 return {"ok": False, "latencyMs": elapsed_ms(), "error": diag, "reply": reply or None}
@@ -380,7 +421,7 @@ def probe_reviewer(entry, timeout_seconds=30):
         return {"ok": False, "latencyMs": elapsed_ms(), "error": str(err), "reply": None}
 
 
-def _backend_status_map(rev_cfg, run_probe=False, probe_timeout=30):
+def _backend_status_map(rev_cfg, run_probe=False, probe_timeout=60):
     status = {}
     for name in ("codex", "claude", "antigravity"):
         meta = REVIEWER_BACKENDS[name]
@@ -928,7 +969,7 @@ def cmd_reviewers_setup(cfg, args):
     parser.add_argument("--disable", action="append", default=None, help="comma-separated reviewer backends to disable")
     parser.add_argument("--model", action="append", default=None, help="override default model '<backend>=<model|default>'")
     parser.add_argument("--probe", action="store_true", help="live-probe installed CLIs before configuring")
-    parser.add_argument("--probe-timeout", type=int, default=30, help="per-backend probe timeout seconds (default: 30)")
+    parser.add_argument("--probe-timeout", type=int, default=60, help="per-backend probe timeout seconds (default: 60)")
     parser.add_argument("--show", action="store_true", help="print status, matrix, and setup guidance without writing")
     parser.add_argument("--yes", action="store_true", help="apply flag updates without prompting")
     parser.add_argument("--interactive", action="store_true", help=argparse.SUPPRESS)
@@ -1112,7 +1153,7 @@ def cmd_reviewers(cfg, args):
     )
     parser.add_argument("--large", action="store_true", help="use largeTimeoutSeconds")
     parser.add_argument("--probe", action="store_true", help="run a minimal live prompt against each reviewer")
-    parser.add_argument("--probe-timeout", type=int, default=30, help="per-backend probe timeout seconds (default: 30)")
+    parser.add_argument("--probe-timeout", type=int, default=60, help="per-backend probe timeout seconds (default: 60)")
     parser.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
     try:
         ns = parser.parse_args(args)
