@@ -2,11 +2,15 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
-- **`v0.18.3` (2026-12-22)** — `merge-watch` survives GitHub's API rate limit and stops waiting as soon as the outcome is known:
+- **`v0.19.1` (2026-12-22)** — `merge-watch` survives GitHub's API rate limit and stops waiting as soon as the outcome is known:
   - **Rate limit:** it waits until GitHub's quota resets and carries on, and retries other `gh` failures. When it gives up it prints `gh`'s own error; before, a failed call was reported as "anchor check never registered".
   - **Early stop:** a new push, a conflict, a closed PR or a failed check ends the watch within a minute. Checks still running at that point are listed as `pending`.
   - **Merge races:** "Base branch was modified" and "Merge already in progress" are retried with the same pinned head commit.
   - **Three-hour cap:** a check that never finishes no longer keeps the watch running forever.
+- **`v0.19.0` (2026-12-22)** — Antigravity (`agy`) peer reviews no longer end with an empty report when `agy` has MCP plugins installed:
+  - **No MCP tools in a review:** the `agy` command denies every MCP tool for that run only, so `agy` reviews with its built-in file and shell tools. Before, the first MCP call waited for a permission prompt nobody could answer and cancelled the run with exit `0`.
+  - **Reviews in a worktree:** `agy` may read the repository's git data. Before, reading the worktree's `.git` file cancelled the run the same way, and every sandboxed `git` command failed with exit `128`, so `agy` could not see the diff.
+  - **`--probe` catches it:** the `agy` probe now reads a file instead of only answering, and names the tool when a permission prompt cancelled the run. The default `--probe-timeout` is now 60 seconds instead of 30, because an `agy` start alone can take 20.
 - **`v0.18.2` (2026-12-18)** — With `autonomy.cleanupWorktreeOnMerge` on, every merged PR's worktree gets cleaned up, not only those `merge-watch` merged itself:
   - **Missed cleanups finish on their own:** `pull-main` starts a detached background sweep (`worktree sweep --merged --apply`) for PRs that were held, merged by hand or interrupted. It removes a worktree only when a merged PR has its exact `HEAD`, 24 hours have passed and no process is using it.
   - **`merge-watch` on an already merged PR** now runs the cleanup step and exits `0` instead of reporting `NOT MERGED`.

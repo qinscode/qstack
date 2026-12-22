@@ -26,7 +26,7 @@ from lib.worktree import parse_worktree_list_porcelain
 def cmd_doctor(cfg, args):
     parser = argparse.ArgumentParser(prog="qstack doctor", allow_abbrev=False)
     parser.add_argument("--probe", action="store_true", help="live-probe enabled default reviewers")
-    parser.add_argument("--probe-timeout", type=int, default=30, help="per-backend probe timeout seconds (default: 30)")
+    parser.add_argument("--probe-timeout", type=int, default=60, help="per-backend probe timeout seconds (default: 60)")
     try:
         ns = parser.parse_args(args)
     except SystemExit as exc:
