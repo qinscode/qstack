@@ -187,6 +187,15 @@ def _rate_limit_wait_seconds():
     return max(wait, 30) + random.uniform(0, 60)
 
 
+# Called with (call, error, wait in seconds or None when giving up); lib/detail_log.py sets it.
+gh_retry_listener = None
+
+
+def _tell_listener(args, out, wait):
+    if gh_retry_listener:
+        gh_retry_listener(" ".join(args[:2]), gh_error(out), None if wait is None else round(wait))
+
+
 def gh_retry(args, accept=None, retries=GH_RETRIES):
     """Run gh, waiting out GitHub's rate limit and retrying other failures `retries` times.
     Returns the last CompletedProcess. `accept(out)` marks a non-zero exit that still is an answer."""
@@ -198,14 +207,18 @@ def gh_retry(args, accept=None, retries=GH_RETRIES):
         if "rate limit" in out.stderr.lower():
             wait = _rate_limit_wait_seconds()
             if waited + wait > RATE_LIMIT_MAX_WAIT_SECONDS:
+                _tell_listener(args, out, None)
                 return out
+            _tell_listener(args, out, wait)
             print(f"qstack: GitHub API rate limit reached; trying again in {wait / 60:.0f} min", file=sys.stderr, flush=True)
             waited += wait
             snooze(wait)
             continue
         failures += 1
         if failures > retries or any(text in out.stderr for text in GH_PERMANENT_ERRORS):
+            _tell_listener(args, out, None)
             return out
+        _tell_listener(args, out, GH_RETRY_SECONDS)
         snooze(GH_RETRY_SECONDS)
 
 

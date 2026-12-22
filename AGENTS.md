@@ -7,7 +7,7 @@
 - `bin/qstack` — Python 3.12+ stdlib CLI entrypoint (`python3 -I` isolated-mode safe).
 - `bin/qstack-npx.mjs` & `package.json` — Zero-dependency `npx` wrapper (`npx @qinscode/qstack`) launching `python3 -I bin/qstack` with native TTY pass-through and ephemeral cache persistence (`_npx`, `pnpm dlx`, `bunx`).
 - `install.sh` — Zero-dependency POSIX `sh` bootstrap script that checks Python 3.12+, locates/fetches `qstack`, and launches `qstack install`.
-- `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `tui`, `installer`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `autopilot`, `trail`, `tree`, `project`, `pm`, `dashboard_proxy`, `upstream`, `common`).
+- `lib/` — Flat stdlib modules implementing all CLI subcommands (`config`, `adapters`, `tui`, `installer`, `merge`, `board`, `task`, `worktree`, `pull_main`, `reviewers`, `doctor`, `evidence`, `events`, `detail_log`, `autopilot`, `trail`, `tree`, `project`, `pm`, `dashboard_proxy`, `upstream`, `common`).
 - `plugins/qstack-dashboard/` — Optional companion plugin (`qstack-dashboard@qstack`) registered in `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, containing `.claude-plugin/`, `.codex-plugin/`, `bin/qstack-dashboard`, `dashboard_lib/` (`dashboard`, `dashboard_data`, `dashboard_ui`), and `skills/dashboard/`.
 - `defaults.json` — Layer-1 schema and default configuration values.
 - `.claude/qstack.json` — `qstack`'s own team configuration: this repository ships through the gate it gives other repositories (see Change Process).
@@ -63,6 +63,7 @@ How a change reaches `main`. `claude plugin update` and `qstack upgrade` install
    | `sdd` (`skills/sdd`, `docs/sdd-guide.md`) | `v0.12.0` (2026-11-28) | not measured (a skill emits no event) | 2026-12-28 |
    | `install` TUI, `install.sh`, `npx` entrypoint (`lib/installer.py`, `lib/tui.py`, `bin/qstack-npx.mjs`) | `v0.10.3` (2026-11-28) | not measured | 2026-12-28 |
    | `evals/` deliverable suites and runtime probes | `v0.10.2` (2026-11-28) | dev-time only; judged by whether a `LESSONS.md` finding came from them | 2026-12-28 |
+   | `pace.detailLog`, `qstack log` (`lib/detail_log.py`, `rules/detail-log.md`) | `v0.20.0` (2026-12-22) | for `qinscode/dust-iq`; `session-context` adds its rule only while the switch is on. Counted by `command.run` and `problem.logged` events | 2027-01-21 |
 
 5. **`evals/` and `plugins/qstack-dashboard/` never gate the core.** The core CLI (`bin/qstack`, `lib/`) must not import from either — the one hand-off is `lib/dashboard_proxy.py`, which loads the dashboard lazily and only for `qstack dashboard` — and a core PR is not blocked on extending them.
 
@@ -167,6 +168,7 @@ Test modules (for targeted debugging when needed):
 - `tests/test_merge_watch.py` — merge gates, anchor checks, holds, high-risk self-approval, sprint naming.
 - `tests/test_board_and_task.py` — `board-sync`, `pull-main`, `task` CLI against temporary git repos.
 - `tests/test_worktree.py` — `worktree sweep --merged` refusals, background cleanup after `pull-main`, sweep lock and interruption.
+- `tests/test_detail_log.py` — `pace.detailLog` on and off, what a command log leaves out, `gh.retry`, `qstack log`, and their `stats`.
 - `tests/test_evolution.py` — `python3 -I` smoke, reviewer `--probe`, `evidence`, `events`/`stats`, `worktree sweep`, `sync-antigravity`.
 - `tests/test_autopilot.py` — `autopilot` state machine, circuit breakers, `trail` ledger, unattended merge gates.
 - `tests/test_dashboard.py` — optional `qstack-dashboard` companion plugin discovery/proxy, data snapshot, static HTML build, loopback server.

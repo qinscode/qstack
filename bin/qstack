@@ -40,6 +40,9 @@ Usage (run from any checkout or worktree of the project):
                                 SHA-bound verification evidence ledger (with patch-id carry-over for review)
   qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
                                 summarize workflow events and arena/swarm trials
+  qstack log --where <w> --problem <p> --fix <f> [--cause <c>] [--minutes N]
+                                write down a workflow problem and what solved it (experimental; see
+                                pace.detailLog); `qstack stats` lists them
   qstack dashboard [serve|build|data] [...]
                                 optional project-scoped progress dashboard proxy (requires the
                                 optional `qstack-dashboard` companion plugin)
@@ -103,6 +106,7 @@ from lib.config import (  # noqa: E402
     cmd_worker_rules,
 )
 from lib.dashboard_proxy import cmd_dashboard  # noqa: E402
+from lib.detail_log import cmd_log, run_command  # noqa: E402
 from lib.doctor import cmd_doctor  # noqa: E402
 from lib.events import cmd_stats  # noqa: E402
 from lib.evidence import cmd_evidence, cmd_verify  # noqa: E402
@@ -137,6 +141,7 @@ COMMANDS = {
     "verify": cmd_verify,
     "evidence": cmd_evidence,
     "stats": cmd_stats,
+    "log": cmd_log,
     "dashboard": cmd_dashboard,
     "pm": cmd_pm,
     "board-sync": cmd_board_sync,
@@ -154,7 +159,7 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in COMMANDS:
         print(__doc__.strip(), file=sys.stderr if argv and argv[0] not in ("-h", "--help", "help") else sys.stdout)
         return 0 if argv and argv[0] in ("-h", "--help", "help") else 2
-    return COMMANDS[argv[0]](Config(), argv[1:])
+    return run_command(Config(), argv[0], COMMANDS[argv[0]], argv[1:])
 
 
 if __name__ == "__main__":
