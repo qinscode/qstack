@@ -180,7 +180,9 @@ def _rate_limit_wait_seconds():
         resets = [resources[name]["reset"] for name in ("core", "graphql") if resources[name]["remaining"] == 0]
     except (ValueError, KeyError, TypeError):
         resets = []
-    wait = max(resets) - time.time() if resets else 120  # none exhausted: a secondary limit
+    # GitHub keeps more than one GraphQL counter per user and `rate_limit` shows only one of them, so a
+    # refused call with quota left here (or a secondary limit) is worth another try soon.
+    wait = max(resets) - time.time() if resets else 60
     # Every watch on the machine hits the limit together; the random part keeps them from resuming together.
     return max(wait, 30) + random.uniform(0, 60)
 
