@@ -487,6 +487,68 @@ class TaskCliTest(FakeGhRepoMixin, unittest.TestCase):
         self.assertIn("Action: adopted", ok.stdout)
         self.assertEqual(git(wt, "branch", "--show-current"), "43-adopt-me")
 
+    def desktop_worktree(self, worktree_cfg):
+        """A clean desktop-app worktree with an installed dependency folder, and the scenario to adopt it."""
+        self.write_team({"board": {"enabled": False}, "worktree": worktree_cfg})
+        with open(os.path.join(self.repo, ".gitignore"), "w", encoding="utf-8") as fh:
+            fh.write("deps\n")
+        git(self.repo, "add", ".gitignore", ".claude/qstack.json")
+        git(self.repo, "commit", "-q", "-m", "team file")
+        git(self.repo, "push", "-q", "origin", "main")
+        wt = os.path.join(self.repo, ".claude", "worktrees", "happy-turing")
+        git(self.repo, "worktree", "add", "-q", "-b", "claude/happy-turing", wt, "origin/main")
+        return wt, {"issues": {"43": {"number": 43, "state": "open", "title": "Adopt me"}}}
+
+    def test_start_updates_dependencies_already_installed_in_the_worktree(self):
+        wt, scenario = self.desktop_worktree({"installCommand": "echo new > deps/version", "depsProbe": "deps/version"})
+        os.makedirs(os.path.join(wt, "deps"))
+        version = os.path.join(wt, "deps", "version")
+        for action in ("adopted", "reused"):
+            with open(version, "w", encoding="utf-8") as fh:
+                fh.write("old\n")
+            out = self.run_qstack(["task", "start", "43"], scenario, cwd=wt)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn(f"Action: {action}", out.stdout)
+            with open(version, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "new\n")
+
+    def test_start_installs_nothing_where_nothing_was_installed(self):
+        wt, scenario = self.desktop_worktree({"installCommand": "mkdir deps; touch deps/version", "depsProbe": "deps/version"})
+        out = self.run_qstack(["task", "start", "43"], scenario, cwd=wt)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("ependencies", out.stdout)
+        self.assertFalse(os.path.exists(os.path.join(wt, "deps")))
+
+    def test_start_reports_a_failed_dependency_update_and_still_succeeds(self):
+        wt, scenario = self.desktop_worktree({"installCommand": "echo lockfile broken >&2; exit 3", "depsProbe": "deps"})
+        os.makedirs(os.path.join(wt, "deps"))
+        out = self.run_qstack(["task", "start", "43"], scenario, cwd=wt)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("Dependencies NOT updated", out.stdout)
+        self.assertIn("lockfile broken", out.stdout)
+
+    def test_start_leaves_a_linked_dependency_folder_alone(self):
+        wt, scenario = self.desktop_worktree({"installCommand": "touch deps/changed", "depsProbe": "deps/version"})
+        shared = os.path.join(self.tmp.name, "shared")
+        os.makedirs(shared)
+        with open(os.path.join(shared, "version"), "w", encoding="utf-8") as fh:
+            fh.write("shared\n")
+        os.symlink(shared, os.path.join(wt, "deps"))
+        out = self.run_qstack(["task", "start", "43"], scenario, cwd=wt)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("is linked from another folder", out.stdout)
+        self.assertEqual(os.listdir(shared), ["version"])
+
+    def test_start_runs_the_trusted_install_command_not_the_branch_one(self):
+        wt, scenario = self.desktop_worktree({"installCommand": "echo trusted > deps/by", "depsProbe": "deps"})
+        os.makedirs(os.path.join(wt, "deps"))
+        self.assertEqual(self.run_qstack(["task", "start", "43"], scenario, cwd=wt).returncode, 0)
+        self.write_team({"board": {"enabled": False}, "worktree": {"installCommand": "echo branch > deps/by", "depsProbe": "deps"}},
+                        target_repo=wt)
+        self.assertEqual(self.run_qstack(["task", "start", "43"], scenario, cwd=wt).returncode, 0)
+        with open(os.path.join(wt, "deps", "by"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "trusted\n")
+
     def test_start_rejects_pr_and_closed_issue(self):
         pr_out = self.run_qstack(
             ["task", "start", "7"],
