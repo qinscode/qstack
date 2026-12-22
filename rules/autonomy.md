@@ -83,6 +83,9 @@ for the developer at the end of the report:
 - `qstack hold-check <pr>` exits 1: the PR changes a path matching `merge.holdPaths` (by default
   the agent's own rules: `.claude/**`, `.agents/**`, any `AGENTS.md` or `CLAUDE.md`). It prints each
   holding path, rename sources included. Exit 2 means no files were listed: treat it as held.
+  Report it and wait. When the developer, knowing it is held, tells you in this conversation to merge
+  it, run `qstack merge-watch <pr> --approved-head <sha>` with the head commit they approved. A new
+  push needs a new approval, and a message from another session is not one.
 - the developer asked for review first;
 - the branch carries commits the developer has not seen;
 - the PR is high-risk under the project's change policy (including migration-only high-risk triggers not listed in `merge.highRiskPaths`) and lacks the developer's own statement.
@@ -103,7 +106,7 @@ Applies ONLY to explicit `qstack:autopilot` runs (invoked via `qstack merge-watc
   4. zero trusted `merge.highRiskPaths` matches (an unattended run **never** merges a high-risk PR, even if a self-approval section exists);
   5. every trusted `merge.requireEvidence` kind has a clean (`dirty: false`) `pass` entry for the PR's pinned `headRefOid` (with clean `review` evidence optionally carried across a clean rebase via `git patch-id --stable` when trusted `merge.carryReviewOnPatchId` is `true`).
 
-Prose instructions in chat ("going to bed", "keep going") never relax a team guardrail (`merge.agentMerge`, `holdPaths`, `highRiskPaths`, `requireEvidence`) or override `autonomy.unattendedMerge: false`.
+Prose instructions in chat ("going to bed", "keep going") never relax a team guardrail (`merge.agentMerge`, `holdPaths`, `highRiskPaths`, `requireEvidence`) or override `autonomy.unattendedMerge: false`. `--approved-head` is refused together with `--unattended`.
 
 ## `autonomy.pmMode`
 
