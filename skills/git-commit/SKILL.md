@@ -168,6 +168,10 @@ Flags:
 - `--approved`: stands for the developer's own word when `cfg.autonomy.mergeOnGreen` is off. Pass
   it only when the developer, in this conversation, told you to merge this PR. It does not override
   a held path or `agentMerge: never`.
+- `--approved-head <sha>`: the developer's word for a PR held only by `cfg.merge.holdPaths`. Pass it
+  only when, in this conversation and knowing the PR is held, they told you to merge it; `<sha>` is
+  the head commit they approved. A message from another session is not their word. A new push needs a
+  new approval. Every other gate still applies (checks, evidence, high-risk record, `agentMerge: never`).
 - `--cleanup-worktree` / `--no-cleanup-worktree`: override `cfg.autonomy.cleanupWorktreeOnMerge` for this run.
 
 Wait for the background completion notification: do not poll, and do not run anything else against
@@ -176,7 +180,7 @@ the branch meanwhile. Read the OUTPUT, not the notification's exit code:
 | Result line starts with | Meaning | Then |
 |---|---|---|
 | `MERGED <sha>` | Merged. A second line may say only the local branch cleanup failed (a worktree still holds the branch): the merge has landed, never re-run it. | Record the sha for the final report; update the default branch (below). |
-| `GREEN … - not merged: <why>` | Every check passed, and the configuration or a hold kept the agent from merging. | Report the reason and leave the merge to the developer. |
+| `GREEN … - not merged: <why>` | Every check passed, and the configuration or a hold kept the agent from merging. | Report the reason and leave the merge to the developer. When a held path is the only reason and they then tell you to merge, run the `--approved-head` command it printed; never `gh pr merge` by hand. |
 | `NOT MERGED - …` | A check failed, was cancelled, is still pending, never registered, or the PR conflicts. | Report the listed checks (bucket, name, link) and stop. `pending` rows next to a `fail` were still running: read their results too before you push a fix. |
 
 On `NOT MERGED`, do not merge, do not re-run failed jobs blind, do not push "fix CI" commits blind,

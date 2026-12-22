@@ -241,6 +241,57 @@ class MergeWatchTest(unittest.TestCase):
         self.assertIn("not merged: it changes paths the agent does not merge unreviewed: .claude/rules/api.md, old/CLAUDE.md", out.stdout)
         self.assertEqual(self.merge_calls(), [])
 
+    HELD = {"checks": GREEN, "files": ["src/app.ts", ".claude/rules/api.md"]}
+
+    def test_held_pr_names_the_command_for_an_approved_commit(self):
+        command = "qstack merge-watch 42 --approved-head deadbeef1111"
+        self.assertIn(command, self.watch(self.HELD).stdout)
+        self.assertIn(command, self.watch(self.HELD, args=("--no-merge",)).stdout)
+        self.assertNotIn("--approved-head", self.watch(self.HELD, team={"agentMerge": "never"}).stdout)
+        self.assertNotIn("--approved-head", self.watch({"checks": GREEN}, args=("--no-merge",)).stdout)
+
+    def test_approved_head_merges_a_held_pr_at_that_commit(self):
+        out = self.watch(self.HELD, autonomy=False, args=("--approved-head", "DEADBEEF1111"))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("MERGED abc1234", out.stdout)
+        self.assertIn("Held paths merged on the developer's approval: .claude/rules/api.md", out.stdout)
+        self.assertEqual(self.merge_calls()[0][-2:], ["--match-head-commit", "deadbeef1111"])
+        with open(os.path.join(self.home, ".claude", "qstack", "events.jsonl"), encoding="utf-8") as fh:
+            result = [json.loads(line) for line in fh if "merge_watch.result" in line][-1]
+        self.assertEqual(result["data"]["heldApproved"], [".claude/rules/api.md"])
+
+    def test_approved_head_refuses_any_other_commit(self):
+        out = self.watch(self.HELD, args=("--approved-head", "aaaaaaaaaaaa"))
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("the new commit needs their approval", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+        pushed = self.watch(dict(self.HELD, headAfterChecks="bbbb2222"), args=("--approved-head", "deadbeef1111"))
+        self.assertEqual(pushed.returncode, 1)
+        self.assertIn("PR head changed while watching checks", pushed.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_approved_head_lifts_no_other_gate(self):
+        approved = ("--approved-head", "deadbeef1111")
+        red = [dict(GREEN[0]), {"name": "build", "bucket": "fail", "link": "u2"}]
+        for scenario, team, text in (
+            (dict(self.HELD, checks=red), None, "a check is not pass/skipping"),
+            (dict(self.HELD, files=[]), None, "could not be listed"),
+            (self.HELD, {"agentMerge": "never"}, "merge.agentMerge is 'never'"),
+            (self.HELD, {"requireEvidence": ["test"]}, "missing required evidence"),
+            (dict(self.HELD, files=[".claude/rules/api.md", ".github/ci.yml"]), HIGH_RISK_TEAM, "self-approval record"),
+        ):
+            out = self.watch(scenario, team=team, args=approved)
+            self.assertIn(text, out.stdout)
+            self.assertEqual(self.merge_calls(), [], text)
+
+    def test_approved_head_usage_errors(self):
+        for args in (("--approved-head",), ("--approved-head", "main"), ("--approved-head", "deadbee"),
+                     ("--approved-head", "deadbeef1111", "--unattended"), ("--approved-head", "deadbeef1111", "--no-merge")):
+            out = self.watch(self.HELD, args=args)
+            self.assertEqual(out.returncode, 2, args)
+            self.assertIn("--approved-head", out.stderr)
+            self.assertFalse(os.path.exists(self.scenario + ".log"), args)
+
     def test_unlisted_files_hold_the_merge(self):
         out = self.watch({"checks": GREEN, "files": []})
         self.assertIn("could not be listed", out.stdout)

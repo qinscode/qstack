@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.20.2` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.21.0` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -532,7 +532,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack upgrade [--check] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]` | Check or upgrade `qstack` plugins across Claude, Codex, `~/.local/bin/qstack`, and Antigravity repo wrappers. | `0` ok, `1` failed |
 | `qstack upstream <check\|diff\|sync> [...]` | Inspect upstream skill drift (`upstream-skills.json`), view pure upstream diffs, or 3-way merge updates (`--apply` inside a `qstack` checkout). | `0` ok, `1` failed, `2` usage |
 | `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching **trusted** `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
-| `qstack merge-watch <pr> [--no-merge] [--approved] [--unattended] [--cleanup-worktree\|--no-cleanup-worktree]` | Wait for anchor + all checks, enforce trusted holds/evidence/high-risk self-approval/autonomy (`--unattended` enforces `unattendedMerge` and unconditionally holds `highRiskPaths`), fill self-approval CI line, merge, and optionally clean the PR's worktree. | `0` merged or green-held, `1` not green/failed |
+| `qstack merge-watch <pr> [--no-merge] [--approved] [--approved-head <sha>] [--unattended] [--cleanup-worktree\|--no-cleanup-worktree]` | Wait for anchor + all checks, enforce trusted holds/evidence/high-risk self-approval/autonomy (`--unattended` enforces `unattendedMerge` and unconditionally holds `highRiskPaths`), fill self-approval CI line, merge, and optionally clean the PR's worktree. | `0` merged or green-held, `1` not green/failed |
 | `qstack autopilot <start\|tick\|status\|pause\|resume\|finish\|check-gate> [...]` | Local iteration/stagnation/wall-clock circuit-breaker guard, safe pause/pickup checkpoints, and trusted unattended merge-gate checks for `qstack:autopilot`. | `0` ok/continue, `1` breaker/held/failed, `2` usage |
 | `qstack trail <log\|show\|audit-check> [...]` | Append-only TSV decision trail (`decisions.tsv`) with formula-injection sanitization and structural/commit-pointer audit checks (`audit-check --current-run` scopes to the latest `start` stretch). | `0` ok, `1` audit failed, `2` usage |
 | `qstack verify --kind <k> [--cwd DIR] [--issue N] [--ac AC-01] [--junit PATH] [--allow-dirty] [--json] -- <cmd...>` | Run verification command on a clean tree and record real exit code, duration, SHA-bound evidence, and observed per-test execution proof (`--junit` or verbose runner output). | command exit (or `2` dirty/usage, `1` dirtied tree) |
@@ -562,6 +562,7 @@ Every destructive or external action is guarded in tested code (`tests/test_merg
 3. **Waits up to 5 minutes for `merge.anchorCheck`** to register before evaluating greenness, and stops the wait at once when a check fails, the PR gets a new push or a conflict, or it is closed or merged elsewhere.
 4. **Never reads a failed `gh` call as an answer:** it waits out GitHub's rate limit (up to 75 minutes), retries other failures, then refuses with `gh`'s own error. It gates strictly on every check bucket being `pass` or `skipping`.
 5. **Enforces holds & evidence mechanically:** checks `autonomy.mergeOnGreen` / `--approved` (or `autonomy.unattendedMerge` under `--unattended`), `merge.agentMerge`, `merge.holdPaths`, `merge.highRiskPaths` across all changed files including rename sources (empty file list = held), and SHA-bound `merge.requireEvidence` / `requireVerifiedKinds` / `verifyCommands`.
+   A held path is merged only with `--approved-head <sha>`, the developer's word for that exact commit: any other head is refused, `--unattended` and `agentMerge: "never"` still win, and the merge is logged with the held paths it covered.
 6. **Enforces & completes high-risk self-approval:** refuses to merge a PR touching `merge.highRiskPaths` without a non-commented `merge.selfApproval.heading` section or with a missing/placeholder `statementLinePrefix` statement, and writes the `ciLinePrefix` result before merging (refusing if the CI line is missing).
 7. **Merges with `--<merge.method> --delete-branch`, never `--auto`.** Distinguishes local worktree branch-cleanup errors from failed merges so it never retries a landed merge.
 
@@ -676,7 +677,7 @@ claude plugin validate .
 |---|---|---|
 | `claude plugin marketplace add qinscode/qstack` fails | GitHub network or git authentication issue | Check network access to `https://github.com/qinscode/qstack` (or run `gh auth login` / verify SSH access if git rewrites HTTPS to SSH). |
 | `merge-watch` prints `anchor check '...' never registered` | Workflows didn't dispatch (billing, outage, conflict) or wrong check name | Check PR mergeability and GitHub Actions; verify `merge.anchorCheck` matches the exact check name from `gh pr checks <pr>`. |
-| `merge-watch` prints `GREEN - not merged: it changes paths...` | PR touched a path matching `merge.holdPaths` (including rename sources) | Expected safety hold — review and merge manually. |
+| `merge-watch` prints `GREEN - not merged: it changes paths...` | PR touched a path matching `merge.holdPaths` (including rename sources) | Expected safety hold. Review it, then tell the agent to merge: it runs the `--approved-head <sha>` command `merge-watch` printed. |
 | `task done --allow-merged` fails after `merge-watch` deleted the worktree | Running inside a removed directory or from `main` without identifying the PR | Run from `cfg.repo.mainCheckout`: `qstack task done --issue <N> --allow-merged --pr <M> --archive`. |
 | `task status` says `skipped: task.specStatusCommand in this worktree differs` | Unreviewed branch changed `specStatusCommand` in `.claude/qstack.json` | Inspect the change first; pass `--trust-spec-command` if you trust it. |
 | `task start` warns `Local files NOT set up` | `worktree.localFilesScript` failed or missing on `origin/<default>` | Run `qstack:git-worktree` Step 2 on that worktree, then verify with Step 3. |

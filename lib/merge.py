@@ -203,11 +203,27 @@ def statement_is_populated(section_text, prefix):
 def cmd_merge_watch(cfg, args):
     """One command to run in the background. Read its OUTPUT, not the wrapper's exit code:
     `MERGED <sha>`, `GREEN ... not merged: <why>` (exit 0), or `NOT MERGED ...` (exit 1)."""
+    args = list(args)
+    approved_head = None
+    approved_head_ok = True
+    if "--approved-head" in args:
+        at = args.index("--approved-head")
+        approved_head = args[at + 1].lower() if at + 1 < len(args) else ""
+        del args[at:at + 2]
+        # A shorter prefix could also match a later commit.
+        approved_head_ok = re.fullmatch(r"[0-9a-f]{12,40}", approved_head) is not None
+        if not approved_head_ok:
+            print("qstack: --approved-head needs the commit SHA the developer approved (12 to 40 hex digits)", file=sys.stderr)
+        for other in ("--unattended", "--no-merge"):
+            if other in args:
+                approved_head_ok = False
+                print(f"qstack: {other} cannot be combined with --approved-head", file=sys.stderr)
     flags = {a for a in args if a.startswith("--")}
     numbers = [a for a in args if a.isdigit()]
     allowed_flags = {"--no-merge", "--approved", "--unattended", "--cleanup-worktree", "--no-cleanup-worktree"}
     if (
-        len(numbers) != 1
+        not approved_head_ok
+        or len(numbers) != 1
         or (flags - allowed_flags)
         or len(args) != len(flags) + 1
         or ("--cleanup-worktree" in flags and "--no-cleanup-worktree" in flags)
@@ -216,7 +232,7 @@ def cmd_merge_watch(cfg, args):
         if "--unattended" in flags and "--approved" in flags:
             print("qstack: --unattended cannot be combined with --approved", file=sys.stderr)
         print(
-            "usage: qstack merge-watch <pr-number> [--no-merge] [--approved] [--unattended] [--cleanup-worktree|--no-cleanup-worktree]",
+            "usage: qstack merge-watch <pr-number> [--no-merge] [--approved] [--approved-head <sha>] [--unattended] [--cleanup-worktree|--no-cleanup-worktree]",
             file=sys.stderr,
         )
         return 2
@@ -334,6 +350,12 @@ def cmd_merge_watch(cfg, args):
         log_outcome("failed", why=why)
         return 1
 
+    if approved_head and not head_oid.lower().startswith(approved_head):
+        why = f"the developer approved commit {approved_head[:12]}, but the PR's head is {head_oid[:12]}; the new commit needs their approval"
+        print(f"NOT MERGED - {why}")
+        log_outcome("failed", head_oid=head_oid, why="PR head is not the approved commit")
+        return 1
+
     def registered(names):
         return anchor in names if anchor else bool(names)
 
@@ -413,7 +435,7 @@ def cmd_merge_watch(cfg, args):
         reasons.append("--no-merge was passed")
     if merge_cfg.get("agentMerge") == "never":
         reasons.append("merge.agentMerge is 'never' for this project")
-    elif "--approved" not in flags:
+    elif "--approved" not in flags and not approved_head:
         if not cfg.data["autonomy"].get("mergeOnGreen"):
             reasons.append("autonomy.mergeOnGreen is off")
         if unattended and not cfg.data["autonomy"].get("unattendedMerge"):
@@ -445,7 +467,7 @@ def cmd_merge_watch(cfg, args):
             )
     if not paths:
         reasons.append("the PR's changed files could not be listed, so the hold check did not run")
-    elif held:
+    elif held and not approved_head:  # an approved head was compared above and stays pinned until the merge call
         reasons.append("it changes paths the agent does not merge unreviewed: " + ", ".join(held))
     record = merge_cfg.get("selfApproval")
     body = None
@@ -475,6 +497,8 @@ def cmd_merge_watch(cfg, args):
                 )
     if reasons:
         print(f"GREEN ({tally}) - not merged: " + "; ".join(reasons))
+        if held and not approved_head and merge_cfg.get("agentMerge") != "never" and not unattended:
+            print(f"Once the developer approves this commit: qstack merge-watch {n} --approved-head {head_oid}")
         log_outcome("held", head_oid=head_oid, reasons=reasons)
         return 0
 
@@ -519,6 +543,9 @@ def cmd_merge_watch(cfg, args):
     if after.get("state") == "MERGED":
         merge_sha = (after.get("mergeCommit") or {}).get("oid", "")
         print(f"MERGED {merge_sha} ({tally})")
+        if held:
+            watched["heldApproved"] = held
+            print("Held paths merged on the developer's approval: " + ", ".join(held))
         if merged.returncode != 0:
             # --delete-branch fails when a worktree still holds the branch; the merge has landed.
             print("The merge landed; only the local branch cleanup failed. Do not re-run the merge. " + merged.stderr.strip())

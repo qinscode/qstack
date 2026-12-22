@@ -27,6 +27,8 @@ Usage (run from any checkout or worktree of the project):
   qstack merge-watch <pr>       wait for the PR's checks, then merge only when the gate and the
                                 configuration allow it; --no-merge watches only; --approved stands
                                 for the developer's own word when autonomy.mergeOnGreen is off;
+                                --approved-head <sha> is their word for a PR with held paths, valid
+                                for that commit only;
                                 --unattended enforces autonomy.unattendedMerge and holds high-risk PRs;
                                 --cleanup-worktree / --no-cleanup-worktree overrides post-merge cleanup
   qstack autopilot <start|tick|status|pause|resume|finish|check-gate> [...]
