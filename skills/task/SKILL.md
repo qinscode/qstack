@@ -51,6 +51,8 @@ and then:
 2. Runs the default-branch copy of `cfg.worktree.localFilesScript` (when configured).
 3. Creates `<main checkout>/<cfg.task.workDir>/<n>/`, assigns the issue to `@me`, and sets board
    Status to `cfg.board.inProgress` (when `cfg.board.enabled` is true).
+4. When the worktree already has dependencies installed (`cfg.worktree.depsProbe` exists in it), runs
+   `cfg.worktree.installCommand` there, so an adopted or reused worktree does not keep old packages.
 
 ```bash
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" task start <n>       # optional: --slug <slug> --project <N>
@@ -61,6 +63,7 @@ After it runs:
 - If the worktree is not this session's own folder, use absolute paths under the printed `Worktree:`
   (or `git -C`), and never edit the main checkout.
 - A new worktree has no installed dependencies: run `cfg.worktree.installCommand` in it when needed.
+  `Dependencies NOT updated` means the same: run it before the first commit.
 - Run `task status` next to read the issue and its acceptance criteria.
 
 ### `task status`

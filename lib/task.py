@@ -376,6 +376,33 @@ def task_list(cfg, ns):
     return 0
 
 
+def update_installed_dependencies(cfg, wt):
+    """Bring dependencies that are already installed in `wt` up to date with the branch it is on now.
+
+    A worktree adopted or reused from an earlier day keeps the packages of its old commit, so the first
+    commit fails in a hook that needs a newer one. One with nothing installed is left alone."""
+    try:
+        # The trusted copy: this command runs in a shell, and a branch may have changed its own file.
+        wt_cfg = load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
+    except RuntimeError as err:
+        print(f"Dependencies NOT checked in {wt}: {err}")
+        return
+    install, probe = wt_cfg.get("installCommand"), wt_cfg.get("depsProbe")
+    if not install or not probe:
+        return
+    probe_path = os.path.join(wt, probe)
+    if not os.path.exists(probe_path):
+        return
+    if not os.path.realpath(probe_path).startswith(os.path.realpath(wt) + os.sep):
+        print(f"Dependencies NOT updated in {wt}: {probe} is linked from another folder")
+        return
+    print(f"Updating installed dependencies: {install}", flush=True)
+    res = run_cmd(["bash", "-c", install], cwd=wt)
+    if res.returncode != 0:
+        tail = "\n".join((res.stderr.strip() or res.stdout.strip()).splitlines()[-5:])
+        print(f"Dependencies NOT updated in {wt}; run `{install}` there before working:\n{tail}")
+
+
 def task_start(cfg, ns):
     if not cfg.main_checkout:
         raise RuntimeError("not inside a git checkout")
@@ -503,6 +530,9 @@ def task_start(cfg, ns):
         print(f"#{num} board {cfg.data['board']['statusField']}: {board_status}")
     print(f"Worktree: {wt}   Branch: {branch}   Work folder: {work_folder}")
     emit_event(cfg, "task.start", {"issue": num, "action": action, "branch": branch})
+    if os.path.realpath(wt) != real_main:
+        # Last: the slowest step, and everything above stands if it is interrupted.
+        update_installed_dependencies(cfg, wt)
     return 0
 
 

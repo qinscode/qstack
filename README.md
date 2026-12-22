@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.20.0` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.20.1` (2026-12-22) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -451,7 +451,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `task.branchPattern`, `task.workDir` | Branch naming convention (`qstack task` uses `<issue>-<slug>`, recognizing `<prefix>/<issue>-<slug>`); work folder root under main checkout. | `"<issue>-<slug>"`, `".work"` |
 | `task.specStatusCommand` | Command reporting on an issue's requirement doc (`<issue>` substituted). | `"node scripts/requirements.mjs status \"#<issue>\" --spec"` |
 | `worktree.dir` | Directory under main checkout for agent-created worktrees. | `".worktree"` |
-| `worktree.localFilesScript`, `worktree.installCommand`, `worktree.depsProbe` | Script linking/copying gitignored local files (`<script> <wt>`), dependency install command, and installed-deps probe file. | `"pnpm install --frozen-lockfile"` |
+| `worktree.localFilesScript`, `worktree.installCommand`, `worktree.depsProbe` | Script linking/copying gitignored local files (`<script> <wt>`), dependency install command, and installed-deps probe file. `task start` runs the install command when the probe file already exists in the worktree. | `"pnpm install --frozen-lockfile"` |
 | `worktree.linked`, `worktree.copied`, `worktree.regenerable` | Linked paths, copied globs, and safe-to-delete ignored globs checked by `qstack worktree-leftovers`. | `["node_modules", "dist", "*.tsbuildinfo"]` |
 | `commit.formatters` | Per-area formatters: `{paths, command}`. | `{"paths": "apps/web/**", "command": "pnpm --filter web lint:fix"}` |
 | `commit.scopes`, `commit.scopeSource`, `commit.notes` | Legal commit scopes per path, authoritative scope config (e.g. `commitlint.config.cjs`), and release-unit rules. | `"commitlint.config.cjs"` |
@@ -678,6 +678,7 @@ claude plugin validate .
 | `task done --allow-merged` fails after `merge-watch` deleted the worktree | Running inside a removed directory or from `main` without identifying the PR | Run from `cfg.repo.mainCheckout`: `qstack task done --issue <N> --allow-merged --pr <M> --archive`. |
 | `task status` says `skipped: task.specStatusCommand in this worktree differs` | Unreviewed branch changed `specStatusCommand` in `.claude/qstack.json` | Inspect the change first; pass `--trust-spec-command` if you trust it. |
 | `task start` warns `Local files NOT set up` | `worktree.localFilesScript` failed or missing on `origin/<default>` | Run `qstack:git-worktree` Step 2 on that worktree, then verify with Step 3. |
+| `task start` warns `Dependencies NOT updated` | `worktree.installCommand` failed in an adopted or reused worktree, or its dependency folder is a link | Run the command in that worktree; old packages make commit hooks and tests fail. |
 | No eligible cross-vendor reviewer CLI installed/enabled | Active host runtime matches the only enabled/installed CLI or `priority` CLI is missing | Run `qstack reviewers setup` to prioritize/enable installed CLIs, install a second CLI (`claude` / `codex` / `agy`), or disable peer review via `qstack reviewers disable` (`"reviewers": { "enabled": false }`). |
 
 ---
