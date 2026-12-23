@@ -66,8 +66,10 @@ if [ -n "$EXISTING_WT" ]; then
   WT="$EXISTING_WT"; echo "Reusing existing worktree: $WT"
 elif git show-ref --verify --quiet "refs/heads/$BRANCH"; then
   git worktree add "$WT" "$BRANCH" || exit 1          # branch exists, not checked out: attach (no -b)
+  touch "$(git -C "$WT" rev-parse --absolute-git-dir)/qstack-worktree"   # ours: a sweep may remove it
 else
   git fetch origin "$DEFAULT" --quiet && git worktree add --no-track -b "$BRANCH" "$WT" "origin/$DEFAULT" || exit 1
+  touch "$(git -C "$WT" rev-parse --absolute-git-dir)/qstack-worktree"
 fi
 cd "$WT"
 
@@ -179,7 +181,7 @@ up, scan from the main checkout. A worktree is removable ONLY when all four hold
 4. **it is not owned by an active external session.** Worktrees under `.claude/worktrees/`, or with
    a `claude-desktop-worktree` file in their git directory, belong to Claude Desktop and may still
    be attached to unarchived sessions even when their branch is merged and clean — deleting their
-   folder breaks those sessions in the app. Report them separately and tell the user to archive those sessions in the desktop app (which cleans up the
+   folder breaks those sessions in the app. A `qstack-worktree` file there instead means qstack made it. Report them separately and tell the user to archive those sessions in the desktop app (which cleans up the
    worktree itself), rather than deleting them from disk, unless the user explicitly confirms a
    specific directory has no session attached.
 
@@ -197,7 +199,9 @@ git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | while 
   dirty=$(git -C "$wt" status --porcelain | wc -l | tr -d ' ')
   merged=no; git -C "$wt" merge-base --is-ancestor "$ref" "origin/$DEFAULT" 2>/dev/null && merged=yes
   ahead=$(git -C "$wt" rev-list --count "origin/$DEFAULT..$ref" 2>/dev/null || echo "?")
-  owner="$wt"; [ -e "$(git -C "$wt" rev-parse --absolute-git-dir)/claude-desktop-worktree" ] && owner="$MAIN_REPO/.claude/worktrees/x"
+  gd=$(git -C "$wt" rev-parse --absolute-git-dir); owner="$wt"
+  [ -e "$gd/qstack-worktree" ] && owner=qstack
+  [ -e "$gd/claude-desktop-worktree" ] && owner="$MAIN_REPO/.claude/worktrees/x"
   case "$owner" in
     "$MAIN_REPO/.claude/worktrees/"*)
       echo "DESKTOP-APP (archive in app, do not rm): $wt ($label) merged=$merged dirty=$dirty ahead=$ahead" ;;

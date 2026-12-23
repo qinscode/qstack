@@ -635,6 +635,16 @@ class TaskCliTest(FakeGhRepoMixin, unittest.TestCase):
         self.assert_started(self.start_42_in(wt), "adopted", "42-date-range")
         self.assertEqual(git(wt, "branch", "--show-current"), "42-date-range")
 
+    def test_start_marks_the_worktrees_it_makes_and_not_the_ones_it_adopts(self):
+        def marked(wt):
+            return os.path.exists(os.path.join(git(wt, "rev-parse", "--absolute-git-dir"), "qstack-worktree"))
+
+        self.assert_started(self.start_42(), "created", "42-date-range")
+        self.assertTrue(marked(os.path.join(self.repo, ".worktree", "42-date-range")))
+        wt = self.app_worktree("claude/happy-turing")
+        self.assert_started(self.start_42_in(wt, "--slug", "app"), "adopted", "42-app")
+        self.assertFalse(marked(wt))
+
     def test_start_shortens_the_app_made_branch_of_its_own_worktree(self):
         wt = self.app_worktree("claude/42-web-2eb8f2")
         git(wt, "commit", "-q", "--allow-empty", "-m", "work")
