@@ -163,10 +163,6 @@ elif args[:2] == ["project", "item-add"]:
     added = scenario.get("addedItems", {})
     item_id = added.get(url, "ITEM_DEFAULT")
     print(json.dumps({"id": item_id}))
-elif args[:2] == ["project", "field-list"]:
-    limit = int(flag_value("--limit", "30"))
-    flist = scenario.get("fields", [])
-    print(json.dumps({"fields": flist[:limit], "totalCount": len(flist)}))
 elif args[:2] == ["project", "item-edit"]:
     pass
 elif args[:2] == ["issue", "list"]:
@@ -209,6 +205,12 @@ elif args[0] == "api":
                 "headRefOid": poll.get("head", view.get("headRefOid", "deadbeef1111")),
                 "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": nodes}} if nodes else None}}]},
             }}}}))
+        elif "ProjectV2FieldCommon" in q:
+            flist = scenario.get("fields", [])
+            total = scenario.get("fieldsTotalCount", len(flist))
+            print(json.dumps({"data": {"node": {"fields": {"totalCount": total, "nodes": flist}}}}))
+        elif "updateProjectV2ItemFieldValue" in q:
+            print(json.dumps(scenario.get("itemUpdate", {"data": {}})))
         elif q.lstrip().startswith("mutation"):
             print(json.dumps(scenario.get("graphqlMutation", {})))
         elif "search(query:" in q:

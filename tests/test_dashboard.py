@@ -71,8 +71,6 @@ def find_issue(num):
 
 if args[:2] == ["project", "view"]:
     print(json.dumps(data["project"]))
-elif args[:2] == ["project", "field-list"]:
-    print(json.dumps({"fields": data["fields"], "totalCount": len(data["fields"])}))
 elif args[:2] == ["project", "item-add"]:
     url = flag("--url")
     m = re.search(r"/issues/(\d+)", url)
@@ -118,7 +116,9 @@ elif args[:2] == ["api", "graphql"]:
             k, v = args[idx + 1].split("=", 1)
             gvars[k] = v
     query_str = gvars.get("query", "")
-    if "issue(number:" in query_str and gvars.get("number"):
+    if "ProjectV2FieldCommon" in query_str:
+        print(json.dumps({"data": {"node": {"fields": {"totalCount": len(data["fields"]), "nodes": data["fields"]}}}}))
+    elif "issue(number:" in query_str and gvars.get("number"):
         it, _ = find_issue(int(gvars["number"]))
         print(json.dumps({"data": {"repository": {"issue": it}}}))
     else:

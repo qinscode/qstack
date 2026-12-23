@@ -566,12 +566,6 @@ def main():
         emit_out(json.dumps({"id": added.get(url, "ITEM_DEFAULT")}) + "\n")
         finish(0)
 
-    elif args[:2] == ["project", "field-list"]:
-        limit = int(flag_value("--limit", "30"))
-        flist = scenario.get("fields", [])
-        emit_out(json.dumps({"fields": flist[:limit], "totalCount": len(flist)}) + "\n")
-        finish(0)
-
     elif args[:2] == ["project", "item-edit"]:
         finish(0)
 
@@ -598,6 +592,13 @@ def main():
                     "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": nodes}} if nodes else None}}]},
                 }
                 emit_out(json.dumps({"data": {"repository": {"pullRequest": pull}}}) + "\n")
+                finish(0)
+            elif "ProjectV2FieldCommon" in q:
+                flist = scenario.get("fields", [])
+                emit_out(json.dumps({"data": {"node": {"fields": {"totalCount": len(flist), "nodes": flist}}}}) + "\n")
+                finish(0)
+            elif "updateProjectV2ItemFieldValue" in q:
+                emit_out(json.dumps({"data": {}}) + "\n")
                 finish(0)
             elif q.lstrip().startswith("mutation"):
                 emit_out(json.dumps(scenario.get("graphqlMutation", {})) + "\n")
