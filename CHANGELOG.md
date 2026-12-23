@@ -2,6 +2,10 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.21.1` (2026-12-23)** — `task start` no longer continues a branch whose PR is already merged, and `--slug` is no longer ignored:
+  - **Merged branches are skipped:** a local, worktree or remote branch of the issue is left alone when a merged PR has its exact head commit. Before, an issue with several PRs got the finished branch of its first one.
+  - **`--slug` names the branch:** only a branch of that name is continued; otherwise a new one is made. A slug whose branch is already merged is refused.
+  - **Free name:** without `--slug`, a name still held by a merged branch gets `-2`, `-3` and so on.
 - **`v0.21.0` (2026-12-22)** — `merge-watch <pr> --approved-head <sha>` merges a PR with held paths after the developer approved it:
   - **One commit only:** the SHA is the head commit the developer approved. Any other head, or a push during the watch, is refused.
   - **Nothing else is lifted:** checks, required evidence, the high-risk record and `agentMerge: "never"` still decide, and `--unattended` cannot use it.

@@ -121,6 +121,9 @@ elif args[:2] == ["pr", "merge"]:
         sys.exit(1)
 elif args[:2] == ["pr", "list"]:
     enforce_repo()
+    if scenario.get("prListFails"):
+        print("error connecting to api.github.com", file=sys.stderr)
+        sys.exit(1)
     state = flag_value("--state", "open").upper()
     head = flag_value("--head")
     search = flag_value("--search")

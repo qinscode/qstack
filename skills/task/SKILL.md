@@ -48,6 +48,10 @@ and then:
    branch → track remote branch → adopt a clean desktop-app worktree (`.claude/worktrees/*` on
    `claude/*` with 0 commits ahead) → create under `<main checkout>/<cfg.worktree.dir>/` from
    `origin/<cfg.repo.defaultBranch>`.
+   - A branch is skipped when a merged PR has its exact head commit, so the next PR of an issue gets a
+     new branch. Without `--slug`, a name such a branch still holds gets `-2`, `-3` and so on.
+   - With `--slug`, only the branch `<n>-<slug>` is continued. Pass it for a second PR of the same
+     issue, or to work beside another branch of the issue.
 2. Runs the default-branch copy of `cfg.worktree.localFilesScript` (when configured).
 3. Creates `<main checkout>/<cfg.task.workDir>/<n>/`, assigns the issue to `@me`, and sets board
    Status to `cfg.board.inProgress` (when `cfg.board.enabled` is true).
