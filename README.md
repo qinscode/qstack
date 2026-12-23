@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.22.3` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.22.4` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -569,7 +569,7 @@ Every destructive or external action is guarded in tested code (`tests/test_merg
 
 ### `board-sync`
 1. **Read-only validation before any write.** Resolves the project (`gh project view` when explicit, avoiding `gh`'s 30-item cap), fetches all fields (auto-expanding past 30 fields), and runs the Sprint lookup + triple guard **before** executing `item-add`, `updateProjectV2Field`, or `item-edit`.
-2. **Triple-guarded Sprint creation.** Because `updateProjectV2Field` replaces the entire option list, `board-sync` verifies that the GraphQL `node` lookup returned a list, its count matches `field-list`, and every existing option `id` is preserved and non-empty. A partial or empty GraphQL response aborts with **zero board writes**. *(Caveat: GitHub's GraphQL API provides no server-side compare-and-swap token, so avoid parallel Sprint creations at sprint rollover or pre-create upcoming options.)*
+2. **Triple-guarded Sprint creation.** Because `updateProjectV2Field` replaces the entire option list, `board-sync` verifies that the GraphQL `node` lookup returned a list, its count matches the field list, and every existing option `id` is preserved and non-empty. A partial or empty GraphQL response aborts with **zero board writes**. *(Caveat: GitHub's GraphQL API provides no server-side compare-and-swap token, so avoid parallel Sprint creations at sprint rollover or pre-create upcoming options.)*
 
 ### `pull-main`
 1. **Never uses `git pull`** (worktrees share one `FETCH_HEAD`) and **never resets, rebases, or force-updates**.

@@ -131,8 +131,8 @@ What it does:
 
 1. Resolves the project (`cfg.board.number`, or the owner's only open project).
 2. Adds both the issue and PR idempotently (`gh project item-add`) and captures their returned item ids directly.
-3. Fetches fields in one `gh project field-list` call and sets `cfg.board.statusField` to `cfg.board.inProgress`.
-4. When `cfg.board.sprint` is configured, computes today's sprint (`qstack sprint-name`). If the option does not exist yet, it runs all read-only lookups first (zero board writes on failure), fetches the full existing option list via GraphQL, and **triple-guards** that the returned list is an array whose length and every option `id` match `field-list` before calling `updateProjectV2Field` with every existing option's `id` preserved plus the new option. Because GitHub's `updateProjectV2Field` API has no server-side compare-and-swap token, avoid concurrent Sprint creations at sprint rollover (or pre-create upcoming Sprint options).
+3. Reads the board's fields in one GraphQL query, and sets `cfg.board.statusField` to `cfg.board.inProgress` and the sprint on every item in one update.
+4. When `cfg.board.sprint` is configured, computes today's sprint (`qstack sprint-name`). If the option does not exist yet, it runs all read-only lookups first (zero board writes on failure), fetches the full existing option list via GraphQL, and **triple-guards** that the returned list is an array whose length and every option `id` match the field list before calling `updateProjectV2Field` with every existing option's `id` preserved plus the new option. Because GitHub's `updateProjectV2Field` API has no server-side compare-and-swap token, avoid concurrent Sprint creations at sprint rollover (or pre-create upcoming Sprint options).
 
 Read `cfg.board.notes` for the project's own board rules. On merge, `Closes #N` moves the item on.
 

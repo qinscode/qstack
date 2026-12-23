@@ -2,6 +2,7 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.22.4` (2026-12-23)** — `board-sync` takes about half as long, and `task start` about 5 seconds less: the board's fields come from one small GraphQL query instead of `gh project field-list`, and all field values are set in one update instead of one call each.
 - **`v0.22.3` (2026-12-23)** — `worktree sweep --merged` and its log now count the Claude Desktop worktrees they leave alone, and say how to remove them. Before, the count was always `0`, so a disk filling up with them looked clean.
 - **`v0.22.2` (2026-12-23)** — `pull-main` no longer fails when two sessions fetch at the same moment: it fetches again, at most twice, after git reports that another process moved or locked the same ref. Other fetch errors still stop it at once.
 - **`v0.22.1` (2026-12-23)** — `merge-watch` no longer removes the worktree of an autopilot run that is still going:

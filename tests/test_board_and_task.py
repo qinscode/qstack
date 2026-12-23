@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -117,6 +118,12 @@ class FakeGhRepoMixin:
         with open(log, encoding="utf-8") as fh:
             return [json.loads(line) for line in fh]
 
+    def item_updates(self):
+        """(item id, option id) of every field value the batched board mutation sets."""
+        calls = [c for c in self.gh_calls() if any("updateProjectV2ItemFieldValue" in tok for tok in c)]
+        self.assertLessEqual(len(calls), 1)
+        return re.findall(r'itemId: "([^"]+)".*?singleSelectOptionId: "([^"]+)"', calls[0][-1]) if calls else []
+
     def board_write_calls(self):
         writes = []
         for c in self.gh_calls():
@@ -139,7 +146,7 @@ class BoardSyncTest(FakeGhRepoMixin, unittest.TestCase):
         self.assertIn("BOARD_SKIPPED", out.stdout)
         self.assertEqual(self.gh_calls(), [])
 
-    def test_existing_sprint_syncs_issue_and_pr_without_graphql(self):
+    def test_existing_sprint_syncs_issue_and_pr_in_one_update(self):
         scenario = {
             "projects": [{"number": 6, "title": "Main Board", "id": "PROJ_6", "closed": False}],
             "addedItems": {
@@ -154,14 +161,25 @@ class BoardSyncTest(FakeGhRepoMixin, unittest.TestCase):
         self.assertNotIn("(created)", out.stdout)
         calls = self.gh_calls()
         self.assertTrue(any(c[:3] == ["project", "view", "6"] for c in calls))
-        self.assertFalse(any("graphql" in c for c in calls))
-        edits = [c for c in calls if c[:2] == ["project", "item-edit"]]
-        self.assertEqual(len(edits), 4)
-        self.assertTrue(any("OPT_PROG" in c and "ITEM_ISSUE" in c for c in edits))
-        self.assertTrue(any("SP_47" in c and "ITEM_PR" in c for c in edits))
+        self.assertEqual(self.item_updates(), [
+            ("ITEM_ISSUE", "OPT_PROG"), ("ITEM_ISSUE", "SP_47"), ("ITEM_PR", "OPT_PROG"), ("ITEM_PR", "SP_47")])
+
+    def test_fails_when_the_board_update_reports_an_error_or_fields_are_cut_off(self):
+        scenario = {
+            "projects": [{"number": 6, "title": "Main Board", "id": "PROJ_6", "closed": False}],
+            "fields": DEFAULT_FIELDS,
+        }
+        args = ["board-sync", "--issue", "42", "--date", "2026-11-24"]
+        out = self.run_qstack(args, dict(scenario, itemUpdate={"errors": [{"message": "no access"}]}))
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("no access", out.stderr)
+        out = self.run_qstack(args, dict(scenario, fieldsTotalCount=101))
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("of 101 fields", out.stderr)
+        self.assertEqual(self.board_write_calls(), [])
 
     def test_explicit_project_number_and_more_than_30_fields(self):
-        # Project #35 + Sprint field at position 35 (beyond default gh --limit 30).
+        # Project #35 + Sprint field at position 35.
         extra_fields = [{"id": f"F_X_{i}", "name": f"Extra {i}", "type": "ProjectV2Field"} for i in range(1, 35)]
         fields = extra_fields + DEFAULT_FIELDS
         self.write_team({"board": dict(DEFAULT_BOARD, number=35)})
@@ -208,14 +226,13 @@ class BoardSyncTest(FakeGhRepoMixin, unittest.TestCase):
         out = self.run_qstack(["board-sync", "--issue", "42", "--date", "2026-12-02"], scenario)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("Sprint: Sprint 2026-W49-W50 (created)", out.stdout)
-        gql_calls = [c for c in self.gh_calls() if "graphql" in c]
-        self.assertEqual(len(gql_calls), 2)
-        mutation_arg = gql_calls[1][-1]
+        creations = [c for c in self.gh_calls() if any("updateProjectV2Field(" in tok for tok in c)]
+        self.assertEqual(len(creations), 1)
+        mutation_arg = creations[0][-1]
         self.assertIn('{id: "SP_45", name: "Sprint 2026-W45-W46", color: BLUE, description: "Old \\"quoted\\" desc"}', mutation_arg)
         self.assertIn('{id: "SP_47", name: "Sprint 2026-W47-W48", color: GREEN, description: ""}', mutation_arg)
         self.assertIn('{name: "Sprint 2026-W49-W50", color: GRAY, description: "Current sprint"}', mutation_arg)
-        edits = [c for c in self.gh_calls() if c[:2] == ["project", "item-edit"]]
-        self.assertTrue(any("SP_49" in c for c in edits))
+        self.assertIn(("ITEM_ISSUE", "SP_49"), self.item_updates())
 
     def test_sprint_guards_refuse_with_zero_board_writes(self):
         base = {
