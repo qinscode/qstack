@@ -2,6 +2,7 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.22.2` (2026-12-23)** — `pull-main` no longer fails when two sessions fetch at the same moment: it fetches again, at most twice, after git reports that another process moved or locked the same ref. Other fetch errors still stop it at once.
 - **`v0.22.1` (2026-12-23)** — `merge-watch` no longer removes the worktree of an autopilot run that is still going:
   - **Kept until the run ends:** the cleanup after a merge now makes the same check as `worktree sweep`, for running, paused and parked runs. Before, a run with several PRs lost its worktree at the first merge and could not record its next step.
   - **Unreadable run state keeps the worktree.** A kept worktree goes with a later sweep, once the run has finished.

@@ -2,8 +2,24 @@
 
 import sys
 
-from lib.common import must_run, run_cmd
+from lib.common import must_run, run_cmd, snooze
 from lib.worktree import start_background_cleanup
+
+
+# What git prints when another process moved or locked the same ref: that fetch did the work.
+REF_RACE_ERRORS = ("incorrect old value provided", "cannot lock ref", ".lock': File exists")
+
+
+def fetch_origin(main_checkout, *refspec):
+    """`git fetch origin`, again when another session's fetch updated the same ref at the same moment."""
+    argv = ["git", "fetch", "origin", *refspec]
+    out = run_cmd(argv, cwd=main_checkout)
+    for _ in range(2):
+        if out.returncode == 0 or not any(text in out.stderr for text in REF_RACE_ERRORS):
+            break
+        snooze(1)
+        out = run_cmd(argv, cwd=main_checkout)
+    return out
 
 
 def cmd_pull_main(cfg, args):
@@ -28,7 +44,9 @@ def _pull_main(cfg, args):
 
     try:
         # Fetch BEFORE inspecting checkout state to avoid stale branch/cleanliness snapshots across network wait.
-        must_run(["git", "fetch", "origin"], cwd=main_checkout)
+        fetched = fetch_origin(main_checkout)
+        if fetched.returncode != 0:
+            raise RuntimeError(f"git fetch origin failed: {(fetched.stderr or fetched.stdout).strip()}")
         remote_sha = must_run(["git", "rev-parse", "--verify", f"{remote_ref}^{{commit}}"], cwd=main_checkout).strip()
         branch = must_run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=main_checkout).strip()
 
@@ -80,7 +98,7 @@ def _pull_main(cfg, args):
             print(f"[pull-main] on '{branch}'; local {default_branch} already up to date.")
             return 0
         if run_cmd(["git", "merge-base", "--is-ancestor", local_sha, remote_sha], cwd=main_checkout).returncode == 0:
-            ff = run_cmd(["git", "fetch", "origin", f"refs/heads/{default_branch}:{local_ref}"], cwd=main_checkout)
+            ff = fetch_origin(main_checkout, f"refs/heads/{default_branch}:{local_ref}")
             if ff.returncode == 0:
                 after_sha = must_run(["git", "rev-parse", "--verify", f"{local_ref}^{{commit}}"], cwd=main_checkout).strip()
                 count = must_run(["git", "rev-list", "--count", f"{local_sha}..{after_sha}"], cwd=main_checkout).strip()
