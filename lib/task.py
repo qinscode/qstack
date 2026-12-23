@@ -60,7 +60,8 @@ def without_app_affixes(branch_name, num):
     if not str(branch_name or "").startswith("claude/"):
         return branch_name
     tail = branch_name.rsplit("/", 1)[-1]
-    short = re.sub(r"-[0-9a-f]{6}$", "", tail)
+    # At least one digit, so that a word such as "facade" stays.
+    short = re.sub(r"-(?=[a-f]*[0-9])[0-9a-f]{6}$", "", tail)
     return short if branch_belongs_to_issue(short, num) else tail
 
 

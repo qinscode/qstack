@@ -626,6 +626,10 @@ class TaskCliTest(FakeGhRepoMixin, unittest.TestCase):
         self.assertIn("Renamed branch claude/42-web-2eb8f2 to 42-web", out.stdout)
         self.assertEqual(git(wt, "branch", "--show-current"), "42-web")
 
+    def test_start_keeps_a_last_word_that_looks_like_the_app_suffix(self):
+        wt = self.app_worktree("claude/42-add-facade")
+        self.assert_started(self.start_42_in(wt), "reused", "42-add-facade")
+
     def test_start_with_a_slug_finds_the_app_made_branch(self):
         wt = self.app_worktree("claude/42-web-2eb8f2")
         self.assert_started(self.start_42_in(wt, "--slug", "web"), "reused", "42-web")
