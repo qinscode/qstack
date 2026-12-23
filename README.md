@@ -452,7 +452,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `task.skill` | Task skill invoked by `flow` (`qstack:task` or a project-local skill name). | `"qstack:task"` |
 | `task.branchPattern`, `task.workDir` | Branch naming convention (`qstack task` uses `<issue>-<slug>`, recognizing `<prefix>/<issue>-<slug>`); work folder root under main checkout. | `"<issue>-<slug>"`, `".work"` |
 | `task.specStatusCommand` | Command reporting on an issue's requirement doc (`<issue>` substituted). | `"node scripts/requirements.mjs status \"#<issue>\" --spec"` |
-| `worktree.dir` | Directory under main checkout for agent-created worktrees. | `".worktree"` |
+| `worktree.dir` | Directory under main checkout for agent-created worktrees. It may be `.claude/worktrees`, the Claude Desktop default: only worktrees `qstack` marked as its own are swept there. | `".worktree"` |
 | `worktree.localFilesScript`, `worktree.installCommand`, `worktree.depsProbe` | Script linking/copying gitignored local files (`<script> <wt>`), dependency install command, and installed-deps probe file. `task start` runs the install command when the probe file already exists in the worktree. | `"pnpm install --frozen-lockfile"` |
 | `worktree.linked`, `worktree.copied`, `worktree.regenerable` | Linked paths, copied globs, and safe-to-delete ignored globs checked by `qstack worktree-leftovers`. | `["node_modules", "dist", "*.tsbuildinfo"]` |
 | `commit.formatters` | Per-area formatters: `{paths, command}`. | `{"paths": "apps/web/**", "command": "pnpm --filter web lint:fix"}` |

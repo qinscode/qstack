@@ -28,7 +28,7 @@ from lib.common import (
 )
 from lib.config import load_trusted_team_config
 from lib.events import emit_event
-from lib.worktree import is_desktop_worktree, parse_worktree_list_porcelain, update_installed_dependencies
+from lib.worktree import is_desktop_worktree, mark_own_worktree, parse_worktree_list_porcelain, update_installed_dependencies
 
 SINGLE_SEGMENT_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -552,6 +552,9 @@ def task_start(cfg, ns):
     actual_branch = must_run(["git", "-C", wt, "branch", "--show-current"], cwd=cfg.cwd).strip()
     if actual_branch != branch:
         raise RuntimeError(f"Worktree check failed: {wt} is on '{actual_branch}', expected '{branch}'")
+
+    if action in ("attached", "tracked_remote", "created"):
+        mark_own_worktree(wt)
 
     local_files_ok = True
     if os.path.realpath(wt) != real_main and local_script:

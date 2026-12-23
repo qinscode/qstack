@@ -208,6 +208,24 @@ class MergedSweepTest(unittest.TestCase):
         self.assertEqual((res["status"], res["reason"]), ("kept", "owned by Claude Desktop"))
         self.assertTrue(os.path.isdir(wt))
 
+    def test_sweep_in_the_app_folder_removes_only_worktrees_qstack_made(self):
+        app = os.path.join(".claude", "worktrees")
+        path = os.path.join(self.repo, ".claude", "qstack.json")
+        with open(path, encoding="utf-8") as fh:
+            team = json.load(fh)
+        team["worktree"]["dir"] = app
+        self.write(path, json.dumps(team))
+        git(self.repo, "commit", "-qam", "chore: share the folder")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.sha = git(self.repo, "rev-parse", "HEAD")
+        own, unmarked, both = (self.add(b, parent=app) for b in ("own", "unmarked", "both"))
+        for wt in (own, both):
+            worktree.mark_own_worktree(wt)
+        self.write(os.path.join(git(both, "rev-parse", "--absolute-git-dir"), "claude-desktop-worktree"), "")
+        out = self.run_qstack("worktree", "sweep", "--merged", "--apply", "--json")
+        self.assertEqual([os.path.realpath(r["path"]) for r in json.loads(out.stdout)["applied"]["removed"]], [own])
+        self.assertEqual([os.path.isdir(w) for w in (own, unmarked, both)], [False, True, True])
+
     def test_sweep_reports_desktop_worktrees_it_leaves_alone(self):
         self.add("desk", parent=os.path.join(".claude", "worktrees"))
         shutil.rmtree(self.add("desk-gone", parent=os.path.join(".claude", "worktrees")))

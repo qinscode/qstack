@@ -19,6 +19,7 @@ from lib.events import emit_event, parse_iso_utc
 # so the unattended sweep leaves it alone for this long after the merge.
 MERGED_SWEEP_GRACE = datetime.timedelta(hours=24)
 BACKGROUND_SWEEP_INTERVAL_SECONDS = 60 * 60
+OWN_WORKTREE_FILE = "qstack-worktree"
 
 
 def parse_worktree_list_porcelain(output):
@@ -200,20 +201,37 @@ def _managed_prefix(main_checkout, wt_cfg):
     return os.path.realpath(os.path.join(main_checkout, wt_cfg.get("dir") or ".worktree")) + os.sep
 
 
+def _worktree_git_dir(wt_path):
+    """The worktree's own git directory, or None when its `.git` file cannot be read."""
+    real_wt = os.path.realpath(wt_path)
+    try:
+        with open(os.path.join(real_wt, ".git"), encoding="utf-8") as fh:
+            return os.path.join(real_wt, fh.read().strip().removeprefix("gitdir: "))
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def mark_own_worktree(wt_path):
+    """Record that qstack made this worktree, so a sweep may remove it from a folder it shares with the app."""
+    git_dir = _worktree_git_dir(wt_path)
+    if git_dir:
+        with open(os.path.join(git_dir, OWN_WORKTREE_FILE), "w", encoding="utf-8"):
+            pass
+
+
 def is_desktop_worktree(main_checkout, wt_path):
     """True when Claude Desktop made this worktree, wherever its Worktree location setting put it.
 
     The app leaves an empty `claude-desktop-worktree` file in the worktree's own git directory. A folder
-    under `.claude/worktrees/` counts without it."""
-    real_wt = os.path.realpath(wt_path)
-    if real_wt.startswith(os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep):
+    under `.claude/worktrees/` counts without it, unless qstack marked it as its own: other tools
+    make worktrees there too."""
+    git_dir = _worktree_git_dir(wt_path)
+    if git_dir and os.path.lexists(os.path.join(git_dir, "claude-desktop-worktree")):
         return True
-    try:
-        with open(os.path.join(real_wt, ".git"), encoding="utf-8") as fh:
-            git_dir = fh.read().strip().removeprefix("gitdir: ")
-    except (OSError, UnicodeDecodeError):
+    app_folder = os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
+    if not os.path.realpath(wt_path).startswith(app_folder):
         return False
-    return os.path.lexists(os.path.join(real_wt, git_dir, "claude-desktop-worktree"))
+    return not (git_dir and os.path.isfile(os.path.join(git_dir, OWN_WORKTREE_FILE)))
 
 
 def count_desktop_worktrees(main_checkout):
