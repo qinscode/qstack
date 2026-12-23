@@ -227,16 +227,24 @@ def cmd_config(cfg, args):
         return 0
     data, unknown = {}, []
     for key in sorted(args):  # a section sorts before its own keys
-        try:
-            value = cfg.get(key)
-        except KeyError:
-            unknown.append(key)
-            continue
         *parents, last = key.split(".")
+        value = cfg.data
+        for part in (*parents, last):
+            if value is None:
+                break  # the project switched the whole section off: its keys are null too
+            if not isinstance(value, dict) or part not in value:
+                unknown.append(key)
+                break
+            value = value[part]
+        if key in unknown:
+            continue
         node = data
         for part in parents:
             node = node.setdefault(part, {})
-        node.setdefault(last, copy.deepcopy(value))
+            if node is None:
+                break
+        if node is not None:
+            node.setdefault(last, copy.deepcopy(value))
     if unknown:
         print("qstack: unknown key " + ", ".join(f"'{k}'" for k in unknown), file=sys.stderr)
         return 1

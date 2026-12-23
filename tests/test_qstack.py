@@ -199,6 +199,14 @@ class QstackTest(unittest.TestCase):
             "board": whole["board"],
         })
 
+    def test_config_keys_of_a_null_section_are_null(self):
+        self.write(".claude/qstack.json", {"spec": {"large": None}})
+        out = run(["config", "spec.large.requirementDir", "docs.workflow"], self.repo, self.home)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {"spec": {"large": {"requirementDir": None}}, "docs": {"workflow": None}})
+        out = run(["config", "spec.large.requirementDir", "spec.large"], self.repo, self.home)
+        self.assertEqual((out.returncode, json.loads(out.stdout)), (0, {"spec": {"large": None}}))
+
     def test_config_refuses_an_unknown_key_and_an_option(self):
         self.write(".claude/qstack.json", {"version": 1})
         out = run(["config", "docs.workflow", "docs.workflo", "no.such"], self.repo, self.home)

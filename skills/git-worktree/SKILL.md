@@ -21,7 +21,7 @@ differently from the main checkout. The project names what makes a worktree usab
 | `cfg.worktree.copied` | Glob patterns of the files it copies (app config a worktree may change for a test). |
 | `cfg.worktree.regenerable` | Names or globs of ignored files and folders that are safe to delete at teardown (build output, dependency folders). |
 
-Read them once: `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config task.skill worktree`. A `null` key means the project
+Read them once: `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.cleanupWorktreeOnMerge task.skill worktree`. A `null` key means the project
 has no such thing: skip that step and say so. Each block below is self-contained (every Bash call
 is a fresh shell).
 
@@ -168,7 +168,7 @@ Dependencies: <installed with <command>, or "no install configured">
 All later file operations use <WT>/… absolute paths.
 ```
 
-## Step 4: Teardown (on request, unless `autonomy.cleanupWorktreeOnMerge` is on)
+## Step 4: Teardown (on request, unless `cfg.autonomy.cleanupWorktreeOnMerge` is on)
 
 > **Automated option:** Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep` to scan and classify every worktree against all four rules below (`DESKTOP-APP`, `REMOVABLE`, `KEEP` including `~/.gemini/antigravity/worktrees/*`), wait for explicit user confirmation on the `REMOVABLE` list, then run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep --apply` to perform steps 4a–4c safely without touching `.claude/worktrees/*` or using `--force` / `-D`. Setting `autonomy.cleanupWorktreeOnMerge: true` also cleans each newly merged managed worktree automatically inside `qstack merge-watch`, and `qstack pull-main` removes the ones it missed in the background 24 hours after their PR merged (`git worktree lock <path>` keeps one).
 
