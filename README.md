@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.21.1` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.22.0` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -549,6 +549,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack tree-snapshot [path]` | Print a SHA-256 snapshot of staged/unstaged diffs and untracked files for pre/post clean-tree verification. | `0` ok, `2` error |
 | `qstack worktree-leftovers <path>` | List ignored files in a worktree not covered by `regenerable`, `linked`, or `copied`. | `0` clean, `1` leftovers, `2` error |
 | `qstack worktree sweep [--apply] [--merged] [--no-fetch] [--json]` | Classify all linked worktrees (`REMOVABLE`, `KEEP`, `DESKTOP-APP`, `MISSING`) and safely remove `REMOVABLE` ones under `--apply`. `--merged` keeps all but managed worktrees whose exact `HEAD` a PR merged over 24 hours ago and that no process is using. | `0` ok, `1` error or another sweep running, `130` interrupted |
+| `qstack worktree update-deps` | In the current linked worktree, run the trusted `worktree.installCommand` when `worktree.depsProbe` exists there. Leaves the main checkout, a linked dependency folder and a worktree with nothing installed alone; exit `1` when the update did not happen. `/qstack:git-commit` runs it before the first commit. |
 
 ---
 

@@ -617,6 +617,53 @@ def cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=None):
     }
 
 
+def update_installed_dependencies(cfg, wt):
+    """Bring dependencies that are already installed in `wt` up to date with the branch it is on now.
+
+    A worktree adopted or reused from an earlier day keeps the packages of its old commit, so the first
+    commit fails in a hook that needs a newer one. One with nothing installed is left alone.
+    Returns True when they are up to date, False when that failed, None when there is nothing to update."""
+    try:
+        # The trusted copy: this command runs in a shell, and a branch may have changed its own file.
+        wt_cfg = load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
+    except RuntimeError as err:
+        print(f"Dependencies NOT checked in {wt}: {err}")
+        return False
+    install, probe = wt_cfg.get("installCommand"), wt_cfg.get("depsProbe")
+    if not install or not probe:
+        return None
+    probe_path = os.path.join(wt, probe)
+    if not os.path.exists(probe_path):
+        return None
+    if not os.path.realpath(probe_path).startswith(os.path.realpath(wt) + os.sep):
+        print(f"Dependencies NOT updated in {wt}: {probe} is linked from another folder")
+        return False
+    print(f"Updating installed dependencies: {install}", flush=True)
+    res = run_cmd(["bash", "-c", install], cwd=wt)
+    if res.returncode != 0:
+        tail = "\n".join((res.stderr.strip() or res.stdout.strip()).splitlines()[-5:])
+        print(f"Dependencies NOT updated in {wt}; run `{install}` there before working:\n{tail}")
+        return False
+    return True
+
+
+def cmd_update_deps(cfg):
+    if not cfg.main_checkout:
+        print("qstack: not inside a git checkout", file=sys.stderr)
+        return 1
+    here = git("rev-parse", "--show-toplevel", cwd=cfg.cwd)
+    if not here:
+        print("qstack: could not find the top folder of this checkout", file=sys.stderr)
+        return 1
+    if os.path.realpath(here) == os.path.realpath(cfg.main_checkout):
+        print("Dependencies left alone: this is the main checkout, which other sessions share")
+        return 0
+    updated = update_installed_dependencies(cfg, here)
+    if updated is None:
+        print("Dependencies left alone: none are installed here, or the project names no install command and probe")
+    return 1 if updated is False else 0
+
+
 def cmd_worktree(cfg, args):
     parser = argparse.ArgumentParser(prog="qstack worktree", allow_abbrev=False)
     sub = parser.add_subparsers(dest="subcmd")
@@ -630,11 +677,19 @@ def cmd_worktree(cfg, args):
     p_sweep.add_argument("--no-fetch", action="store_true", help="skip git fetch origin <defaultBranch>")
     p_sweep.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
 
+    sub.add_parser(
+        "update-deps", allow_abbrev=False,
+        help="bring dependencies already installed in this worktree up to date with its lockfile",
+    )
+
     try:
         ns = parser.parse_args(args)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
 
+    if ns.subcmd == "update-deps":
+        cfg.emit_warnings()
+        return cmd_update_deps(cfg)
     if ns.subcmd != "sweep":
         parser.print_help(sys.stderr)
         return 2

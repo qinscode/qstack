@@ -616,6 +616,50 @@ class TaskCliTest(FakeGhRepoMixin, unittest.TestCase):
         with open(os.path.join(wt, "deps", "by"), encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "trusted\n")
 
+    def update_deps(self, cwd):
+        return self.run_qstack(["worktree", "update-deps"], cwd=cwd)
+
+    def test_update_deps_updates_a_worktree_that_task_start_never_saw(self):
+        wt, _ = self.desktop_worktree({"installCommand": "echo new > deps/version", "depsProbe": "deps/version"})
+        os.makedirs(os.path.join(wt, "deps", "sub"))
+        version = os.path.join(wt, "deps", "version")
+        with open(version, "w", encoding="utf-8") as fh:
+            fh.write("old\n")
+        out = self.update_deps(os.path.join(wt, "deps", "sub"))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        with open(version, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "new\n")
+
+    def test_update_deps_leaves_an_empty_worktree_and_the_main_checkout_alone(self):
+        wt, _ = self.desktop_worktree({"installCommand": "touch installed", "depsProbe": "deps"})
+        os.makedirs(os.path.join(self.repo, "deps"))
+        for cwd, why in ((wt, "none are installed here"), (self.repo, "this is the main checkout")):
+            out = self.update_deps(cwd)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn(why, out.stdout)
+            self.assertFalse(os.path.exists(os.path.join(cwd, "installed")))
+
+    def test_update_deps_fails_when_the_install_fails(self):
+        wt, _ = self.desktop_worktree({"installCommand": "echo lockfile broken >&2; exit 3", "depsProbe": "deps"})
+        os.makedirs(os.path.join(wt, "deps"))
+        out = self.update_deps(wt)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("lockfile broken", out.stdout)
+
+    def test_update_deps_refuses_a_linked_dependency_folder(self):
+        wt, _ = self.desktop_worktree({"installCommand": "touch deps/changed", "depsProbe": "deps"})
+        shared = os.path.join(self.tmp.name, "shared")
+        os.makedirs(shared)
+        os.symlink(shared, os.path.join(wt, "deps"))
+        out = self.update_deps(wt)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("is linked from another folder", out.stdout)
+        self.assertEqual(os.listdir(shared), [])
+
+    def test_update_deps_outside_a_checkout_and_with_an_unknown_argument(self):
+        self.assertEqual(self.update_deps(self.tmp.name).returncode, 1)
+        self.assertEqual(self.run_qstack(["worktree", "update-deps", "--force"]).returncode, 2)
+
     def test_start_rejects_pr_and_closed_issue(self):
         pr_out = self.run_qstack(
             ["task", "start", "7"],
