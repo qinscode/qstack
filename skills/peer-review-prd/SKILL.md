@@ -10,7 +10,7 @@ Run one or more independent external model reviewers (`codex`, `antigravity`, `c
 ## Prerequisites & Configuration
 
 - Run from the checkout that holds the spec (`git rev-parse --show-toplevel`).
-- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess.
+- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.actOnReviewFindings docs.workflow repo.slug reviewers.default reviewers.enabled ship.skill spec`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess.
 - Reviewer selection, models, timeouts, and CLI availability come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers [--select ...] [--host-runtime ...] [--large] --json`.
   - Default reviewers: `cfg.reviewers.enabled` defaults to `true` (toggle non-destructively with `qstack reviewers disable` / `qstack reviewers enable`). `cfg.reviewers.default` defaults to `["auto"]`, automatically picking the highest-priority enabled & installed cross-vendor CLI outside the current host (`claude`, `antigravity`, `codex`) with fallback (`qstack reviewers setup` lets the user customize priority and enabled CLIs anytime).
   - Per-invocation overrides: pass `--select "auto"`, `--select "antigravity"`, `--select "claude"`, `--select "claude,antigravity"`, `--select "codex,antigravity"`, `--select "antigravity:Claude Opus 5.5 (High)"`, etc.

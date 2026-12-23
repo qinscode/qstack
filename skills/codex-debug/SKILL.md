@@ -26,7 +26,7 @@ Dispatch Codex to independently investigate a bug and return a root-cause report
 
 - Resolve backend availability, model, timeout, and reasoning effort via `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select codex --large --json`. Codex (`-s workspace-write`) is the default live-repro debugger; for read-only multi-vendor second opinions (no test/build edits needed), resolve additional backends via `--select codex,claude` or `antigravity` and invoke per [../peer-review-code/backends.md](../peer-review-code/backends.md).
 - Default target checkout is cwd (`git rev-parse --show-toplevel`); for a worktree target, Codex runs with `-C <worktree>`. Never run `-s workspace-write` against `cfg.repo.mainCheckout` (isolate writable runs in an existing or disposable worktree per Step 1 / Step 3).
-- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess. The debug cap is `1800`s (or `max(1800, resolved.timeoutSeconds)` from `qstack reviewers --large`).
+- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config repo.mainCheckout shared.rules tests.targeted worktree.dir worktree.installCommand worktree.localFilesScript`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess. The debug cap is `1800`s (or `max(1800, resolved.timeoutSeconds)` from `qstack reviewers --large`).
 
 ## AGENTS.md + worktree awareness (debug often runs IN a worktree)
 

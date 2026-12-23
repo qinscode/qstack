@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.23.0` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.24.0` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -520,7 +520,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 
 | Command | Purpose & Output | Exit code |
 |---|---|---|
-| `qstack config` | Merged 4-layer configuration as JSON (warnings on stderr). | `0` |
+| `qstack config [<dotted.key> ...]` | Merged 4-layer configuration as JSON (warnings on stderr). With keys, only those sections or values, on one line: what each skill asks for. | `0` ok, `1` unknown key, `2` usage |
 | `qstack get [--lines] <dotted.key>` | Print one value (`--lines` prints list elements one per line). | `0` ok, `1` unset/unknown, `2` usage |
 | `qstack sources` | Show every config layer path and whether it was read or absent. | `0` |
 | `qstack doctor [--probe] [--probe-timeout S]` | Validate config paths, regexes, sprint format, skills, CLIs, and worktrees (`--probe` live-tests default reviewers). | `0` ok, `1` any `FAIL` |

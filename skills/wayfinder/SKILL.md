@@ -12,7 +12,7 @@ The destination varies per effort, and naming it is the first act of charting: i
 
 ## Configuration (read first)
 
-Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` when `.claude/qstack.json` exists, and read `cfg.docs.issueTracker` ("Wayfinding operations", if present). If no tracker is configured, default to local markdown files.
+Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config docs.issueTracker` when `.claude/qstack.json` exists, and read `cfg.docs.issueTracker` ("Wayfinding operations", if present). If no tracker is configured, default to local markdown files.
 
 ## Plan, don't do
 

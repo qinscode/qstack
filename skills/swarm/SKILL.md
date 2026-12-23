@@ -9,7 +9,7 @@ Parallel coverage with one answer at the end: every slice checked (or every race
 aggregated, no raw worker dumps handed back.
 
 Adapted from `pstack/skills/swarm` (cursor/plugins, MIT), with caps from `cfg.pace.swarm`
-(`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` means a key of its output). For several candidates at one design, use `arena` instead.
+(`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config pace.swarm pace.trialLog`; `cfg.<key>` means a key of its output). For several candidates at one design, use `arena` instead.
 
 ## Caps
 

@@ -11,7 +11,7 @@ metadata:
 
 # Pull Request Body
 
-Write concise, high-signal PR descriptions. When in a qstack project (`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`), read `cfg.ship.prTemplate` and `cfg.docs.glossary` (default `GLOSSARY.md`):
+Write concise, high-signal PR descriptions. When in a qstack project (`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config docs.glossary ship.prTemplate`), read `cfg.ship.prTemplate` and `cfg.docs.glossary` (default `GLOSSARY.md`):
 
 - If `cfg.ship.prTemplate` exists, mirror its headings (putting Summary into its Summary section, Evidence into its Test Plan/Evidence section, and Merge Danger into its Risk/Rollback section).
 - When the change proves numbered acceptance criteria, add an `## AC → evidence` section mapping each criterion to its concrete proof.

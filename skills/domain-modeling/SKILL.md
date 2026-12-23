@@ -9,7 +9,7 @@ Actively build and sharpen the project's domain model as you design. This is the
 
 ## Configuration (read first when in a qstack project)
 
-Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` when `.claude/qstack.json` exists:
+Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config docs.adrDir docs.domain docs.glossary` when `.claude/qstack.json` exists:
 
 - `cfg.docs.domain` — project-specific domain/glossary/ADR rules; **when present, it wins over the default layouts below.**
 - `cfg.docs.glossary` — glossary path (default: root `GLOSSARY.md`). Search large glossaries by term rather than loading them whole.

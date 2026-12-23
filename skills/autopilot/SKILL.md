@@ -13,7 +13,7 @@ Adapted in spirit from `pstack/skills/poteto-mode` and `pstack/skills/show-me-yo
 ## Configuration (read first, every run)
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy docs pace.autopilot repo reviewers.default reviewers.enabled ship.skill task.skill tests
 ```
 
 Read in this session before writing code:

@@ -33,7 +33,7 @@ own codex-* skills).
 - Resolve the backend CLI, model, timeout, and reasoning effort via `qstack reviewers`:
   - Default Codex consult: `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select codex --json`
   - Cross-vendor / multi-model one-shot consult (e.g. when running inside Codex or comparing `codex,claude,antigravity`): `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" reviewers --select "<specs>" --json` and invoke non-Codex backends per [../peer-review-code/backends.md](../peer-review-code/backends.md) (including pre/post `qstack tree-snapshot` when `readOnlySandbox` is false).
-- Project facts come from `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` below means a key of its output. A `null` key means the project does not have that thing: skip what depends on it, never guess. The defaults (`600` / `900` seconds, effort `high`) come from `qstack reviewers`.
+- The defaults (`600` / `900` seconds, effort `high`) come from `qstack reviewers`.
 
 ## AGENTS.md awareness
 

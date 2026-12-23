@@ -20,7 +20,7 @@ Ordinary coding requests ("fix this bug", "add a button") or informational quest
 
 ## Configuration & Mode (read first)
 
-If `.claude/qstack.json` exists, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` (and `qstack worker-rules` only if spawning subagents). If `.claude/qstack.json` does **not** exist yet, do not block local work: run in **Local Markdown mode** with sensible defaults, and mention `qstack init` once as an optional next step.
+If `.claude/qstack.json` exists, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config docs.issueTracker spec.acceptanceIdFormats spec.large tests.never tests.targeted` (and `qstack worker-rules` only if spawning subagents). If `.claude/qstack.json` does **not** exist yet, do not block local work: run in **Local Markdown mode** with sensible defaults, and mention `qstack init` once as an optional next step.
 
 Choose **Storage Mode** (never guess silently; state it in the progress header):
 - **GitHub Issue mode** — when the user passes `#<n>`, is already on an `<n>-*` branch, or chooses GitHub Issue when `gh` / `cfg.docs.issueTracker` is available.

@@ -33,7 +33,7 @@ The session is done when the frontier is empty: every branch of the design tree 
 
 ## Autonomous spec-gate mode (`qstack`)
 
-When invoked inside `qstack:flow` (step C) and `cfg.autonomy.selfAnswerSpecGates` is `true` (check `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`):
+When invoked inside `qstack:flow` (step C) and `cfg.autonomy.selfAnswerSpecGates` is `true` (check `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.selfAnswerSpecGates pace.specGateRounds`):
 
 - Stay in the main session (no Workflow fan-out or extra reviewer agents).
 - Answer every resolvable frontier question yourself from the codebase, docs, and project conventions, stating each assumption explicitly; consult `qstack:codex-discuss` when genuinely uncertain.

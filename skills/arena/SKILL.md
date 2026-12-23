@@ -10,7 +10,7 @@ the rest. It exists for the case where a single attempt would lock in the wrong 
 with more than one valid structure, an algorithm with competing approaches, a layout.
 
 Adapted from `pstack/skills/arena` (cursor/plugins, MIT). The caps below are `cfg.pace.arena`
-(`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`; `cfg.<key>` means a key of its output). They exist
+(`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config pace.arena pace.trialLog reviewers.default reviewers.enabled tests.targeted worktree.installCommand worktree.localFilesScript`; `cfg.<key>` means a key of its output). They exist
 because of an uncapped fan-out (42 agents, 8 hours: `${CLAUDE_PLUGIN_ROOT}/rules/pace.md`). The default
 everywhere else stays one path and one review per PR.
 
