@@ -487,6 +487,73 @@ class TaskCliTest(FakeGhRepoMixin, unittest.TestCase):
         self.assertIn("Action: adopted", ok.stdout)
         self.assertEqual(git(wt, "branch", "--show-current"), "43-adopt-me")
 
+    def issue_42_branch(self, branch, keep_worktree=False):
+        """A branch of issue 42 with one commit; returns the `prList` entry of a PR that merged that commit."""
+        wt = os.path.join(self.repo, ".worktree", branch)
+        git(self.repo, "worktree", "add", "-q", "--no-track", "-b", branch, wt, "origin/main")
+        git(wt, "commit", "-q", "--allow-empty", "-m", "first part")
+        sha = git(wt, "rev-parse", "HEAD")
+        if not keep_worktree:
+            git(self.repo, "worktree", "remove", wt)
+        return {"number": 90, "state": "MERGED", "headRefName": branch, "headRefOid": sha}
+
+    def start_42(self, *args, prs=(), **scenario):
+        self.write_team({"board": {"enabled": False}})
+        scenario = {"issues": {"42": {"number": 42, "state": "open", "title": "Date range"}}, "prList": list(prs), **scenario}
+        return self.run_qstack(["task", "start", "42", *args], scenario)
+
+    def assert_started(self, out, action, branch):
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f"Action: {action}\n", out.stdout)
+        self.assertIn(f"   Branch: {branch}   ", out.stdout)
+
+    def test_start_does_not_continue_a_merged_local_branch(self):
+        pr = self.issue_42_branch("42-web")
+        out = self.start_42(prs=[pr])
+        self.assert_started(out, "created", "42-date-range")
+        self.assertIn("Not continuing 42-web: PR #90 already merged it", out.stdout)
+
+    def test_start_does_not_continue_the_worktree_of_a_merged_branch(self):
+        pr = self.issue_42_branch("42-web", keep_worktree=True)
+        self.assert_started(self.start_42(prs=[pr]), "created", "42-date-range")
+
+    def test_start_does_not_continue_a_merged_remote_branch(self):
+        pr = self.issue_42_branch("42-web")
+        git(self.repo, "push", "-q", "origin", "42-web")
+        git(self.repo, "branch", "-D", "42-web")
+        self.assert_started(self.start_42(prs=[pr]), "created", "42-date-range")
+
+    def test_start_continues_the_unmerged_branch_next_to_a_merged_one(self):
+        pr = self.issue_42_branch("42-api")
+        self.issue_42_branch("42-web")
+        self.assert_started(self.start_42(prs=[pr]), "attached", "42-web")
+
+    def test_start_continues_a_branch_with_new_commits_after_its_merge(self):
+        pr = dict(self.issue_42_branch("42-web"), headRefOid=git(self.repo, "rev-parse", "origin/main"))
+        self.assert_started(self.start_42(prs=[pr]), "attached", "42-web")
+
+    def test_start_numbers_a_derived_name_that_a_merged_branch_still_holds(self):
+        pr = self.issue_42_branch("42-date-range")
+        self.assert_started(self.start_42(prs=[pr]), "created", "42-date-range-2")
+
+    def test_start_refuses_an_explicit_slug_whose_branch_is_merged(self):
+        pr = self.issue_42_branch("42-web")
+        out = self.start_42("--slug", "web", prs=[pr])
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("branch '42-web' is already merged; pass another --slug", out.stderr)
+
+    def test_start_with_a_slug_continues_only_that_branch(self):
+        self.issue_42_branch("42-web")
+        self.assert_started(self.start_42("--slug", "api"), "created", "42-api")
+        self.assert_started(self.start_42("--slug", "web"), "attached", "42-web")
+        self.assert_started(self.start_42("--slug", "api"), "reused", "42-api")
+
+    def test_start_stops_when_merged_prs_cannot_be_read(self):
+        self.issue_42_branch("42-web")
+        out = self.start_42(prListFails=True)
+        self.assertEqual(out.returncode, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".worktree")) and os.listdir(os.path.join(self.repo, ".worktree")))
+
     def desktop_worktree(self, worktree_cfg):
         """A clean desktop-app worktree with an installed dependency folder, and the scenario to adopt it."""
         self.write_team({"board": {"enabled": False}, "worktree": worktree_cfg})

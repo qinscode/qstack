@@ -55,6 +55,11 @@ def branch_belongs_to_issue(branch_name, issue_num):
     return tail.startswith(f"{issue_num}-") and not DATE_BRANCH_RE.match(tail)
 
 
+def issue_branch_name(num, slug):
+    name = f"{num}-{slug}"
+    return f"{num}-issue-{slug}" if DATE_BRANCH_RE.match(name) else name
+
+
 def extract_issue_number_from_branch(cfg, branch):
     tail = str(branch or "").rsplit("/", 1)[-1]
     if DATE_BRANCH_RE.match(tail):
@@ -403,6 +408,36 @@ def update_installed_dependencies(cfg, wt):
         print(f"Dependencies NOT updated in {wt}; run `{install}` there before working:\n{tail}")
 
 
+def pr_merged_at(cfg, repo_slug, branch, sha):
+    """Number of the PR that merged `branch` at exactly this commit, or None. Raises when `gh` cannot tell.
+
+    Only the exact commit counts, as in `worktree sweep --merged`: a branch that got new work after its PR
+    merged is in use again, and a new branch without commits is not finished."""
+    prs = json.loads(must_run([
+        "gh", "pr", "list", "--repo", repo_slug, "--head", branch, "--state", "merged",
+        "--json", "number,headRefOid",
+    ], cwd=cfg.cwd))
+    return next((pr["number"] for pr in prs if sha and pr.get("headRefOid") == sha), None)
+
+
+def pick_issue_branch(cfg, repo_slug, heads, num, slug, finished):
+    """The first branch of `heads` (name -> commit) that `task start` may continue, or None.
+
+    With an explicit slug, only the branch of that name. Branches whose PR merged go into `finished`."""
+    for name, sha in heads.items():
+        if not branch_belongs_to_issue(name, num):
+            continue
+        if slug and name.rsplit("/", 1)[-1] != issue_branch_name(num, slug):
+            continue
+        if name not in finished:
+            pr = pr_merged_at(cfg, repo_slug, name, sha)
+            if pr is None:
+                return name
+            finished[name] = pr
+            print(f"Not continuing {name}: PR #{pr} already merged it")
+    return None
+
+
 def task_start(cfg, ns):
     if not cfg.main_checkout:
         raise RuntimeError("not inside a git checkout")
@@ -432,25 +467,29 @@ def task_start(cfg, ns):
     worktrees = parse_worktree_list_porcelain(
         must_run(["git", "worktree", "list", "--porcelain", "-z"], cwd=cfg.cwd)
     )
-    found_wt = next((w for w in worktrees if w["branch"] and branch_belongs_to_issue(w["branch"], num)), None)
+    local_heads = dict(
+        line.split(" ", 1)
+        for line in must_run(
+            ["git", "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads"], cwd=cfg.cwd
+        ).splitlines()
+    )
+    finished = {}  # branch -> number of the PR that merged it
+    # A branch with a worktree comes first: work in progress is there.
+    in_worktree = {w["branch"]: local_heads.get(w["branch"]) for w in worktrees if w["branch"]}
+    wt_branch = pick_issue_branch(cfg, repo_slug, in_worktree, num, explicit_slug, finished)
+    found_wt = next((w for w in worktrees if wt_branch and w["branch"] == wt_branch), None)
+    exist_branch = None if found_wt else pick_issue_branch(cfg, repo_slug, local_heads, num, explicit_slug, finished)
 
-    local_branches = [
-        line.strip()
-        for line in must_run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads"], cwd=cfg.cwd).splitlines()
-        if line.strip()
-    ]
-    exist_branch = next((b for b in local_branches if branch_belongs_to_issue(b, num)), None)
-
+    remote_heads = {}
     remote_branch = None
     if not found_wt and not exist_branch:
         remote_out = must_run(
             ["git", "ls-remote", "--heads", "origin", f"{num}-*", f"*/{num}-*"], cwd=cfg.cwd
         )
         for line in remote_out.splitlines():
-            cand = re.sub(r"^.*refs/heads/", "", line).strip()
-            if cand and branch_belongs_to_issue(cand, num):
-                remote_branch = cand
-                break
+            sha, _, ref = line.partition("\t")
+            remote_heads[ref.removeprefix("refs/heads/")] = sha
+        remote_branch = pick_issue_branch(cfg, repo_slug, remote_heads, num, explicit_slug, finished)
 
     here = must_run(["git", "rev-parse", "--show-toplevel"], cwd=cfg.cwd).strip()
     cur_branch = must_run(["git", "branch", "--show-current"], cwd=cfg.cwd).strip()
@@ -462,10 +501,15 @@ def task_start(cfg, ns):
         slug = explicit_slug or derive_slug(title)
         if not slug:
             raise RuntimeError(f"Could not derive an ASCII slug from title {title!r}; pass --slug <slug>.")
-        candidate = f"{num}-{slug}"
-        if DATE_BRANCH_RE.match(candidate):
-            candidate = f"{num}-issue-{slug}"
-        return candidate
+        candidate = issue_branch_name(num, slug)
+        # A finished branch may still hold the name, here or on origin.
+        taken = set(local_heads) | set(remote_heads)
+        if candidate in taken and explicit_slug:
+            raise RuntimeError(f"branch '{candidate}' is already merged; pass another --slug")
+        name, n = candidate, 2
+        while name in taken:
+            name, n = f"{candidate}-{n}", n + 1
+        return name
 
     if found_wt:
         branch, wt, action = found_wt["branch"], found_wt["path"], "reused"
