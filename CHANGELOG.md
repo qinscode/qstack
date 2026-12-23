@@ -2,6 +2,12 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.22.8` (2026-12-23)** — Seven bundled skills take the latest fixes from `mattpocock/skills`:
+  - **`code-review` sees unfinished work:** uncommitted edits and untracked files are reviewed too, and the two reports are no longer cut to 400 words.
+  - **`grilling` and `wayfinder` finish properly:** `grilling` is done only when every fact is looked up. A `wayfinder` map is done only when "Not yet specified" is empty, and research always leads to a discussion ticket.
+  - **`execute-plan` in parallel mode** leaves debugging to subagents too. Before the draft PR is marked ready, its body is rewritten and the review reports are posted on it.
+  - **`handoff` is dated** and tells the next agent to check branches, PRs and issues before acting.
+  - **`tdd` and `domain-modeling`:** `tdd` warns about mocks that behave unlike the real dependency. `domain-modeling` qualifies a generic noun that means two things in one context.
 - **`v0.22.7` (2026-12-23)** — `worktree.dir` can be `.claude/worktrees`, so `qstack` and Claude Desktop keep their worktrees in one folder:
   - **Own worktrees are marked:** `task start` and `/qstack:git-worktree` leave a `qstack-worktree` file in the git directory of each worktree they make. In the shared folder, only those are cleaned up; before, nothing there was.
   - **Everything else stays:** a worktree the app made or adopted, or one without a mark, is never removed.

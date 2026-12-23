@@ -78,7 +78,7 @@ The answer isn't part of the body; it's recorded on resolution. Assets created w
 
 Every ticket is either **HITL** (human in the loop, worked _with_ a human who speaks for themselves) or **AFK**, driven by the agent alone. A HITL ticket only resolves through that live exchange; the agent never stands in for the human's side of it.
 
-- **Research** (AFK): Reading documentation, third-party APIs, or local resources to surface a fact a decision waits on. Resolved by a subagent using `qstack:research`.
+- **Research** (AFK): Reading documentation, third-party APIs, or local resources to surface a fact a decision waits on. Resolved by a subagent using `qstack:research`. It always blocks a grilling ticket where the findings are discussed.
 - **Prototype** (HITL): Raise the fidelity of the discussion by making a cheap, rough, concrete artifact to react to (an outline, a rough take, a stub, or throwaway UI/logic code) and linking it as an asset.
 - **Grilling** (HITL): Conversation. The default case. Always invoke `qstack:grilling` and `qstack:domain-modeling`.
 - **Task** (HITL or AFK): Manual work that must happen before a _decision_ can be made (signing up for a service, provisioning access, moving sample data). Resolved when the work is done; the answer records what was done and any resulting facts later tickets depend on.
@@ -116,9 +116,9 @@ User invokes with a loose idea.
 User invokes with a map (URL or number). A ticket is optional.
 
 1. Load the **map** (low-res view, not every ticket body).
-2. Choose the ticket (named, or first frontier ticket in order). **Claim it** by assigning yourself before any work.
+2. Choose the ticket (named, or first frontier ticket in order). If none remain, ask the user how to turn **Not yet specified** into tickets: the map isn't done until that section is empty. **Claim it** by assigning yourself before any work.
 3. Resolve it as the type its `wayfinder:<type>` label names (see [Ticket Types](#ticket-types)). Read the label, not just the body: the body never states the type. Zoom on related/closed tickets on demand; consult skills named in `## Notes`. When in doubt, invoke `qstack:grilling` and `qstack:domain-modeling`.
-4. Record the resolution: post the answer as a **resolution comment**, **close** the issue, and **append a context pointer** to the map's Decisions-so-far.
+4. Record the resolution: post the answer as a **resolution comment**, **close** the issue, and **add a context pointer** under the map's `## Decisions so far` heading.
 5. Add newly-surfaced tickets (create-then-wire), graduate newly specifiable fog from **Not yet specified**, close any ticket now out of scope, and update/delete tickets invalidated by the decision.
 
 Expect other sessions to be editing the tracker concurrently when unblocked tickets run in parallel.
