@@ -77,6 +77,8 @@ Usage (run from any checkout or worktree of the project):
                                 classify linked worktrees and safely tear down REMOVABLE ones;
                                 --merged limits it to worktrees whose exact HEAD a PR merged over
                                 24 hours ago and that no process is using
+  qstack worktree update-deps   run worktree.installCommand in this worktree when its dependencies are
+                                already installed, so a commit hook does not meet old packages
 
 Layers, later wins:
   1. <plugin>/defaults.json

@@ -131,6 +131,9 @@ INSTALL=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" get worktree.installComm
   session) changes modules under you mid-run.
 - If a concurrent install breaks this worktree's modules (a tool "not found", a dangling package
   link), run the install here again.
+- An existing worktree that moved to a newer commit keeps its old packages:
+  `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree update-deps`, run inside it, brings them up
+  to date.
 - Git hooks a package's install step sets up (for example Husky's) exist only after the install;
   without it commits skip the commit-message hook.
 

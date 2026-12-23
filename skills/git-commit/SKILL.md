@@ -30,6 +30,11 @@ Who asked decides how far this goes:
 
 ## 1. Commit
 
+- Before the first commit in a linked worktree, run
+  `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree update-deps`. A worktree from an earlier day
+  keeps its old packages, and the commit hook then fails on an option or tool it does not have. It
+  takes a second or two when nothing changed. If it fails, fix what it prints before committing;
+  never skip the hook.
 - Format the modified files with the project's formatter: for each entry of `cfg.commit.formatters`
   whose `paths` match a changed file, run its `command`. Never run one area's formatter on another
   area's files.

@@ -28,7 +28,7 @@ from lib.common import (
 )
 from lib.config import load_trusted_team_config
 from lib.events import emit_event
-from lib.worktree import parse_worktree_list_porcelain
+from lib.worktree import parse_worktree_list_porcelain, update_installed_dependencies
 
 SINGLE_SEGMENT_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -379,33 +379,6 @@ def task_list(cfg, ns):
         )
     print("\n".join(lines))
     return 0
-
-
-def update_installed_dependencies(cfg, wt):
-    """Bring dependencies that are already installed in `wt` up to date with the branch it is on now.
-
-    A worktree adopted or reused from an earlier day keeps the packages of its old commit, so the first
-    commit fails in a hook that needs a newer one. One with nothing installed is left alone."""
-    try:
-        # The trusted copy: this command runs in a shell, and a branch may have changed its own file.
-        wt_cfg = load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
-    except RuntimeError as err:
-        print(f"Dependencies NOT checked in {wt}: {err}")
-        return
-    install, probe = wt_cfg.get("installCommand"), wt_cfg.get("depsProbe")
-    if not install or not probe:
-        return
-    probe_path = os.path.join(wt, probe)
-    if not os.path.exists(probe_path):
-        return
-    if not os.path.realpath(probe_path).startswith(os.path.realpath(wt) + os.sep):
-        print(f"Dependencies NOT updated in {wt}: {probe} is linked from another folder")
-        return
-    print(f"Updating installed dependencies: {install}", flush=True)
-    res = run_cmd(["bash", "-c", install], cwd=wt)
-    if res.returncode != 0:
-        tail = "\n".join((res.stderr.strip() or res.stdout.strip()).splitlines()[-5:])
-        print(f"Dependencies NOT updated in {wt}; run `{install}` there before working:\n{tail}")
 
 
 def pr_merged_at(cfg, repo_slug, branch, sha):

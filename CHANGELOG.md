@@ -2,6 +2,9 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.22.0` (2026-12-23)** — `qstack worktree update-deps` brings the packages of an older worktree up to date, and `/qstack:git-commit` runs it before the first commit:
+  - **Covers every worktree:** `v0.20.1` did this only in `task start`, so work that began without it still failed its first commit in a hook that needs a newer package.
+  - **Leaves the rest alone:** the main checkout, a linked dependency folder and a worktree with nothing installed are not touched. A failed update exits `1`.
 - **`v0.21.1` (2026-12-23)** — `task start` no longer continues a branch whose PR is already merged, and `--slug` is no longer ignored:
   - **Merged branches are skipped:** a local, worktree or remote branch of the issue is left alone when a merged PR has its exact head commit. Before, an issue with several PRs got the finished branch of its first one.
   - **`--slug` names the branch:** only a branch of that name is continued; otherwise a new one is made. A slug whose branch is already merged is refused.
