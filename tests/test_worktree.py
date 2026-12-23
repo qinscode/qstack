@@ -183,8 +183,18 @@ class MergedSweepTest(unittest.TestCase):
     def test_never_touches_desktop_worktrees(self):
         wt = self.add("desk", parent=os.path.join(".claude", "worktrees"))
         out = self.run_qstack("worktree", "sweep", "--merged", "--apply", "--json")
-        self.assertEqual(json.loads(out.stdout)["worktrees"], [])
+        res = json.loads(out.stdout)
+        self.assertEqual((res["worktrees"], res["counts"]["DESKTOP-APP"]), ([], 1))
         self.assertTrue(os.path.isdir(wt))
+
+    def test_sweep_reports_desktop_worktrees_it_leaves_alone(self):
+        self.add("desk", parent=os.path.join(".claude", "worktrees"))
+        shutil.rmtree(self.add("desk-gone", parent=os.path.join(".claude", "worktrees")))
+        for mode in ([], ["--merged"]):
+            out = self.run_qstack("worktree", "sweep", *mode)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("desktop-app=1", out.stdout)
+            self.assertIn("are never removed here", out.stdout)
 
     def test_second_sweep_refuses_while_one_is_running(self):
         wt = self.add("feat-race")
