@@ -2,6 +2,9 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.22.1` (2026-12-23)** — `merge-watch` no longer removes the worktree of an autopilot run that is still going:
+  - **Kept until the run ends:** the cleanup after a merge now makes the same check as `worktree sweep`, for running, paused and parked runs. Before, a run with several PRs lost its worktree at the first merge and could not record its next step.
+  - **Unreadable run state keeps the worktree.** A kept worktree goes with a later sweep, once the run has finished.
 - **`v0.22.0` (2026-12-23)** — `qstack worktree update-deps` brings the packages of an older worktree up to date, and `/qstack:git-commit` runs it before the first commit:
   - **Covers every worktree:** `v0.20.1` did this only in `task start`, so work that began without it still failed its first commit in a hook that needs a newer package.
   - **Leaves the rest alone:** the main checkout, a linked dependency folder and a worktree with nothing installed are not touched. A failed update exits `1`.

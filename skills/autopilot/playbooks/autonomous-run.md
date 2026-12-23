@@ -78,7 +78,7 @@ Once the Exit Predicate holds locally (`action=ready_to_finish` or before shippi
    - `merge-watch --unattended` enforces every trusted guardrail mechanically (`origin/<defaultBranch>:.claude/qstack.json`):
      - Stops at **merge-ready** (`GREEN ... - not merged`) whenever `autonomy.unattendedMerge` is `false` (default), `autonomy.mergeOnGreen` is `false`, `merge.agentMerge` is `"never"`, any `merge.holdPaths` match, **any `merge.highRiskPaths` match**, or `merge.requireEvidence` lacks clean `pass` entries.
      - On a red CI check, compare against `origin/<defaultBranch>` before any re-run (`rules/pace.md`); at most one re-run for flakes.
-   - If the PR merged: run `qstack pull-main` from `cfg.repo.mainCheckout` and `qstack task done` (if issue-backed). Post-merge worktree cleanup follows `cfg.autonomy.cleanupWorktreeOnMerge` (handled automatically by `merge-watch` when enabled, or later via `qstack worktree sweep --apply`).
+   - If the PR merged: run `qstack pull-main` from `cfg.repo.mainCheckout` and `qstack task done` (if issue-backed). Post-merge worktree cleanup follows `cfg.autonomy.cleanupWorktreeOnMerge` (handled automatically by `merge-watch` when enabled, or later via `qstack worktree sweep --apply`); the worktree of a run that is not finished is kept.
 
 ## 6. Audit the Trail & Finalize
 
