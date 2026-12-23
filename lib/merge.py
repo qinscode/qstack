@@ -107,8 +107,22 @@ def pr_paths(cfg, number, repo_slug=None, retry=False):
     return [line for line in out.stdout.splitlines() if line.strip()]
 
 
+HOLD_CHECK_USAGE = "usage: qstack hold-check <pr-number> | --stdin"
+HOLD_CHECK_HELP = f"""{HOLD_CHECK_USAGE}
+
+Does this PR (or the list of paths on stdin) touch a path the agent must not merge (merge.holdPaths
+on the default branch)? Prints each holding path.
+
+exit 0  no holding path
+exit 1  held
+exit 2  no files listed, or the files could not be read: treat it as held"""
+
+
 def cmd_hold_check(cfg, args):
     """Exit 0: no holding path. Exit 1: held (each holding path printed). Exit 2: no files listed."""
+    if args in (["--help"], ["-h"]):
+        print(HOLD_CHECK_HELP)
+        return 0
     try:
         trusted_data, _source = load_trusted_team_config(cfg, fetch=False)
     except RuntimeError as err:
@@ -121,7 +135,7 @@ def cmd_hold_check(cfg, args):
         if paths is None:
             return 2
     else:
-        print("usage: qstack hold-check <pr-number> | --stdin", file=sys.stderr)
+        print(HOLD_CHECK_USAGE, file=sys.stderr)
         return 2
     if not paths:
         print("(no files listed)")
@@ -200,9 +214,38 @@ def statement_is_populated(section_text, prefix):
     return True
 
 
+MERGE_WATCH_USAGE = (
+    "usage: qstack merge-watch <pr-number> [--no-merge] [--approved] [--approved-head <sha>] [--unattended] "
+    "[--cleanup-worktree|--no-cleanup-worktree]"
+)
+MERGE_WATCH_HELP = f"""{MERGE_WATCH_USAGE}
+
+Wait for the PR's checks, then merge it when they are green and the configuration allows it.
+
+  --no-merge              only wait and report
+  --approved              the developer told you to merge this PR; stands in for
+                          autonomy.mergeOnGreen when it is off. Does not lift a held path
+  --approved-head <sha>   the developer, knowing the PR is held, told you to merge it at this head
+                          commit (12 to 40 hex digits). Lifts the held paths for that commit only.
+                          Not with --unattended or --no-merge
+  --unattended            for autopilot: also needs autonomy.unattendedMerge, and holds high-risk
+                          PRs. Not with --approved
+  --cleanup-worktree      remove the PR's worktree after the merge, whatever
+                          autonomy.cleanupWorktreeOnMerge says
+  --no-cleanup-worktree   keep it
+
+Read the output, not only the exit code:
+  exit 0  MERGED <sha>, or GREEN ... - not merged: <why>
+  exit 1  NOT MERGED - <why>
+  exit 2  wrong arguments"""
+
+
 def cmd_merge_watch(cfg, args):
     """One command to run in the background. Read its OUTPUT, not the wrapper's exit code:
     `MERGED <sha>`, `GREEN ... not merged: <why>` (exit 0), or `NOT MERGED ...` (exit 1)."""
+    if args in (["--help"], ["-h"]):
+        print(MERGE_WATCH_HELP)
+        return 0
     args = list(args)
     approved_head = None
     approved_head_ok = True
@@ -231,10 +274,7 @@ def cmd_merge_watch(cfg, args):
     ):
         if "--unattended" in flags and "--approved" in flags:
             print("qstack: --unattended cannot be combined with --approved", file=sys.stderr)
-        print(
-            "usage: qstack merge-watch <pr-number> [--no-merge] [--approved] [--approved-head <sha>] [--unattended] [--cleanup-worktree|--no-cleanup-worktree]",
-            file=sys.stderr,
-        )
+        print(MERGE_WATCH_USAGE, file=sys.stderr)
         return 2
     n = numbers[0]
     pr_int = int(n)
