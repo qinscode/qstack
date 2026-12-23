@@ -15,7 +15,7 @@ lives natively inside `qstack` and reads `.claude/qstack.json` directly.
 ## Configuration (read first, every run)
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy docs merge.agentMerge merge.holdPaths pace.specGateRounds repo reviewers.default reviewers.enabled ship spec task tests worktree.localFilesScript
 ```
 
 `cfg.<key>` below means that key of the JSON it prints (merged from the plugin defaults, the

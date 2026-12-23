@@ -10,7 +10,7 @@ Break a spec, design, or conversation into an executable **plan** of **vertical 
 
 ## Configuration (read first)
 
-Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` when `.claude/qstack.json` exists, and read:
+Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config docs.adrDir docs.glossary docs.issueTracker docs.triageLabels ship.issueTemplatesDir` when `.claude/qstack.json` exists, and read:
 
 - `cfg.docs.issueTracker` — how issues, sub-issues, and native blocking edges are created in this repo.
 - `cfg.docs.triageLabels` — how `ready-for-agent` maps to this repo's labels.

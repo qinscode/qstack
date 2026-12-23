@@ -10,7 +10,7 @@ This skill takes the current conversation context and codebase understanding and
 
 ## Configuration (read first)
 
-Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` when `.claude/qstack.json` exists, and read any non-null docs it points to:
+Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.selfAnswerSpecGates docs.adrDir docs.glossary docs.issueTracker docs.triageLabels spec.mediumTemplate` when `.claude/qstack.json` exists, and read any non-null docs it points to:
 
 - `cfg.docs.issueTracker` — how issues are created and edited in this repo.
 - `cfg.docs.triageLabels` — label mapping (if `null` or if the project uses a board instead of triage labels for active work, apply no extra label).

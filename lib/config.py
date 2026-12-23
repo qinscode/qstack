@@ -211,10 +211,36 @@ def load_trusted_team_config(cfg, fetch=False):
     return data, source
 
 
-def cmd_config(cfg, _args):
+def cmd_config(cfg, args):
+    """The whole configuration, or with dotted keys only those, nested as in the whole.
+
+    A skill names the keys it uses: the whole output is thousands of tokens in every session that
+    loads one. An unknown key prints nothing, so that a typo never reads as "not configured".
+    """
+    if any(a.startswith("-") for a in args):
+        print("usage: qstack config [<dotted.key> ...]", file=sys.stderr)
+        return 2
     cfg.emit_warnings()
-    json.dump(cfg.data, sys.stdout, indent=2, ensure_ascii=False)
-    print()
+    if not args:
+        json.dump(cfg.data, sys.stdout, indent=2, ensure_ascii=False)
+        print()
+        return 0
+    data, unknown = {}, []
+    for key in sorted(args):  # a section sorts before its own keys
+        try:
+            value = cfg.get(key)
+        except KeyError:
+            unknown.append(key)
+            continue
+        *parents, last = key.split(".")
+        node = data
+        for part in parents:
+            node = node.setdefault(part, {})
+        node.setdefault(last, copy.deepcopy(value))
+    if unknown:
+        print("qstack: unknown key " + ", ".join(f"'{k}'" for k in unknown), file=sys.stderr)
+        return 1
+    print(json.dumps(data, ensure_ascii=False))
     return 0
 
 

@@ -187,6 +187,50 @@ class QstackTest(unittest.TestCase):
         _, err = self.config()
         self.assertIn("unknown key 'merge.methud'", err)
 
+    def test_config_prints_only_the_named_keys(self):
+        self.write(".claude/qstack.json", {"merge": {"anchorCheck": "ci/build"}})
+        out = run(["config", "merge.anchorCheck", "docs.workflow", "pace.arena.candidates", "pace.arena", "board"], self.repo, self.home)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        whole, _ = self.config()
+        self.assertEqual(json.loads(out.stdout), {
+            "merge": {"anchorCheck": "ci/build"},
+            "docs": {"workflow": None},  # null is kept: the project does not have it
+            "pace": {"arena": whole["pace"]["arena"]},  # a section wins over a key inside it
+            "board": whole["board"],
+        })
+
+    def test_config_refuses_an_unknown_key_and_an_option(self):
+        self.write(".claude/qstack.json", {"version": 1})
+        out = run(["config", "docs.workflow", "docs.workflo", "no.such"], self.repo, self.home)
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        self.assertIn("unknown key 'docs.workflo', 'no.such'", out.stderr)
+        self.assertEqual(run(["config", "--keys"], self.repo, self.home).returncode, 2)
+
+    def test_skills_ask_for_the_config_keys_they_use(self):
+        """A key a skill mentions but does not ask for would read as "not configured"."""
+        import glob
+        import re
+        self.write(".claude/qstack.json", {"version": 1})
+        whole, _ = self.config()
+        for skill_md in sorted(glob.glob(os.path.join(ROOT, "skills", "*", "SKILL.md"))):
+            name = os.path.basename(os.path.dirname(skill_md))
+            calls = re.findall(r'bin/qstack" config\b([^`\n]*)', read(skill_md))
+            if not calls:
+                continue
+            with self.subTest(skill=name):
+                asked = {key for call in calls for key in call.split()}
+                self.assertTrue(all(call.strip() for call in calls), "prints the whole configuration")
+                for key in asked:
+                    node = whole
+                    for part in key.split("."):
+                        self.assertIn(part, node, key)
+                        node = node[part]
+                folder = os.path.dirname(skill_md)
+                text = "".join(read(p) for p in glob.glob(os.path.join(folder, "**", "*.md"), recursive=True))
+                used = set(re.findall(r"\bcfg\.([A-Za-z]\w*(?:\.[A-Za-z]\w*)*)", text))
+                missing = [u for u in used if not any(u == a or u.startswith(a + ".") for a in asked)]
+                self.assertEqual(missing, [])
+
     def test_get(self):
         self.write(".claude/qstack.json", {"merge": {"anchorCheck": "ci/build"}})
         self.assertEqual(run(["get", "merge.anchorCheck"], self.repo, self.home).stdout.strip(), "ci/build")

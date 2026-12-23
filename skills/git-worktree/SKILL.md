@@ -21,7 +21,7 @@ differently from the main checkout. The project names what makes a worktree usab
 | `cfg.worktree.copied` | Glob patterns of the files it copies (app config a worktree may change for a test). |
 | `cfg.worktree.regenerable` | Names or globs of ignored files and folders that are safe to delete at teardown (build output, dependency folders). |
 
-Read them once: `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config`. A `null` key means the project
+Read them once: `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config task.skill worktree`. A `null` key means the project
 has no such thing: skip that step and say so. Each block below is self-contained (every Bash call
 is a fresh shell).
 

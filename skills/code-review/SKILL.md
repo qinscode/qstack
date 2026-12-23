@@ -14,7 +14,7 @@ Both axes run as **parallel subagents** so they don't pollute each other's conte
 
 ## Configuration (read first when in a qstack project)
 
-Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` when `.claude/qstack.json` exists:
+Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config docs.codingStandards docs.issueTracker repo.defaultBranch spec.large.requirementDir` when `.claude/qstack.json` exists:
 
 - `cfg.repo.defaultBranch` — default fixed point (`origin/<default>`) if none was named.
 - `cfg.docs.codingStandards` — primary standards document (in addition to `CODING_STANDARDS.md` / `CONTRIBUTING.md`).

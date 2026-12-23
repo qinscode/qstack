@@ -10,7 +10,7 @@ Move issues on the project issue tracker through a small state machine of triage
 
 ## Configuration (read first)
 
-Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` when `.claude/qstack.json` exists, and read:
+Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config docs.adrDir docs.glossary docs.issueTracker docs.triageLabels` when `.claude/qstack.json` exists, and read:
 
 - `cfg.docs.issueTracker` — how issues/PRs are queried, labelled, and closed in this repo (including whether external PRs are in triage scope).
 - `cfg.docs.triageLabels` — how the canonical role names below map to this repo's actual label strings.

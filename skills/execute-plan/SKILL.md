@@ -10,7 +10,7 @@ You have a spec and its associated plan slices describing a **task graph** with 
 
 ## Configuration (read first)
 
-If `.claude/qstack.json` exists, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` (and `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worker-rules` whenever launching subagents):
+If `.claude/qstack.json` exists, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config docs.issueTracker repo.defaultBranch reviewers.default reviewers.enabled ship spec.acceptanceIdFormats task.workDir tests` (and `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worker-rules` whenever launching subagents):
 
 - Read `cfg.docs.issueTracker` for how tickets and PRs close work (if non-null).
 - Read `cfg.tests.targeted` and `cfg.tests.never` — run targeted tests only, never forbidden whole-repo commands.
