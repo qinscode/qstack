@@ -998,9 +998,10 @@ class PmCliTest(unittest.TestCase):
         brief_res = self._run_qstack(["pm", "brief", "--mode", "autonomous", "--json"], cwd=wt)
         self.assertEqual(brief_res.returncode, 0, brief_res.stderr)
         brief = json.loads(brief_res.stdout)
-        # Single-fetch guarantee: exactly 2 GraphQL issue queries (open + closed), NOT 4x!
+        # Single-fetch guarantee: one board fields query and 2 issue queries (open + closed), NOT 4x!
         gql_calls = [c for c in self._read_gh_calls() if c[:2] == ["api", "graphql"]]
-        self.assertEqual(len(gql_calls), 2)
+        field_calls = [c for c in gql_calls if any("ProjectV2FieldCommon" in tok for tok in c)]
+        self.assertEqual((len(field_calls), len(gql_calls) - len(field_calls)), (1, 2))
         # Trusted ceiling from origin/main enforced!
         self.assertEqual(brief["policy"]["effectiveMode"], "assisted")
         self.assertEqual(brief["policy"]["teamMaxMode"], "assisted")
