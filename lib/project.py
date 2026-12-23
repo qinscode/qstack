@@ -746,7 +746,7 @@ def _collect_github_board(cfg, owner, project_override, warnings):
         return None
     try:
         board = resolve_board(cfg, owner, project_override)
-        fields = fetch_board_fields(cfg, board["number"], owner)
+        fields = fetch_board_fields(cfg, board)
     except (RuntimeError, ValueError) as err:
         warnings.append(f"GitHub Project board lookup skipped: {err}")
         return None

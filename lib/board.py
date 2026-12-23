@@ -70,22 +70,41 @@ def resolve_board(cfg, owner, project_override=None):
     return {"number": board["number"], "title": board["title"], "id": board["id"]}
 
 
-def fetch_board_fields(cfg, board_num, owner):
-    limit = 100
+# `gh project field-list` returns the same data but takes about six times as long on a large board.
+BOARD_FIELDS_QUERY = (
+    "query($board: ID!) { node(id: $board) { ... on ProjectV2 { fields(first: 100) { totalCount nodes { "
+    "... on ProjectV2FieldCommon { id name } "
+    "... on ProjectV2SingleSelectField { options { id name } } "
+    "... on ProjectV2IterationField { configuration { "
+    "iterations { id title startDate duration } completedIterations { id title startDate duration } } } "
+    "} } } } }"
+)
+
+
+def fetch_board_fields(cfg, board):
     raw = must_run(
-        ["gh", "project", "field-list", str(board_num), "--owner", owner, "--limit", str(limit), "--format", "json"],
-        cwd=cfg.cwd,
+        ["gh", "api", "graphql", "-f", f"query={BOARD_FIELDS_QUERY}", "-f", f"board={board['id']}"], cwd=cfg.cwd
     )
-    payload = json.loads(raw)
-    fields = payload.get("fields") or []
-    total = payload.get("totalCount")
-    if isinstance(total, int) and total > len(fields):
-        raw = must_run(
-            ["gh", "project", "field-list", str(board_num), "--owner", owner, "--limit", str(total), "--format", "json"],
-            cwd=cfg.cwd,
+    res = json.loads(raw)
+    if res.get("errors"):
+        raise RuntimeError(f"GraphQL board fields lookup failed: {json.dumps(res['errors'])}")
+    page = (((res.get("data") or {}).get("node") or {}).get("fields")) or {}
+    fields = [f for f in (page.get("nodes") or []) if f]
+    if (page.get("totalCount") or 0) > len(fields):
+        raise RuntimeError(
+            f"Board #{board['number']}: read {len(fields)} of {page.get('totalCount')} fields; cannot tell which to set"
         )
-        fields = json.loads(raw).get("fields") or []
     return fields
+
+
+def build_item_update_mutation(board_id, item_ids, values):
+    """One mutation that sets every (field id, option id) of `values` on every item."""
+    updates = [
+        f"u{n}: updateProjectV2ItemFieldValue(input: {{ projectId: {json.dumps(board_id)}, itemId: {json.dumps(item)}, "
+        f"fieldId: {json.dumps(field)}, value: {{ singleSelectOptionId: {json.dumps(option)} }} }}) {{ projectV2Item {{ id }} }}"
+        for n, (item, field, option) in enumerate((i, f, o) for i in item_ids for f, o in values)
+    ]
+    return "mutation { " + " ".join(updates) + " }"
 
 
 def update_board_item_fields(cfg, repo_slug, owner, issue_num, status=None, sprint=None, project_override=None):
@@ -97,7 +116,7 @@ def update_board_item_fields(cfg, repo_slug, owner, issue_num, status=None, spri
     if status is None and sprint is None:
         raise ValueError("at least one of status or sprint must be provided")
     board = resolve_board(cfg, owner, project_override)
-    fields = fetch_board_fields(cfg, board["number"], owner)
+    fields = fetch_board_fields(cfg, board)
 
     updates = []
     resolved_status = None
@@ -302,7 +321,7 @@ def cmd_board_sync(cfg, args):
         repo_slug = resolve_repo_slug(cfg)
         owner = repo_slug.split("/", 1)[0]
         board = resolve_board(cfg, owner, ns.project)
-        fields = fetch_board_fields(cfg, board["number"], owner)
+        fields = fetch_board_fields(cfg, board)
 
         status_name = cfg.data["board"]["statusField"]
         want_status = cfg.data["board"]["inProgress"]
@@ -350,7 +369,7 @@ def cmd_board_sync(cfg, args):
                 if len(existing_options) != len(listed_options):
                     raise RuntimeError(
                         f"Refusing to update Sprint field: GraphQL node lookup returned {len(existing_options)} "
-                        f"option(s), expected {len(listed_options)} from field-list"
+                        f"option(s), expected {len(listed_options)} from the field list"
                     )
                 fetched_ids = {o.get("id") for o in existing_options if o.get("id")}
                 missing_ids = [
@@ -402,22 +421,13 @@ def cmd_board_sync(cfg, args):
                 raise RuntimeError(f"gh project item-add returned no item id for PR #{pr_num}")
             item_ids.append(pid)
 
-        for item_id in item_ids:
-            must_run([
-                "gh", "project", "item-edit",
-                "--id", item_id,
-                "--project-id", board["id"],
-                "--field-id", status_field["id"],
-                "--single-select-option-id", status_opt["id"],
-            ], cwd=cfg.cwd)
-            if sprint_field and sprint_opt_id:
-                must_run([
-                    "gh", "project", "item-edit",
-                    "--id", item_id,
-                    "--project-id", board["id"],
-                    "--field-id", sprint_field["id"],
-                    "--single-select-option-id", sprint_opt_id,
-                ], cwd=cfg.cwd)
+        values = [(status_field["id"], status_opt["id"])]
+        if sprint_field and sprint_opt_id:
+            values.append((sprint_field["id"], sprint_opt_id))
+        mutation = build_item_update_mutation(board["id"], item_ids, values)
+        res = json.loads(must_run(["gh", "api", "graphql", "-f", f"query={mutation}"], cwd=cfg.cwd))
+        if res.get("errors"):
+            raise RuntimeError(f"GraphQL board update failed: {json.dumps(res['errors'])}")
 
         suffix = " (created)" if sprint_created else ""
         print(
