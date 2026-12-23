@@ -284,6 +284,17 @@ class MergeWatchTest(unittest.TestCase):
             self.assertIn(text, out.stdout)
             self.assertEqual(self.merge_calls(), [], text)
 
+    def test_help_explains_the_options_without_calling_gh(self):
+        env = dict(os.environ, HOME=self.home, FAKE_GH=self.scenario, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        for command, texts in (("merge-watch", ("--approved-head <sha>", "exit 1")), ("hold-check", ("--stdin", "exit 2"))):
+            for flag in ("--help", "-h"):
+                out = subprocess.run([sys.executable, "-I", QSTACK, command, flag], cwd=self.repo, env=env,
+                                     capture_output=True, text=True)
+                self.assertEqual((out.returncode, out.stderr), (0, ""))
+                for text in texts:
+                    self.assertIn(text, out.stdout)
+        self.assertFalse(os.path.exists(self.scenario + ".log"))
+
     def test_approved_head_usage_errors(self):
         for args in (("--approved-head",), ("--approved-head", "main"), ("--approved-head", "deadbee"),
                      ("--approved-head", "deadbeef1111", "--unattended"), ("--approved-head", "deadbeef1111", "--no-merge")):
