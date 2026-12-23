@@ -333,6 +333,40 @@ class PullMainTest(FakeGhRepoMixin, unittest.TestCase):
         self.assertIn("AHEAD", out.stdout)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), ahead_sha)
 
+    def pull_with_failing_fetches(self, failures, message):
+        """Run pull-main with a `git` whose first `failures` fetches fail with `message`; returns (result, fetches)."""
+        count = os.path.join(self.tmp.name, "fetches")
+        with open(os.path.join(self.bin, "git"), "w", encoding="utf-8") as fh:
+            fh.write(f"""#!/bin/sh
+if [ "$1" = fetch ]; then
+  echo x >> "{count}"
+  if [ "$(wc -l < "{count}")" -le {failures} ]; then echo "{message}" >&2; exit 1; fi
+fi
+exec "{shutil.which('git')}" "$@"
+""")
+        os.chmod(os.path.join(self.bin, "git"), 0o755)
+        out = self.run_qstack(["pull-main"], extra_env={"QSTACK_SLEEP_SCALE": "0"})
+        with open(count, encoding="utf-8") as fh:
+            return out, len(fh.readlines())
+
+    def test_fetch_is_repeated_after_another_session_moved_the_ref(self):
+        sha = self.push_remote_commit()
+        out, fetches = self.pull_with_failing_fetches(
+            1, "error: fetching ref refs/remotes/origin/main failed: incorrect old value provided")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(fetches, 2)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), sha)
+
+    def test_fetch_gives_up_after_three_tries(self):
+        out, fetches = self.pull_with_failing_fetches(9, "error: cannot lock ref 'refs/remotes/origin/main'")
+        self.assertEqual((out.returncode, fetches), (1, 3))
+        self.assertIn("cannot lock ref", out.stderr)
+
+    def test_other_fetch_failures_are_not_repeated(self):
+        out, fetches = self.pull_with_failing_fetches(9, "fatal: could not read from remote repository")
+        self.assertEqual((out.returncode, fetches), (1, 1))
+        self.assertIn("could not read from remote", out.stderr)
+
     def test_diverged_default_branch_left_untouched(self):
         with open(os.path.join(self.repo, "local.txt"), "w", encoding="utf-8") as fh:
             fh.write("local\n")
