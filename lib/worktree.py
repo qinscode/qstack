@@ -200,6 +200,17 @@ def _managed_prefix(main_checkout, wt_cfg):
     return os.path.realpath(os.path.join(main_checkout, wt_cfg.get("dir") or ".worktree")) + os.sep
 
 
+def _desktop_prefix(main_checkout):
+    return os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
+
+
+def count_desktop_worktrees(main_checkout):
+    """How many worktrees belong to Claude Desktop. No sweep removes them, so its report has to name them."""
+    listed = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
+    prefix = _desktop_prefix(main_checkout)
+    return sum(os.path.realpath(w["path"]).startswith(prefix) for w in parse_worktree_list_porcelain(listed.stdout))
+
+
 def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
     """Scan all linked worktrees and classify each as REMOVABLE, KEEP, DESKTOP-APP, or MISSING."""
     if not cfg.main_checkout:
@@ -226,7 +237,7 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
         raise RuntimeError((wt_out.stderr or wt_out.stdout or "git worktree list failed").strip())
 
     real_main = os.path.realpath(main_checkout)
-    desktop_prefix = os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
+    desktop_prefix = _desktop_prefix(main_checkout)
     antigravity_prefix = os.path.realpath(os.path.expanduser(os.path.join("~", ".gemini", "antigravity", "worktrees"))) + os.sep
     active_autopilot_wts, autopilot_state_err = _active_autopilot_worktrees(cfg)
     entries = []
@@ -502,12 +513,13 @@ def remove_worktree_safely(cfg, wt, branch, worktree_cfg):
     }
 
 
-def apply_worktree_sweep(cfg, entries, worktree_cfg=None):
+def apply_worktree_sweep(cfg, entries, worktree_cfg=None, desktop_count=None):
     """Safely remove ONLY `REMOVABLE` non-desktop worktrees without `--force` or `branch -D`."""
     wt_cfg = worktree_cfg if worktree_cfg is not None else load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
     removed = []
     failed = []
-    desktop_count = sum(1 for e in entries if e["status"] == "DESKTOP-APP")
+    if desktop_count is None:
+        desktop_count = sum(1 for e in entries if e["status"] == "DESKTOP-APP")
     kept_count = sum(1 for e in entries if e["status"] in ("KEEP", "MISSING"))
 
     todo = [e for e in entries if e["status"] == "REMOVABLE"]
@@ -549,7 +561,7 @@ def cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=None):
     managed_rel = wt_cfg.get("dir") or ".worktree"
     managed_prefix = os.path.realpath(os.path.join(main_checkout, managed_rel)) + os.sep
     real_main = os.path.realpath(main_checkout)
-    desktop_prefix = os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
+    desktop_prefix = _desktop_prefix(main_checkout)
     antigravity_prefix = os.path.realpath(os.path.expanduser(os.path.join("~", ".gemini", "antigravity", "worktrees"))) + os.sep
 
     wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
@@ -714,7 +726,8 @@ def cmd_worktree(cfg, args):
             entries = scan_worktrees(cfg, fetch=not ns.no_fetch, worktree_cfg=wt_cfg, managed_only=ns.merged)
             if ns.merged:
                 keep_unless_pr_merged(entries, (trusted_data.get("repo") or {}).get("slug"))
-            apply_res = apply_worktree_sweep(cfg, entries, worktree_cfg=wt_cfg) if ns.apply else None
+            desktop_count = count_desktop_worktrees(cfg.main_checkout)
+            apply_res = apply_worktree_sweep(cfg, entries, wt_cfg, desktop_count) if ns.apply else None
     except TimeoutError:
         print("qstack: another worktree sweep is already running; nothing done here", file=sys.stderr)
         return 1
@@ -722,7 +735,8 @@ def cmd_worktree(cfg, args):
         print(f"qstack: {err}", file=sys.stderr)
         return 1
 
-    counts = {k: sum(1 for e in entries if e["status"] == k) for k in ("REMOVABLE", "KEEP", "DESKTOP-APP", "MISSING")}
+    counts = {k: sum(1 for e in entries if e["status"] == k) for k in ("REMOVABLE", "KEEP", "MISSING")}
+    counts["DESKTOP-APP"] = desktop_count  # `--merged` does not list them one by one
 
     if ns.as_json:
         payload = {"worktrees": entries, "counts": counts}
@@ -742,6 +756,9 @@ def cmd_worktree(cfg, args):
             f"Summary: removable={counts['REMOVABLE']} keep={counts['KEEP']} "
             f"desktop-app={counts['DESKTOP-APP']} missing={counts['MISSING']}"
         )
+        if desktop_count:
+            print("Desktop-app worktrees (.claude/worktrees/*) are never removed here: archive the session in the app, "
+                  "then run `git worktree remove <path>` once no session uses the folder.")
         if apply_res is not None:
             print(f"Applied: removed={len(apply_res['removed'])} failed={len(apply_res['failed'])}")
             for r in apply_res["removed"]:
