@@ -5,7 +5,7 @@ description: Review changes since a fixed point (commit, branch, tag, or merge-b
 
 # Code Review
 
-Two-axis review of the diff between `HEAD` and a fixed point:
+Two-axis review of the changes since a fixed point, including uncommitted and untracked work:
 
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Spec**: does the code faithfully implement the originating issue / spec?
@@ -27,9 +27,9 @@ Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config` when `.claude/qstack.
 
 Whatever the user or caller supplied is the fixed point (a commit SHA, branch name, tag, `origin/<default>`, `HEAD~5`, etc.). If none was supplied and not in a qstack project, ask for it.
 
-Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, comparing against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
+The diff is two commands: `git diff --merge-base <fixed-point>` (the working tree against the merge-base, so uncommitted edits count) plus the untracked files (`git ls-files --others --exclude-standard`), which are read in full. List the commits with `git log <fixed-point>..HEAD --oneline`.
 
-Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside parallel subagents.
+Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and that the diff or the untracked list is non-empty. A bad ref or empty diff should fail here, not inside parallel subagents.
 
 ### 2. Identify the spec source
 
@@ -68,8 +68,8 @@ Baseline smells:
 
 Start each subagent with a fresh context window, opening its brief with `Read <worker-rules path> before anything else.` (when in a qstack project) and the checkout's absolute path. Issue both subagent calls together, in the foreground, and wait for their reports to aggregate:
 
-- **Standards subagent brief:** full diff command, commit list, the list of standards-source files from step 3, **plus the smell baseline pasted in full**. Instruct it: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard (cite file + rule); and (b) any baseline smell you spot (name it and quote the hunk). Distinguish hard violations from judgement calls; documented repo standards override the baseline. Skip anything tooling enforces. Under 400 words."
-- **Spec subagent brief:** full diff command, commit list, and the path or fetched contents of the spec. Instruct it: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but appear wrong. Quote the spec line for each finding. Under 400 words."
+- **Standards subagent brief:** both diff commands, commit list, the list of standards-source files from step 3, **plus the smell baseline pasted in full**. Instruct it: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard (cite file + rule); and (b) any baseline smell you spot (name it and quote the hunk). Distinguish hard violations from judgement calls; documented repo standards override the baseline. Skip anything tooling enforces."
+- **Spec subagent brief:** both diff commands, commit list, and the path or fetched contents of the spec. Instruct it: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but appear wrong. Quote the spec line for each finding."
 
 If no spec exists, skip the Spec subagent and note this in the final report.
 
