@@ -1,6 +1,6 @@
 ---
 name: task
-description: Task management on GitHub Issues plus the project board, as a thin wrapper over `gh`. Subcommands - `task list` (my open issues by board Status, with sub-issue progress), `task start #n` (worktree and issue branch, board In Progress, work folder), `task note "<text>"` (update the issue's one status comment; `--milestone` appends a new comment), `task status` (title, board Status, acceptance criteria, latest progress), `task done` (once the PR is open, promote and archive the work folder and post the final note). Use when the user says "task list", "start #3511", "pick up / continue #n", "what am I working on", "post a progress note", "where was I on this issue", or before ending a session that worked on an issue. NOT for creating or splitting issues, and NOT for committing, opening the PR or merging (that is the ship skill). Every project fact comes from `.claude/qstack.json`.
+description: Task management on GitHub Issues plus the project board, as a thin wrapper over `gh`. Subcommands - `task list` (my open issues by board Status, with sub-issue progress), `task start #n` (worktree and issue branch, board In Progress, work folder), `task note "<text>"` (update the issue's one status comment; `--milestone` appends a new comment), `task status` (title, board Status, size, flow step, acceptance criteria, latest progress), `task done` (once the PR is open, promote and archive the work folder and post the final note). Use when the user says "task list", "start #3511", "pick up / continue #n", "what am I working on", "post a progress note", "where was I on this issue", or before ending a session that worked on an issue. NOT for creating or splitting issues, and NOT for committing, opening the PR or merging (that is the ship skill). Every project fact comes from `.claude/qstack.json`.
 allowed-tools: Bash(git *), Bash(gh *), Bash(python3 *)
 ---
 
@@ -74,7 +74,8 @@ After it runs:
 
 ### `task status`
 
-Prints the current issue's title, state, board Status, sub-issue progress, acceptance criteria (the
+Prints the current issue's title, state, board Status, size, mode and flow step (as the last
+`task note` recorded them, or `not recorded`), sub-issue progress, acceptance criteria (the
 `Acceptance Criteria` heading or checkbox lines in the body, plus `cfg.task.specStatusCommand` when
 configured), and latest `task note` / newer milestone comment (across paginated comments).
 
@@ -82,7 +83,9 @@ configured), and latest `task note` / newer milestone comment (across paginated 
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" task status          # optional: --issue <n> --project <N>
 ```
 
-Summarise where the issue stands and the next step from the note. For a large-tier issue, read the
+Open the answer with the size, mode and step lines as printed, then say what is being done, the next
+step and what waits for the developer, from the note. When size and step are `not recorded`, say so;
+do not guess them. For a large-tier issue, read the
 requirement document's acceptance criteria in full before editing code.
 
 ### `task note "<text>"`
@@ -97,6 +100,10 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" task note --stdin <<'EOF'
 **Next:** ...
 **Blockers:** none
 EOF
+
+# During a flow run, also record where it is (kept by later notes that omit them):
+#   --tier small|medium|large  --tier-reason "<trigger>"  --step <A-J>  --skip <letters|none>
+# The first such note needs --tier and --step. The command prints the resulting progress lines.
 
 # Milestone comment (boolean --milestone never swallows positional text):
 python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" task note --milestone "PR #123 merged."

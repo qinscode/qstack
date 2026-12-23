@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.22.8` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.23.0` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -329,8 +329,9 @@ flow: add CSV export to the weekly report page
 ```text
 task list                                  # my open issues grouped by board Status
 task start #42                             # create/reuse worktree, set up local files, assign @me, set board In Progress
-task status                                # title, board Status, ACs, spec status, latest progress note
+task status                                # title, board Status, size, mode, flow step, ACs, spec status, latest progress note
 task note "Done: API. Next: UI tests."     # update the issue's single status comment in place
+task note --step E "Done: spec."           # also record the flow step (first time: with --tier small|medium|large)
 task note --milestone "PR #99 merged."     # append a permanent timeline milestone comment
 task done                                  # verify PR, promote & archive .work/<N>/, post final note
 qstack dashboard                           # open project-scoped live progress dashboard (127.0.0.1; requires optional qstack-dashboard)

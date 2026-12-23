@@ -2,6 +2,10 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.23.0` (2026-12-23)** — You can see where a change stands: its size, the mode it runs in, the step it is at and what waits for you:
+  - **During a flow run:** `flow` shows a progress header after sizing, when a step begins and at every stop. Before, it named the size once and never the step.
+  - **In a later session:** `task status` prints the size, the reason for it, the mode and all ten steps with the current one marked. An issue without a recorded run says so.
+  - **Recorded in the status comment:** `task note` takes `--tier`, `--tier-reason`, `--step` and `--skip`, and later notes keep what they omit. A note without them works as before.
 - **`v0.22.8` (2026-12-23)** — Seven bundled skills take the latest fixes from `mattpocock/skills`:
   - **`code-review` sees unfinished work:** uncommitted edits and untracked files are reviewed too, and the two reports are no longer cut to 400 words.
   - **`grilling` and `wayfinder` finish properly:** `grilling` is done only when every fact is looked up. A `wayfinder` map is done only when "Not yet specified" is empty, and research always leads to a discussion ticket.

@@ -32,6 +32,34 @@ from lib.worktree import is_desktop_worktree, mark_own_worktree, parse_worktree_
 
 SINGLE_SEGMENT_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
+# The steps of the `flow` skill (skills/flow/SKILL.md, section 2), by letter.
+FLOW_STEPS = {
+    "A": "Start",
+    "B": "Spec",
+    "C": "Spec review",
+    "D": "Split",
+    "E": "Implement",
+    "F": "Peer review",
+    "G": "Reconcile",
+    "H": "Retro",
+    "I": "Ship",
+    "J": "Close out",
+}
+# Steps a tier does not plan. Split is never planned up front: it runs only when warranted.
+TIER_SKIPS = {"small": set("BCDFG"), "medium": set("CDG"), "large": set("D")}
+# Autonomy switch -> what waits for the developer while it is off, the last step it matters in, tiers it applies to.
+FLOW_WAITS = (
+    ("selfAnswerSpecGates", "spec questions", "C", ("large",)),
+    ("actOnReviewFindings", "review findings", "F", ("medium", "large")),
+    ("commitWhenVerified", "commit", "I", ("small", "medium", "large")),
+    ("mergeOnGreen", "merge", "J", ("small", "medium", "large")),
+)
+PROGRESS_RE = re.compile(
+    r"^\*\*Progress:\*\* (Small|Medium|Large)(?: \((.+)\))? · flow step ([A-J]) [^·\n]+"
+    r" · not planned: (none|[A-J](?:, [A-J])*)[ \t]*\r?$",
+    re.M,
+)
+
 
 def derive_slug(title):
     cleaned = re.sub(r"^\[[^\]]*\]\s*", "", str(title or "")).lower()
@@ -248,7 +276,99 @@ def _is_comment_edit_permission_error(stderr_text):
     )
 
 
-def post_task_note(cfg, cur, message, milestone=False):
+def parse_progress(body):
+    """Read the progress line a status comment carries; None when it has none."""
+    m = PROGRESS_RE.search(str(body or ""))
+    if not m:
+        return None
+    return {
+        "tier": m.group(1).lower(),
+        "reason": m.group(2) or "",
+        "step": m.group(3),
+        "skip": [] if m.group(4) == "none" else m.group(4).split(", "),
+    }
+
+
+def format_progress(progress):
+    reason = f" ({progress['reason']})" if progress["reason"] else ""
+    return (
+        f"**Progress:** {progress['tier'].capitalize()}{reason}"
+        f" · flow step {progress['step']} {FLOW_STEPS[progress['step']]}"
+        f" · not planned: {', '.join(progress['skip']) or 'none'}"
+    )
+
+
+def merge_progress(stored, update):
+    """Apply the `task note` progress flags to what the last note recorded."""
+    update = {k: v for k, v in (update or {}).items() if v is not None}
+    if not update:
+        return stored
+    if not stored and not ("tier" in update and "step" in update):
+        raise ValueError("this issue has no recorded progress yet: pass both --tier and --step")
+    stored = stored or {"tier": update["tier"], "reason": "", "step": update["step"], "skip": TIER_SKIPS[update["tier"]]}
+    tier = update.get("tier", stored["tier"])
+    skip = set(stored["skip"])
+    reason = stored["reason"]
+    if tier != stored["tier"]:
+        # Keep what differs from the old tier's plan: steps that ran anyway, and steps dropped on purpose.
+        ran = TIER_SKIPS[stored["tier"]] - skip
+        dropped = skip - TIER_SKIPS[stored["tier"]]
+        skip = (TIER_SKIPS[tier] | dropped) - ran
+        reason = ""
+    step = update.get("step", stored["step"])
+    return {
+        "tier": tier,
+        "reason": update.get("reason", reason),
+        "step": step,
+        "skip": sorted(set(update.get("skip", skip)) - {step}),
+    }
+
+
+def render_progress(cfg, progress, closed=False):
+    """The size / mode / step header that `task note` and `task status` print."""
+    reason = f" ({progress['reason']})" if progress["reason"] else ""
+    if closed:
+        mode = "flow (issue closed)"
+    else:
+        autonomy = cfg.data.get("autonomy") or {}
+        waits = [
+            label for key, label, last_step, tiers in FLOW_WAITS
+            if not autonomy.get(key) and progress["step"] <= last_step and progress["tier"] in tiers
+        ]
+        mode = f"flow (waits for you at: {', '.join(waits)})" if waits else "flow (runs on unless a hold or blocker applies)"
+    marks = []
+    for letter, name in FLOW_STEPS.items():
+        if letter in progress["skip"]:
+            mark = "–"
+        elif closed or letter < progress["step"]:
+            mark = "✓"
+        else:
+            mark = "●" if letter == progress["step"] else "○"
+        marks.append(f"{mark} {letter} {name}")
+    return "\n".join([
+        f"Size: {progress['tier'].capitalize()}{reason}   Mode: {mode}",
+        " → ".join(marks),
+        "(✓ done  ● now  ○ to do  – not planned)",
+    ])
+
+
+def parse_skip(raw):
+    if raw is None:
+        return None
+    if raw.strip().lower() == "none":
+        return set()
+    letters = {part.strip().upper() for part in raw.split(",")}
+    if not letters <= set(FLOW_STEPS):
+        raise ValueError(f"--skip takes flow step letters A-J separated by commas, or none (got '{raw}')")
+    return letters
+
+
+def latest_by_update(comments):
+    # On equal timestamps the later comment wins.
+    return sorted(comments, key=lambda c: str(c.get("updated_at") or ""))[-1] if comments else None
+
+
+def post_task_note(cfg, cur, message, milestone=False, progress=None, final=False):
     clean_text = str(message or "").strip()
     if not clean_text:
         raise ValueError("task note requires non-empty text (--message, --stdin, or positional text)")
@@ -259,9 +379,8 @@ def post_task_note(cfg, cur, message, milestone=False):
             ["gh", "issue", "comment", "--repo", cur["repo"], str(cur["number"]), "--body", body],
             cwd=cfg.cwd,
         ).strip()
-        return {"kind": "milestone", "updated": False, "fallback_new": False, "url": url}
+        return {"kind": "milestone", "updated": False, "fallback_new": False, "url": url, "progress": None}
 
-    body = f"<!-- task:status -->\n**Status** (updated {stamp})\n\n{clean_text}\n"
     comments_raw = must_run(
         ["gh", "api", f"repos/{cur['repo']}/issues/{cur['number']}/comments", "--paginate"],
         cwd=cfg.cwd,
@@ -271,6 +390,16 @@ def post_task_note(cfg, cur, message, milestone=False):
         c for c in comments
         if isinstance(c.get("body"), str) and c["body"].startswith("<!-- task:status -->") and c.get("id")
     ]
+    stored = parse_progress((latest_by_update(status_comments) or {}).get("body"))
+    if final and stored:
+        progress = {"step": "J"}
+    merged = merge_progress(stored, progress)
+    head = f"<!-- task:status -->\n**Status** (updated {stamp})\n\n"
+    if merged:
+        # A note rewritten from the previous one may have copied its progress line.
+        clean_text = PROGRESS_RE.sub("", clean_text).strip()
+        head += format_progress(merged) + "\n\n"
+    body = f"{head}{clean_text}\n"
     uneditable = False
     for existing in status_comments:
         res = run_cmd([
@@ -278,7 +407,7 @@ def post_task_note(cfg, cur, message, milestone=False):
             "-f", f"body={body}", "--jq", ".html_url",
         ], cwd=cfg.cwd)
         if res.returncode == 0:
-            return {"kind": "status", "updated": True, "fallback_new": False, "url": res.stdout.strip()}
+            return {"kind": "status", "updated": True, "fallback_new": False, "url": res.stdout.strip(), "progress": merged}
         err = (res.stderr or res.stdout).strip()
         if _is_comment_edit_permission_error(err):
             uneditable = True
@@ -289,7 +418,7 @@ def post_task_note(cfg, cur, message, milestone=False):
         ["gh", "issue", "comment", "--repo", cur["repo"], str(cur["number"]), "--body", body],
         cwd=cfg.cwd,
     ).strip()
-    return {"kind": "status", "updated": False, "fallback_new": uneditable, "url": url}
+    return {"kind": "status", "updated": False, "fallback_new": uneditable, "url": url, "progress": merged}
 
 
 def task_list(cfg, ns):
@@ -612,6 +741,23 @@ def task_status(cfg, ns):
         meta = f"State: {view.get('state')}   Labels: {labels}"
 
     out = [f"#{view['number']} {view['title']}", view.get("url", ""), meta]
+    comments_raw = must_run(
+        ["gh", "api", f"repos/{cur['repo']}/issues/{cur['number']}/comments", "--paginate"],
+        cwd=cfg.cwd,
+    )
+    comments = parse_comment_list(comments_raw)
+    latest_status = latest_by_update(
+        [c for c in comments if isinstance(c.get("body"), str) and c["body"].startswith("<!-- task:status -->")]
+    )
+    latest_milestone = latest_by_update(
+        [c for c in comments if isinstance(c.get("body"), str) and c["body"].startswith("<!-- task:milestone -->")]
+    )
+    progress = parse_progress((latest_status or {}).get("body"))
+    if progress:
+        closed = str(view.get("state") or "").upper() == "CLOSED"
+        out.extend(["", render_progress(cfg, progress, closed=closed), ""])
+    else:
+        out.append("Size and step: not recorded (a flow run records them with its notes)")
     sub = view.get("subIssuesSummary") or {}
     if (sub.get("total") or 0) > 0:
         out.append(f"Sub-issues: {sub.get('completed', 0)}/{sub['total']} done")
@@ -635,22 +781,6 @@ def task_status(cfg, ns):
             else:
                 err = (spec_res.stderr or spec_res.stdout).strip()
                 out.append(f"  (not read: {err}; the rest of the status still stands)")
-
-    comments_raw = must_run(
-        ["gh", "api", f"repos/{cur['repo']}/issues/{cur['number']}/comments", "--paginate"],
-        cwd=cfg.cwd,
-    )
-    comments = parse_comment_list(comments_raw)
-    status_comments = sorted(
-        [c for c in comments if isinstance(c.get("body"), str) and c["body"].startswith("<!-- task:status -->")],
-        key=lambda c: str(c.get("updated_at") or ""),
-    )
-    milestone_comments = sorted(
-        [c for c in comments if isinstance(c.get("body"), str) and c["body"].startswith("<!-- task:milestone -->")],
-        key=lambda c: str(c.get("updated_at") or ""),
-    )
-    latest_status = status_comments[-1] if status_comments else None
-    latest_milestone = milestone_comments[-1] if milestone_comments else None
 
     def fmt(comment):
         user = (comment.get("user") or {}).get("login") or "?"
@@ -683,9 +813,20 @@ def task_note(cfg, ns):
     if not message.strip():
         raise ValueError("task note requires non-empty text (--message, --stdin, or positional text)")
 
+    if ns.tier_reason is not None and len(ns.tier_reason.strip().splitlines()) != 1:
+        raise ValueError("--tier-reason takes one non-empty line")
+    progress = {
+        "tier": ns.tier,
+        "reason": ns.tier_reason.strip() if ns.tier_reason is not None else None,
+        "step": ns.step,
+        "skip": parse_skip(ns.skip),
+    }
+    if ns.milestone and any(v is not None for v in progress.values()):
+        raise ValueError("--tier, --tier-reason, --step and --skip belong to the status note, not to --milestone")
+
     cur = resolve_current_issue(cfg, ns.issue)
     print(f"Current issue: #{cur['number']} {cur['title']}", flush=True)
-    res = post_task_note(cfg, cur, message, milestone=ns.milestone)
+    res = post_task_note(cfg, cur, message, milestone=ns.milestone, progress=progress)
     if res["updated"]:
         suffix = " (updated in place)"
     elif res.get("fallback_new"):
@@ -693,6 +834,8 @@ def task_note(cfg, ns):
     else:
         suffix = ""
     print(f"Posted {res['kind']} note on #{cur['number']}{suffix}: {res['url']}")
+    if res["progress"]:
+        print("\n" + render_progress(cfg, res["progress"]))
     return 0
 
 
@@ -799,7 +942,7 @@ def task_done(cfg, ns):
 
     note_res = None
     if message and message.strip():
-        note_res = post_task_note(cfg, cur, message, milestone=False)
+        note_res = post_task_note(cfg, cur, message, milestone=False, final=True)
 
     print(f"PR: {pr_url}")
     if files:
@@ -842,6 +985,10 @@ def cmd_task(cfg, args):
     p_note.add_argument("--issue")
     p_note.add_argument("--message", "-m")
     p_note.add_argument("--stdin", action="store_true")
+    p_note.add_argument("--tier", choices=sorted(TIER_SKIPS), help="size of the change; kept from the last note when omitted")
+    p_note.add_argument("--tier-reason", help="one line: the trigger that decided the size")
+    p_note.add_argument("--step", type=str.upper, choices=list(FLOW_STEPS), help="flow step the change is at; kept when omitted")
+    p_note.add_argument("--skip", help="flow steps this change does not run, e.g. C,D,G, or none (default: by size)")
     p_note.add_argument("text", nargs="*")
 
     p_done = sub.add_parser("done", help="verify PR, list/archive work folder, post final note", allow_abbrev=False)
