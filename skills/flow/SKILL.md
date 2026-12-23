@@ -64,9 +64,10 @@ Apply the tier rules in `cfg.spec.tierRules`, mechanically, from the code the ch
 - **Medium**: new user-visible behaviour, or more than about half a day of work, and no large trigger.
 - **Small**: a development-time bug fix, a rename, a dependency bump, no new behaviour.
 
-State the tier and the trigger (or the reason for no trigger) to the developer in one line, then go
-on. If the change meets a trigger mid-way, it becomes large in the same PR: write the requirement
-document then and run the large-tier steps not yet done.
+Show the tier and the trigger (or the reason for no trigger) to the developer in the first
+[progress header](#progress-header), then go on. If the change meets a trigger mid-way, it becomes
+large in the same PR: write the requirement document then and run the large-tier steps not yet done.
+Record it with `--tier large --tier-reason "<trigger>" --step <the first of those steps>`.
 
 Before step B, apply `rules/pace.md`: tell the developer the planned PRs, which are high-risk,
 which wait on a production deploy and the estimate to the first PR they can open and look at; and
@@ -76,6 +77,25 @@ surface and run this flow on the first one only.
 A programme-sized, foggy effort (more than one session can hold, way not yet visible) is not a flow
 run: say so and stop. `qstack:wayfinder` needs the developer to answer its HITL tickets in person,
 which this flow cannot stand in for; the developer starts it themselves.
+
+### Progress header
+
+The developer must be able to see, without asking, how big the change is, which mode is running,
+where it is and what comes next. Show this in chat after sizing, whenever a step begins, and at every
+stop, in the developer's language:
+
+```text
+#42 CSV export for the weekly report
+Size: Medium (new user-visible behaviour)   Mode: flow (waits for you at: review findings, commit, merge)
+✓ A Start → ✓ B Spec → – C Spec review → – D Split → ● E Implement → ○ F Peer review → – G Reconcile → ○ H Retro → ○ I Ship → ○ J Close out
+Now: tests for the export endpoint
+Next: code review   Waiting for you: nothing
+```
+
+`✓` done, `●` now, `○` to do, `–` not planned. `Waiting for you` names the exact answer or action
+needed, or says nothing is. With an issue, `task note` prints the size, mode and step lines for you
+(see [Notes](#notes)): copy them, and add the first line and the last two. Between notes, and for a
+small change with no issue, write them yourself from the table below and `cfg.autonomy`.
 
 ## 2. Steps by tier
 
@@ -235,6 +255,25 @@ parts yourself if not. After a merge, update the default branch from `cfg.repo.m
 Run the task skill's `note` (the whole Done / Next / Blockers note) at every stop: after A (tier and
 planned steps, with the cost statement of `rules/pace.md`), after C (gates done, residue), after D,
 before any turn ends mid-flow, and whenever the flow stops for the developer.
+
+Every note records where the run is, so `task status` can show it in any later session:
+
+```bash
+# First note of the run: size, trigger and step.
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" task note --tier medium --tier-reason "new user-visible behaviour" --step B --stdin <<'EOF'
+**Done:** ...
+**Next:** ...
+**Blockers:** none
+EOF
+
+# Later notes: the step now; size, trigger and skipped steps are kept.
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" task note --step E --stdin   # and the note, as above
+```
+
+`--step` is the letter of the step that runs now, or the one that runs when the developer answers.
+The steps a tier skips are filled in from the table above. Pass `--skip <letters>` (the whole list,
+or `none`) when the project's own step table differs, or when a step is dropped, such as F with
+reviewers off. A step that runs is taken off the list by itself.
 
 ## Outward writes
 

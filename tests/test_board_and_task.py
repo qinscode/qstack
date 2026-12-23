@@ -876,6 +876,123 @@ class TaskCliTest(FakeGhRepoMixin, unittest.TestCase):
         self.assertIn("<!-- task:milestone -->", body)
         self.assertIn("PR #99 merged.", body)
 
+    PROGRESS_E = "**Progress:** Medium (new export) · flow step E Implement · not planned: C, D, G"
+
+    def note_scenario(self, *bodies, state="open"):
+        comments = [
+            {"id": i, "updated_at": f"2026-12-{i:02d}T00:00:00Z", "user": {"login": "dev"}, "body": body}
+            for i, body in enumerate(bodies, start=1)
+        ]
+        issue = {"number": 42, "state": state, "title": "Widget Fix"}
+        return {
+            "issues": {"42": issue},
+            "issueViews": {"42": dict(issue, state=state.upper(), url="u", labels=[], subIssuesSummary={}, body="")},
+            "commentsRaw": json.dumps(comments),
+        }
+
+    def written_note(self):
+        bodies = [tok[len("body="):] for c in self.gh_calls() if "PATCH" in c for tok in c if tok.startswith("body=")]
+        bodies += [c[c.index("--body") + 1] for c in self.gh_calls() if c[:2] == ["issue", "comment"]]
+        self.assertEqual(len(bodies), 1)
+        return bodies[0]
+
+    def test_note_records_size_and_step_and_prints_the_header(self):
+        git(self.repo, "checkout", "-q", "-b", "42-widget-fix")
+        out = self.run_qstack(
+            ["task", "note", "--tier", "medium", "--tier-reason", "new export", "--step", "e", "-m", "**Done:** spec"],
+            self.note_scenario(),
+        )
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        body = self.written_note()
+        self.assertTrue(body.startswith("<!-- task:status -->\n"))
+        self.assertIn(f"\n{self.PROGRESS_E}\n\n**Done:** spec\n", body)
+        self.assertIn("Size: Medium (new export)   Mode: flow (waits for you at: review findings, commit, merge)", out.stdout)
+        self.assertIn("✓ B Spec → – C Spec review → – D Split → ● E Implement → ○ F Peer review → – G Reconcile", out.stdout)
+
+    def test_note_keeps_recorded_progress_it_does_not_change(self):
+        git(self.repo, "checkout", "-q", "-b", "42-widget-fix")
+        stored = self.note_scenario(f"<!-- task:status -->\n**Status**\n\n{self.PROGRESS_E}\n\nold")
+        for args, line in (
+            ([], self.PROGRESS_E),
+            (["--step", "F"], "**Progress:** Medium (new export) · flow step F Peer review · not planned: C, D, G"),
+            (["--step", "H", "--skip", "c,d,f,g"], "**Progress:** Medium (new export) · flow step H Retro · not planned: C, D, F, G"),
+            # A split that runs is planned from then on; a larger size drops the old reason and adds its own steps.
+            (["--step", "D"], "**Progress:** Medium (new export) · flow step D Split · not planned: C, G"),
+            (["--tier", "large", "--step", "B"], "**Progress:** Large · flow step B Spec · not planned: D"),
+        ):
+            # The new text repeats the old progress line, as a note rewritten from the last one does.
+            out = self.run_qstack(["task", "note", *args, "-m", f"{self.PROGRESS_E}\n\nnew"], stored)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            body = self.written_note()
+            self.assertIn(f"\n{line}\n\nnew\n", body, args)
+            self.assertEqual(body.count("**Progress:**"), 1, args)
+
+    def test_note_without_progress_stays_as_it_was(self):
+        git(self.repo, "checkout", "-q", "-b", "42-widget-fix")
+        out = self.run_qstack(["task", "note", "-m", "hi"], self.note_scenario("<!-- task:status -->\nold"))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("Progress", self.written_note())
+        self.assertNotIn("Size:", out.stdout)
+
+    def test_note_refuses_the_first_progress_without_both_size_and_step(self):
+        git(self.repo, "checkout", "-q", "-b", "42-widget-fix")
+        for args in (["--step", "E"], ["--tier", "small"], ["--skip", "none"]):
+            out = self.run_qstack(["task", "note", *args, "-m", "hi"], self.note_scenario())
+            self.assertEqual(out.returncode, 2, args)
+            self.assertIn("pass both --tier and --step", out.stderr, args)
+            self.assertFalse(any("PATCH" in c or c[:2] == ["issue", "comment"] for c in self.gh_calls()), args)
+
+    def test_note_rejects_bad_progress_flags_before_gh(self):
+        git(self.repo, "checkout", "-q", "-b", "42-widget-fix")
+        for args in (
+            ["--tier", "huge", "--step", "A"],
+            ["--tier", "small", "--step", "Z"],
+            ["--tier", "small", "--step", "A", "--skip", "B,X"],
+            ["--tier", "small", "--step", "A", "--tier-reason", " "],
+            ["--tier", "small", "--step", "A", "--tier-reason", "one\ntwo"],
+            ["--milestone", "--step", "A"],
+        ):
+            out = self.run_qstack(["task", "note", *args, "-m", "hi"], self.note_scenario())
+            self.assertEqual(out.returncode, 2, args)
+            self.assertEqual(self.gh_calls(), [], args)
+
+    def test_status_shows_recorded_progress_or_says_there_is_none(self):
+        self.write_team({"board": {"enabled": False}})
+        git(self.repo, "checkout", "-q", "-b", "42-widget-fix")
+        old = "<!-- task:status -->\n**Progress:** Small · flow step A Start · not planned: B, C, D, F, G\n\nold"
+        new = f"<!-- task:status -->\n{self.PROGRESS_E}\n\nnew"
+        out = self.run_qstack(["task", "status"], self.note_scenario(old, new))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("Size: Medium (new export)   Mode: flow (waits for you at:", out.stdout)
+        self.assertIn("● E Implement", out.stdout)
+
+        closed = self.run_qstack(["task", "status", "--issue", "42"], self.note_scenario(new, state="closed"))
+        self.assertEqual(closed.returncode, 0, closed.stdout + closed.stderr)
+        self.assertIn("Mode: flow (issue closed)", closed.stdout)
+        self.assertIn("✓ J Close out", closed.stdout)
+
+        for body in ("<!-- task:status -->\nold", "<!-- task:status -->\n**Progress:** Medium · flow step Q ? · not planned: none"):
+            none = self.run_qstack(["task", "status"], self.note_scenario(body))
+            self.assertEqual(none.returncode, 0, none.stdout + none.stderr)
+            self.assertIn("Size and step: not recorded", none.stdout)
+
+    def test_status_names_only_what_still_waits_for_the_developer(self):
+        self.write_team({"board": {"enabled": False}})
+        git(self.repo, "checkout", "-q", "-b", "42-widget-fix")
+        with open(os.path.join(self.home, ".claude", "qstack.json"), "w", encoding="utf-8") as fh:
+            json.dump({"autonomy": {"actOnReviewFindings": True, "commitWhenVerified": True}}, fh)
+        out = self.run_qstack(["task", "status"], self.note_scenario(f"<!-- task:status -->\n{self.PROGRESS_E}\n\nx"))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("Mode: flow (waits for you at: merge)", out.stdout)
+
+    def test_done_moves_recorded_progress_to_the_last_step(self):
+        git(self.repo, "checkout", "-q", "-b", "42-widget-fix")
+        scenario = self.note_scenario(f"<!-- task:status -->\n{self.PROGRESS_E}\n\nold")
+        scenario["prList"] = [{"url": "https://github.com/acme/widgets/pull/99", "headRefName": "42-widget-fix", "state": "OPEN"}]
+        out = self.run_qstack(["task", "done", "--message", "**Done:** PR opened"], scenario)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("(new export) · flow step J Close out · not planned: C, D, G\n\n**Done:** PR opened", self.written_note())
+
     def test_abbreviated_flags_and_conflicting_issue_targets_rejected_before_gh(self):
         for bad_args in (
             ["task", "done", "--arch"],
