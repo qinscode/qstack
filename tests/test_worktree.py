@@ -189,6 +189,7 @@ class MergedSweepTest(unittest.TestCase):
 
     def test_sweep_reports_desktop_worktrees_it_leaves_alone(self):
         self.add("desk", parent=os.path.join(".claude", "worktrees"))
+        shutil.rmtree(self.add("desk-gone", parent=os.path.join(".claude", "worktrees")))
         for mode in ([], ["--merged"]):
             out = self.run_qstack("worktree", "sweep", *mode)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)

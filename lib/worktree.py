@@ -208,7 +208,10 @@ def count_desktop_worktrees(main_checkout):
     """How many worktrees belong to Claude Desktop. No sweep removes them, so its report has to name them."""
     listed = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
     prefix = _desktop_prefix(main_checkout)
-    return sum(os.path.realpath(w["path"]).startswith(prefix) for w in parse_worktree_list_porcelain(listed.stdout))
+    return sum(
+        os.path.realpath(w["path"]).startswith(prefix) and os.path.isdir(w["path"])  # a missing one is MISSING
+        for w in parse_worktree_list_porcelain(listed.stdout)
+    )
 
 
 def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
