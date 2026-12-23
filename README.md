@@ -568,7 +568,7 @@ Every destructive or external action is guarded in tested code (`tests/test_merg
 7. **Merges with `--<merge.method> --delete-branch`, never `--auto`.** Distinguishes local worktree branch-cleanup errors from failed merges so it never retries a landed merge.
 
 ### `board-sync`
-1. **Read-only validation before any write.** Resolves the project (`gh project view` when explicit, avoiding `gh`'s 30-item cap), fetches all fields (auto-expanding past 30 fields), and runs the Sprint lookup + triple guard **before** executing `item-add`, `updateProjectV2Field`, or `item-edit`.
+1. **Read-only validation before any write.** Resolves the project (`gh project view` when explicit, avoiding `gh`'s 30-item cap), reads all fields in one GraphQL query (refusing a list cut off at 100), and runs the Sprint lookup + triple guard **before** executing `updateProjectV2Field`, `item-add`, or the one update that sets every value.
 2. **Triple-guarded Sprint creation.** Because `updateProjectV2Field` replaces the entire option list, `board-sync` verifies that the GraphQL `node` lookup returned a list, its count matches the field list, and every existing option `id` is preserved and non-empty. A partial or empty GraphQL response aborts with **zero board writes**. *(Caveat: GitHub's GraphQL API provides no server-side compare-and-swap token, so avoid parallel Sprint creations at sprint rollover or pre-create upcoming options.)*
 
 ### `pull-main`
