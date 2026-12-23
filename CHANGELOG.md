@@ -2,6 +2,9 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.22.7` (2026-12-23)** — `worktree.dir` can be `.claude/worktrees`, so `qstack` and Claude Desktop keep their worktrees in one folder:
+  - **Own worktrees are marked:** `task start` and `/qstack:git-worktree` leave a `qstack-worktree` file in the git directory of each worktree they make. In the shared folder, only those are cleaned up; before, nothing there was.
+  - **Everything else stays:** a worktree the app made or adopted, or one without a mark, is never removed.
 - **`v0.22.6` (2026-12-23)** — `qstack` recognises a Claude Desktop worktree wherever the app's **Worktree location** setting puts it, and `task start` gives its branch the project's name:
   - **Never removed:** `worktree sweep` and the cleanup after a merge look for the file the app leaves in the worktree's git directory. Before, only `.claude/worktrees/` was protected.
   - **Adopted from any folder:** `task start` inside a clean app worktree uses it instead of making a second one.
