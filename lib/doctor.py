@@ -20,7 +20,7 @@ from lib.reviewers import (
     probe_reviewer,
     resolve_reviewers_detailed,
 )
-from lib.worktree import parse_worktree_list_porcelain
+from lib.worktree import is_desktop_worktree, parse_worktree_list_porcelain
 
 
 def cmd_doctor(cfg, args):
@@ -402,10 +402,9 @@ def cmd_doctor(cfg, args):
         wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=cfg.main_checkout)
         if wt_out.returncode == 0:
             real_main = os.path.realpath(cfg.main_checkout)
-            desktop_prefix = os.path.realpath(os.path.join(cfg.main_checkout, ".claude", "worktrees")) + os.sep
             non_main = [w for w in parse_worktree_list_porcelain(wt_out.stdout) if os.path.realpath(w["path"]) != real_main]
             if non_main:
-                desktop_n = sum(1 for w in non_main if os.path.realpath(w["path"]).startswith(desktop_prefix))
+                desktop_n = sum(1 for w in non_main if is_desktop_worktree(cfg.main_checkout, w["path"]))
                 other_n = len(non_main) - desktop_n
                 hint = "; run `qstack worktree sweep` to inspect removable ones" if other_n else ""
                 add("OK", f"worktrees: {other_n} qstack/manual, {desktop_n} Desktop App{hint}")

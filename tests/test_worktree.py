@@ -187,6 +187,27 @@ class MergedSweepTest(unittest.TestCase):
         self.assertEqual((res["worktrees"], res["counts"]["DESKTOP-APP"]), ([], 1))
         self.assertTrue(os.path.isdir(wt))
 
+    def add_app_made(self, branch):
+        """A worktree Claude Desktop made in the managed folder: only the file in its git directory tells."""
+        wt = self.add(branch)
+        self.write(os.path.join(git(wt, "rev-parse", "--absolute-git-dir"), "claude-desktop-worktree"), "")
+        return wt
+
+    def test_sweep_never_removes_an_app_made_worktree_in_the_managed_folder(self):
+        wt = self.add_app_made("app-made")
+        for mode in ([], ["--merged"]):
+            out = self.run_qstack("worktree", "sweep", *mode, "--apply", "--json")
+            res = json.loads(out.stdout)
+            self.assertEqual([e["status"] for e in res["worktrees"]], ["DESKTOP-APP"])
+            self.assertEqual((res["counts"]["DESKTOP-APP"], res["applied"]["removed"]), (1, []))
+            self.assertTrue(os.path.isdir(wt))
+
+    def test_cleanup_after_merge_keeps_an_app_made_worktree_in_the_managed_folder(self):
+        wt = self.add_app_made("app-made")
+        res = self.clean_up_after_merge(wt, json.dumps({"id": "run-1", "status": "completed", "worktree": wt}))
+        self.assertEqual((res["status"], res["reason"]), ("kept", "owned by Claude Desktop"))
+        self.assertTrue(os.path.isdir(wt))
+
     def test_sweep_reports_desktop_worktrees_it_leaves_alone(self):
         self.add("desk", parent=os.path.join(".claude", "worktrees"))
         shutil.rmtree(self.add("desk-gone", parent=os.path.join(".claude", "worktrees")))

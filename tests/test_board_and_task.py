@@ -600,6 +600,51 @@ class TaskCliTest(FakeGhRepoMixin, unittest.TestCase):
         git(self.repo, "worktree", "add", "-q", "-b", "claude/happy-turing", wt, "origin/main")
         return wt, {"issues": {"43": {"number": 43, "state": "open", "title": "Adopt me"}}}
 
+    def app_worktree(self, branch, parent=(".claude", "worktrees")):
+        """A worktree Claude Desktop made for a session, with its file in the git directory."""
+        wt = os.path.join(self.repo, *parent, "happy-turing")
+        git(self.repo, "worktree", "add", "-q", "--no-track", "-b", branch, wt, "origin/main")
+        with open(os.path.join(git(wt, "rev-parse", "--absolute-git-dir"), "claude-desktop-worktree"), "w", encoding="utf-8"):
+            pass
+        return wt
+
+    def start_42_in(self, cwd, *args):
+        self.write_team({"board": {"enabled": False}})
+        scenario = {"issues": {"42": {"number": 42, "state": "open", "title": "Date range"}}, "prList": []}
+        return self.run_qstack(["task", "start", "42", *args], scenario, cwd=cwd)
+
+    def test_start_adopts_an_app_made_worktree_outside_the_default_folder(self):
+        wt = self.app_worktree("claude/happy-turing", parent=(".worktree",))
+        self.assert_started(self.start_42_in(wt), "adopted", "42-date-range")
+        self.assertEqual(git(wt, "branch", "--show-current"), "42-date-range")
+
+    def test_start_shortens_the_app_made_branch_of_its_own_worktree(self):
+        wt = self.app_worktree("claude/42-web-2eb8f2")
+        git(wt, "commit", "-q", "--allow-empty", "-m", "work")
+        out = self.start_42_in(wt)
+        self.assert_started(out, "reused", "42-web")
+        self.assertIn("Renamed branch claude/42-web-2eb8f2 to 42-web", out.stdout)
+        self.assertEqual(git(wt, "branch", "--show-current"), "42-web")
+
+    def test_start_with_a_slug_finds_the_app_made_branch(self):
+        wt = self.app_worktree("claude/42-web-2eb8f2")
+        self.assert_started(self.start_42_in(wt, "--slug", "web"), "reused", "42-web")
+
+    def test_start_keeps_an_app_made_branch_that_is_on_origin(self):
+        wt = self.app_worktree("claude/42-web-2eb8f2")
+        git(wt, "push", "-q", "origin", "claude/42-web-2eb8f2")
+        self.assert_started(self.start_42_in(wt), "reused", "claude/42-web-2eb8f2")
+
+    def test_start_keeps_an_app_made_branch_whose_short_name_is_taken(self):
+        self.issue_42_branch("42-web")
+        wt = self.app_worktree("claude/42-web-2eb8f2")
+        self.assert_started(self.start_42_in(wt), "reused", "claude/42-web-2eb8f2")
+
+    def test_start_does_not_rename_the_branch_of_another_session(self):
+        wt = self.app_worktree("claude/42-web-2eb8f2")
+        self.assert_started(self.start_42_in(self.repo), "reused", "claude/42-web-2eb8f2")
+        self.assertEqual(git(wt, "branch", "--show-current"), "claude/42-web-2eb8f2")
+
     def test_start_updates_dependencies_already_installed_in_the_worktree(self):
         wt, scenario = self.desktop_worktree({"installCommand": "echo new > deps/version", "depsProbe": "deps/version"})
         os.makedirs(os.path.join(wt, "deps"))
