@@ -31,7 +31,7 @@ from lib.task import (
     _pr_matches_issue,
 )
 from lib.trail import audit_trail, read_trail_rows
-from lib.worktree import parse_worktree_list_porcelain, scan_worktrees
+from lib.worktree import is_desktop_worktree, parse_worktree_list_porcelain, scan_worktrees
 
 CHECKBOX_RE = re.compile(r"^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+)(.*)$")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
@@ -2312,7 +2312,6 @@ def _collect_worktrees(cfg, fetch=False, warnings=None):
         if wt_out.returncode != 0:
             return []
         real_main = os.path.realpath(cfg.main_checkout)
-        desktop_prefix = os.path.realpath(os.path.join(cfg.main_checkout, ".claude", "worktrees")) + os.sep
         entries = []
         for raw in parse_worktree_list_porcelain(wt_out.stdout):
             wt_path = raw["path"]
@@ -2324,7 +2323,7 @@ def _collect_worktrees(cfg, fetch=False, warnings=None):
             if not missing:
                 dr = run_cmd(["git", "status", "--porcelain"], cwd=wt_path)
                 dirty = len([ln for ln in dr.stdout.splitlines() if ln.strip()]) if dr.returncode == 0 else -1
-            status = "MISSING" if missing else ("DESKTOP-APP" if os.path.realpath(wt_path).startswith(desktop_prefix) else "KEEP")
+            status = "MISSING" if missing else ("DESKTOP-APP" if is_desktop_worktree(cfg.main_checkout, wt_path) else "KEEP")
             entries.append({
                 "path": wt_path,
                 "branch": branch,

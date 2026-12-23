@@ -28,7 +28,7 @@ from lib.common import (
 )
 from lib.config import load_trusted_team_config
 from lib.events import emit_event
-from lib.worktree import parse_worktree_list_porcelain, update_installed_dependencies
+from lib.worktree import is_desktop_worktree, parse_worktree_list_porcelain, update_installed_dependencies
 
 SINGLE_SEGMENT_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -53,6 +53,16 @@ def branch_belongs_to_issue(branch_name, issue_num):
     """True when the branch's last path segment starts with '<N>-' and is not an MM-DD- date branch."""
     tail = str(branch_name or "").rsplit("/", 1)[-1]
     return tail.startswith(f"{issue_num}-") and not DATE_BRANCH_RE.match(tail)
+
+
+def without_app_affixes(branch_name, num):
+    """`42-web` for `claude/42-web-2eb8f2`, the name Claude Desktop gives a new session's branch; others unchanged."""
+    if not str(branch_name or "").startswith("claude/"):
+        return branch_name
+    tail = branch_name.rsplit("/", 1)[-1]
+    # At least one digit, so that a word such as "facade" stays.
+    short = re.sub(r"-(?=[a-f]*[0-9])[0-9a-f]{6}$", "", tail)
+    return short if branch_belongs_to_issue(short, num) else tail
 
 
 def issue_branch_name(num, slug):
@@ -400,7 +410,8 @@ def pick_issue_branch(cfg, repo_slug, heads, num, slug, finished):
     for name, sha in heads.items():
         if not branch_belongs_to_issue(name, num):
             continue
-        if slug and name.rsplit("/", 1)[-1] != issue_branch_name(num, slug):
+        wanted = issue_branch_name(num, slug) if slug else None
+        if wanted and wanted not in (name.rsplit("/", 1)[-1], without_app_affixes(name, num)):
             continue
         if name not in finished:
             pr = pr_merged_at(cfg, repo_slug, name, sha)
@@ -409,6 +420,20 @@ def pick_issue_branch(cfg, repo_slug, heads, num, slug, finished):
             finished[name] = pr
             print(f"Not continuing {name}: PR #{pr} already merged it")
     return None
+
+
+def drop_app_affixes(cfg, branch, num, local_heads):
+    """Rename this worktree's app-made branch to `<n>-<slug>` and return the name it has now.
+
+    A branch that is already on origin keeps its name: a PR may point at it."""
+    short = without_app_affixes(branch, num)
+    if short == branch or short in local_heads:
+        return branch
+    if must_run(["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}", f"refs/heads/{short}"], cwd=cfg.cwd).strip():
+        return branch
+    must_run(["git", "branch", "-m", branch, short], cwd=cfg.cwd)
+    print(f"Renamed branch {branch} to {short}")
+    return short
 
 
 def task_start(cfg, ns):
@@ -468,7 +493,6 @@ def task_start(cfg, ns):
     cur_branch = must_run(["git", "branch", "--show-current"], cwd=cfg.cwd).strip()
     real_here = os.path.realpath(here)
     real_main = os.path.realpath(main_repo)
-    claude_wt_prefix = os.path.realpath(os.path.join(main_repo, ".claude", "worktrees")) + os.sep
 
     def make_new_branch():
         slug = explicit_slug or derive_slug(title)
@@ -486,6 +510,9 @@ def task_start(cfg, ns):
 
     if found_wt:
         branch, wt, action = found_wt["branch"], found_wt["path"], "reused"
+        # Only in the caller's own worktree: another session may be working on that branch.
+        if os.path.realpath(wt) == real_here and is_desktop_worktree(main_repo, wt):
+            branch = drop_app_affixes(cfg, branch, num, local_heads)
     elif exist_branch:
         branch = exist_branch
         os.makedirs(os.path.join(main_repo, wt_dir), exist_ok=True)
@@ -503,7 +530,8 @@ def task_start(cfg, ns):
         must_run(["git", "worktree", "add", "--track", "-b", remote_branch, wt, f"refs/remotes/origin/{remote_branch}"], cwd=cfg.cwd)
         action = "tracked_remote"
     elif (
-        real_here.startswith(claude_wt_prefix)
+        real_here != real_main
+        and is_desktop_worktree(main_repo, here)
         and cur_branch.startswith("claude/")
         and must_run(["git", "status", "--porcelain"], cwd=cfg.cwd).strip() == ""
         and must_run(["git", "rev-list", "--count", f"{remote_default}..HEAD"], cwd=cfg.cwd).strip() == "0"

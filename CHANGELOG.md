@@ -2,6 +2,10 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.22.6` (2026-12-23)** — `qstack` recognises a Claude Desktop worktree wherever the app's **Worktree location** setting puts it, and `task start` gives its branch the project's name:
+  - **Never removed:** `worktree sweep` and the cleanup after a merge look for the file the app leaves in the worktree's git directory. Before, only `.claude/worktrees/` was protected.
+  - **Adopted from any folder:** `task start` inside a clean app worktree uses it instead of making a second one.
+  - **Shorter branch names:** `task start` inside an app worktree renames `claude/42-web-2eb8f2` to `42-web`. A branch that is on origin, or whose short name is taken, keeps its name.
 - **`v0.22.5` (2026-12-23)** — `merge-watch --help` and `hold-check --help` explain every option and exit code and exit `0`. Before, they printed one usage line and exited `2`, which the log counted as a failure.
 - **`v0.22.4` (2026-12-23)** — `board-sync` takes about half as long, and `task start` about 5 seconds less: the board's fields come from one small GraphQL query instead of `gh project field-list`, and all field values are set in one update instead of one call each.
 - **`v0.22.3` (2026-12-23)** — `worktree sweep --merged` and its log now count the Claude Desktop worktrees they leave alone, and say how to remove them. Before, the count was always `0`, so a disk filling up with them looked clean.

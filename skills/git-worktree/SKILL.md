@@ -176,10 +176,10 @@ up, scan from the main checkout. A worktree is removable ONLY when all four hold
 1. its branch (or detached `HEAD`) is merged into `origin/<default>`,
 2. `git status --porcelain` is empty,
 3. it has no commits ahead of `origin/<default>`,
-4. **it is not owned by an active external session.** Worktrees under `.claude/worktrees/` belong to
-   Claude Desktop and may still be attached to unarchived sessions even when their branch is merged
-   and clean — deleting their folder breaks those sessions in the app. Report `.claude/worktrees/*`
-   separately and tell the user to archive those sessions in the desktop app (which cleans up the
+4. **it is not owned by an active external session.** Worktrees under `.claude/worktrees/`, or with
+   a `claude-desktop-worktree` file in their git directory, belong to Claude Desktop and may still
+   be attached to unarchived sessions even when their branch is merged and clean — deleting their
+   folder breaks those sessions in the app. Report them separately and tell the user to archive those sessions in the desktop app (which cleans up the
    worktree itself), rather than deleting them from disk, unless the user explicitly confirms a
    specific directory has no session attached.
 
@@ -197,7 +197,8 @@ git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | while 
   dirty=$(git -C "$wt" status --porcelain | wc -l | tr -d ' ')
   merged=no; git -C "$wt" merge-base --is-ancestor "$ref" "origin/$DEFAULT" 2>/dev/null && merged=yes
   ahead=$(git -C "$wt" rev-list --count "origin/$DEFAULT..$ref" 2>/dev/null || echo "?")
-  case "$wt" in
+  owner="$wt"; [ -e "$(git -C "$wt" rev-parse --absolute-git-dir)/claude-desktop-worktree" ] && owner="$MAIN_REPO/.claude/worktrees/x"
+  case "$owner" in
     "$MAIN_REPO/.claude/worktrees/"*)
       echo "DESKTOP-APP (archive in app, do not rm): $wt ($label) merged=$merged dirty=$dirty ahead=$ahead" ;;
     *)

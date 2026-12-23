@@ -200,16 +200,27 @@ def _managed_prefix(main_checkout, wt_cfg):
     return os.path.realpath(os.path.join(main_checkout, wt_cfg.get("dir") or ".worktree")) + os.sep
 
 
-def _desktop_prefix(main_checkout):
-    return os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep
+def is_desktop_worktree(main_checkout, wt_path):
+    """True when Claude Desktop made this worktree, wherever its Worktree location setting put it.
+
+    The app leaves an empty `claude-desktop-worktree` file in the worktree's own git directory. A folder
+    under `.claude/worktrees/` counts without it."""
+    real_wt = os.path.realpath(wt_path)
+    if real_wt.startswith(os.path.realpath(os.path.join(main_checkout, ".claude", "worktrees")) + os.sep):
+        return True
+    try:
+        with open(os.path.join(real_wt, ".git"), encoding="utf-8") as fh:
+            git_dir = fh.read().strip().removeprefix("gitdir: ")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return os.path.lexists(os.path.join(real_wt, git_dir, "claude-desktop-worktree"))
 
 
 def count_desktop_worktrees(main_checkout):
     """How many worktrees belong to Claude Desktop. No sweep removes them, so its report has to name them."""
     listed = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
-    prefix = _desktop_prefix(main_checkout)
     return sum(
-        os.path.realpath(w["path"]).startswith(prefix) and os.path.isdir(w["path"])  # a missing one is MISSING
+        os.path.isdir(w["path"]) and is_desktop_worktree(main_checkout, w["path"])  # a missing one is MISSING
         for w in parse_worktree_list_porcelain(listed.stdout)
     )
 
@@ -240,7 +251,6 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
         raise RuntimeError((wt_out.stderr or wt_out.stdout or "git worktree list failed").strip())
 
     real_main = os.path.realpath(main_checkout)
-    desktop_prefix = _desktop_prefix(main_checkout)
     antigravity_prefix = os.path.realpath(os.path.expanduser(os.path.join("~", ".gemini", "antigravity", "worktrees"))) + os.sep
     active_autopilot_wts, autopilot_state_err = _active_autopilot_worktrees(cfg)
     entries = []
@@ -283,7 +293,7 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
             leftovers = [f"(unreadable: {err})"]
 
         real_wt = os.path.realpath(wt_path)
-        if real_wt.startswith(desktop_prefix):
+        if is_desktop_worktree(main_checkout, wt_path):
             entries.append({
                 "path": wt_path,
                 "branch": branch,
@@ -293,7 +303,7 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
                 "dirty": dirty_count,
                 "ahead": ahead,
                 "leftovers": leftovers,
-                "reasons": ["owned by Claude Desktop (.claude/worktrees/*); archive in app"],
+                "reasons": ["owned by Claude Desktop; archive in app"],
             })
             continue
 
@@ -564,7 +574,6 @@ def cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=None):
     managed_rel = wt_cfg.get("dir") or ".worktree"
     managed_prefix = os.path.realpath(os.path.join(main_checkout, managed_rel)) + os.sep
     real_main = os.path.realpath(main_checkout)
-    desktop_prefix = _desktop_prefix(main_checkout)
     antigravity_prefix = os.path.realpath(os.path.expanduser(os.path.join("~", ".gemini", "antigravity", "worktrees"))) + os.sep
 
     wt_out = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
@@ -601,8 +610,8 @@ def cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=None):
     real_wt = os.path.realpath(wt_path)
 
     # Guard 1: only clean managed `<mainCheckout>/<worktree.dir>/*`, never Desktop/Antigravity/external.
-    if real_wt.startswith(desktop_prefix):
-        return {"status": "kept", "path": wt_path, "reason": "owned by Claude Desktop (.claude/worktrees/*)"}
+    if is_desktop_worktree(main_checkout, wt_path):
+        return {"status": "kept", "path": wt_path, "reason": "owned by Claude Desktop"}
     if real_wt.startswith(antigravity_prefix):
         return {"status": "kept", "path": wt_path, "reason": "owned by Antigravity swarm"}
     if not real_wt.startswith(managed_prefix):
@@ -695,7 +704,7 @@ def cmd_worktree(cfg, args):
     sub = parser.add_subparsers(dest="subcmd")
 
     p_sweep = sub.add_parser("sweep", help="classify and safely tear down merged/clean worktrees", allow_abbrev=False)
-    p_sweep.add_argument("--apply", action="store_true", help="remove REMOVABLE non-desktop worktrees (never .claude/worktrees/*)")
+    p_sweep.add_argument("--apply", action="store_true", help="remove REMOVABLE non-desktop worktrees (never Claude Desktop's own)")
     p_sweep.add_argument(
         "--merged", action="store_true",
         help="only managed worktrees whose exact HEAD a PR merged over 24 hours ago and no process is using",
@@ -760,7 +769,7 @@ def cmd_worktree(cfg, args):
             f"desktop-app={counts['DESKTOP-APP']} missing={counts['MISSING']}"
         )
         if desktop_count:
-            print("Desktop-app worktrees (.claude/worktrees/*) are never removed here: archive the session in the app, "
+            print("Desktop-app worktrees are never removed here: archive the session in the app, "
                   "then run `git worktree remove <path>` once no session uses the folder.")
         if apply_res is not None:
             print(f"Applied: removed={len(apply_res['removed'])} failed={len(apply_res['failed'])}")
