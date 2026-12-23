@@ -19,6 +19,7 @@ sys.path.insert(0, ROOT)
 
 from lib import worktree  # noqa: E402
 from lib.common import file_lock  # noqa: E402
+from lib.config import Config  # noqa: E402
 
 
 def git(cwd, *args):
@@ -148,6 +149,36 @@ class MergedSweepTest(unittest.TestCase):
         with mock.patch.object(worktree, "_process_cwds", return_value=None):
             worktree.keep_unless_pr_merged([entry], "acme/widgets")
         self.assertEqual((entry["status"], entry["reasons"]), ("KEEP", ["could not list running processes"]))
+
+    def clean_up_after_merge(self, wt, manifest):
+        """The cleanup merge-watch does after a merge, with one autopilot run manifest on disk."""
+        runs = os.path.join(self.repo, ".git", "qstack", "autopilot", "runs")
+        os.makedirs(runs, exist_ok=True)
+        self.write(os.path.join(runs, "run-1.json"), manifest)
+        with mock.patch.dict(os.environ, HOME=self.home, QSTACK_USER_FILE=""):
+            cfg = Config(self.repo)
+            return worktree.cleanup_merged_pr_worktree(
+                cfg, os.path.basename(wt), self.sha, worktree_cfg=cfg.data["worktree"])
+
+    def test_cleanup_after_merge_keeps_the_worktree_of_an_unfinished_autopilot_run(self):
+        wt = self.add("feat-auto")
+        for status in ("running", "paused", "parked"):
+            res = self.clean_up_after_merge(wt, json.dumps({"id": "run-1", "status": status, "worktree": wt}))
+            self.assertEqual((res["status"], res["reason"]), ("kept", "bound to active autopilot run 'run-1'"))
+            self.assertTrue(os.path.isdir(wt))
+
+    def test_cleanup_after_merge_keeps_the_worktree_when_autopilot_state_is_unreadable(self):
+        wt = self.add("feat-auto")
+        res = self.clean_up_after_merge(wt, "{not json")
+        self.assertEqual(res["status"], "kept")
+        self.assertIn("autopilot protection fail-closed", res["reason"])
+        self.assertTrue(os.path.isdir(wt))
+
+    def test_cleanup_after_merge_removes_the_worktree_of_a_finished_autopilot_run(self):
+        wt = self.add("feat-auto")
+        res = self.clean_up_after_merge(wt, json.dumps({"id": "run-1", "status": "completed", "worktree": wt}))
+        self.assertEqual(res["status"], "removed", res)
+        self.assertFalse(os.path.exists(wt))
 
     def test_never_touches_desktop_worktrees(self):
         wt = self.add("desk", parent=os.path.join(".claude", "worktrees"))

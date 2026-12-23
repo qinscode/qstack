@@ -189,6 +189,13 @@ def _active_autopilot_worktrees(cfg):
         return {}, f"could not inspect autopilot runs ({err})"
 
 
+def _autopilot_keep_reason(real_wt, active, state_err):
+    """Why autopilot state forbids removing `real_wt`, or None. Unreadable state forbids every removal."""
+    if real_wt in active:
+        return f"bound to active autopilot run '{active[real_wt]}'"
+    return f"autopilot protection fail-closed: {state_err}" if state_err else None
+
+
 def _managed_prefix(main_checkout, wt_cfg):
     return os.path.realpath(os.path.join(main_checkout, wt_cfg.get("dir") or ".worktree")) + os.sep
 
@@ -305,10 +312,9 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
             reasons.append(f"{len(leftovers)} non-regenerable leftover(s)")
         if raw.get("locked"):
             reasons.append("locked (git worktree lock)")
-        if real_wt in active_autopilot_wts:
-            reasons.append(f"bound to active autopilot run '{active_autopilot_wts[real_wt]}'")
-        elif autopilot_state_err:
-            reasons.append(f"autopilot protection fail-closed: {autopilot_state_err}")
+        autopilot_reason = _autopilot_keep_reason(real_wt, active_autopilot_wts, autopilot_state_err)
+        if autopilot_reason:
+            reasons.append(autopilot_reason)
 
         status = "REMOVABLE" if not reasons else "KEEP"
         entries.append({
@@ -586,6 +592,11 @@ def cleanup_merged_pr_worktree(cfg, head_branch, head_oid, worktree_cfg=None):
         return {"status": "kept", "path": wt_path, "reason": "owned by Antigravity swarm"}
     if not real_wt.startswith(managed_prefix):
         return {"status": "kept", "path": wt_path, "reason": f"outside managed worktree dir '{managed_rel}'"}
+
+    # An autopilot run that ships several PRs still ticks and finishes in the worktree it started in.
+    autopilot_reason = _autopilot_keep_reason(real_wt, *_active_autopilot_worktrees(cfg))
+    if autopilot_reason:
+        return {"status": "kept", "path": wt_path, "reason": autopilot_reason}
 
     # Guard 2: worktree HEAD must match the exact merged PR headRefOid.
     live_head = git("rev-parse", "--verify", "HEAD", cwd=wt_path)
