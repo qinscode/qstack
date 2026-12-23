@@ -37,6 +37,8 @@ If `.claude/qstack.json` exists, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qsta
 
    Confirm with the developer that one integration PR may close the parent and every sub-issue before starting (if the project normally ships one PR per sub-issue).
 
+   In this mode, delegate all hands-on work, including debugging, to subagents.
+
    1. Read the spec and all slices to understand the full task graph.
    2. (Optional) Use an **exploration subagent** to gather relevant codebase files or external documentation, saving its markdown notes under `<main checkout>/<cfg.task.workDir>/<issue>/` (accessible to all worktrees) so implementer subagents stay focused on implementation.
    3. Create the integration branch from `origin/<cfg.repo.defaultBranch>`. If the issue tracker closes work through PRs or the user asks for one, open a draft PR after the first merge in step 5, marked as closing the spec and tickets.
@@ -48,5 +50,5 @@ If `.claude/qstack.json` exists, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qsta
    5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
    6. If this advances the **frontier** of unblocked slices, launch fresh implementer subagents for the newly unblocked slices.
    7. Once all slices are complete, run `qstack:code-review` on the integration branch against `origin/<cfg.repo.defaultBranch>`. Fix all verified issues in a single fresh **implementer subagent** (and run `qstack:peer-review-code` when `cfg.reviewers.enabled` is not `false` and `cfg.reviewers.default` is non-empty).
-   8. If a draft PR exists, mark it ready for review (or hand off to `cfg.ship.skill`). Otherwise resolve each ticket per `cfg.docs.issueTracker` (or update local `.scratch/` statuses) and report the integration branch.
+   8. If a draft PR exists, rewrite its body to describe the finished change (following `cfg.ship.prTemplate` when set, and keeping the closing references), comment the code review's reports on it, then mark it ready for review (or hand off to `cfg.ship.skill`). Otherwise resolve each ticket per `cfg.docs.issueTracker` (or update local `.scratch/` statuses) and report the integration branch.
    9. Clean up all temporary **implementer subagent** worktrees (never touching external `.claude/worktrees/*` or `~/.gemini/antigravity/worktrees/*` sessions).

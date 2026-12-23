@@ -6,7 +6,7 @@
       "track": "releases",
       "branch": "main",
       "pinnedRef": "main",
-      "pinnedSha": "bbadaa631c37af594e5a05c9cefacd9956136b18",
+      "pinnedSha": "9ea1c1c10c8cb59cb34d2f9f3c9f20199c144280",
       "exclude": [
         "agents/openai.yaml"
       ],
