@@ -170,7 +170,7 @@ All later file operations use <WT>/… absolute paths.
 
 ## Step 4: Teardown (on request, unless `cfg.autonomy.cleanupWorktreeOnMerge` is on)
 
-> **Automated option:** Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep` to scan and classify every worktree against all four rules below (`DESKTOP-APP`, `REMOVABLE`, `KEEP` including `~/.gemini/antigravity/worktrees/*`), wait for explicit user confirmation on the `REMOVABLE` list, then run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep --apply` to perform steps 4a–4c safely without touching `.claude/worktrees/*` or using `--force` / `-D`. Setting `autonomy.cleanupWorktreeOnMerge: true` also cleans each newly merged managed worktree automatically inside `qstack merge-watch`, and `qstack pull-main` removes the ones it missed in the background 24 hours after their PR merged (`git worktree lock <path>` keeps one).
+> **Automated option:** Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep` to scan and classify every worktree against all four rules below (`DESKTOP-APP`, `REMOVABLE`, `KEEP` including `~/.gemini/antigravity/worktrees/*`), wait for explicit user confirmation on the `REMOVABLE` list, then run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep --apply` to perform steps 4a–4c safely without touching `.claude/worktrees/*` or using `--force` / `-D`. Setting `autonomy.cleanupWorktreeOnMerge: true` also cleans each newly merged managed worktree automatically inside `qstack merge-watch`, and `qstack pull-main` removes the ones it missed in the background 24 hours after their PR merged (`git worktree lock <path>` keeps one). With `worktree.sweepDesktopApp: true` that background sweep also takes the worktrees Claude Desktop made, under the same conditions; the sessions stay in the app.
 
 Each worktree carries its own dependencies and build output, so they add up. When asked to clean
 up, scan from the main checkout. A worktree is removable ONLY when all four hold:
@@ -180,8 +180,8 @@ up, scan from the main checkout. A worktree is removable ONLY when all four hold
 3. it has no commits ahead of `origin/<default>`,
 4. **it is not owned by an active external session.** Worktrees under `.claude/worktrees/`, or with
    a `claude-desktop-worktree` file in their git directory, belong to Claude Desktop and may still
-   be attached to unarchived sessions even when their branch is merged and clean — deleting their
-   folder breaks those sessions in the app. A `qstack-worktree` file there instead means qstack made it. Report them separately and tell the user to archive those sessions in the desktop app (which cleans up the
+   be attached to unarchived sessions even when their branch is merged and clean. A session whose
+   folder is gone keeps its history, but goes on in the main checkout. A `qstack-worktree` file there instead means qstack made it. Report them separately and tell the user to archive those sessions in the desktop app (which cleans up the
    worktree itself), rather than deleting them from disk, unless the user explicitly confirms a
    specific directory has no session attached.
 

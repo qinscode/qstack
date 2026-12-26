@@ -2,6 +2,9 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.25.0` (2026-12-26)** — `qstack` can also clean up the worktrees Claude Desktop makes, which pile up when you keep your sessions:
+  - **`worktree.sweepDesktopApp: true`** (off by default) lets the background sweep remove one when a PR merged its exact `HEAD` over 24 hours ago, it is clean and no process uses it. It is checked again just before it is deleted, because the app reuses folders.
+  - **Your history stays:** the session is not archived or deleted. If you continue it later, it runs in the main checkout.
 - **`v0.24.1` (2026-12-26)** — `git-commit` runs the project's `tests.gates` before it commits, so a cheap check fails on your machine and not in CI:
   - **Only what the change touches:** an entry runs when its `paths` match a changed file, and one that already passed on the same files is skipped. Before, only `flow` ran the gates.
 - **`v0.24.0` (2026-12-23)** — Skills load fewer tokens, so a session that ships a change costs less:

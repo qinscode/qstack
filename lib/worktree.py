@@ -243,8 +243,12 @@ def count_desktop_worktrees(main_checkout):
     )
 
 
-def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
-    """Scan all linked worktrees and classify each as REMOVABLE, KEEP, DESKTOP-APP, or MISSING."""
+def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False, app_worktrees=False):
+    """Scan all linked worktrees and classify each as REMOVABLE, KEEP, DESKTOP-APP, or MISSING.
+
+    With `app_worktrees`, one Claude Desktop made is classified like any other and carries
+    `desktopApp`. Only a caller that then applies `keep_unless_pr_merged` may pass it: a session that
+    started a minute ago is also "merged, clean, not ahead"."""
     if not cfg.main_checkout:
         raise RuntimeError("not inside a git checkout")
     main_checkout = cfg.main_checkout
@@ -276,7 +280,11 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
         wt_path = raw["path"]
         if os.path.realpath(wt_path) == real_main:
             continue
-        if managed_only and not os.path.realpath(wt_path).startswith(_managed_prefix(main_checkout, wt_cfg)):
+        if (
+            managed_only
+            and not os.path.realpath(wt_path).startswith(_managed_prefix(main_checkout, wt_cfg))
+            and not (app_worktrees and is_desktop_worktree(main_checkout, wt_path))
+        ):
             continue
         branch = raw.get("branch")
         label = branch or "(detached)"
@@ -311,7 +319,8 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
             leftovers = [f"(unreadable: {err})"]
 
         real_wt = os.path.realpath(wt_path)
-        if is_desktop_worktree(main_checkout, wt_path):
+        app_made = is_desktop_worktree(main_checkout, wt_path)
+        if app_made and not app_worktrees:
             entries.append({
                 "path": wt_path,
                 "branch": branch,
@@ -362,6 +371,8 @@ def scan_worktrees(cfg, fetch=True, worktree_cfg=None, managed_only=False):
         entries.append({
             "path": wt_path,
             "branch": branch,
+            "head": git("rev-parse", "--verify", "HEAD", cwd=wt_path),
+            "desktopApp": app_made,
             "label": label,
             "status": status,
             "merged": merged,
@@ -389,6 +400,28 @@ def _process_cwds():
     return {os.path.realpath(ln[1:]) for ln in out.stdout.splitlines() if ln.startswith("n/")} or None
 
 
+def _in_use(wt, cwds):
+    """Why the running processes forbid removing `wt`, or None. Fails closed."""
+    if cwds is None:
+        return "could not list running processes"
+    real_wt = os.path.realpath(wt)
+    if any(c == real_wt or c.startswith(real_wt + os.sep) for c in cwds):
+        return "a running process is using it"
+    return None
+
+
+def _app_reuse_reason(entry):
+    """Why a worktree Claude Desktop made may no longer be removed, or None.
+
+    The app hands a finished session's folder to a new session within seconds, under its old name, and
+    a sweep that deletes dependencies runs for minutes after its scan. So look again just before."""
+    wt = entry["path"]
+    head = git("rev-parse", "--verify", "HEAD", cwd=wt)
+    if not head or head != entry["head"] or git("branch", "--show-current", cwd=wt) != entry["branch"]:
+        return "Claude Desktop gave it to another session since the scan"
+    return _in_use(wt, _process_cwds())
+
+
 def _unattended_keep_reason(entry, repo_slug, cwds, now):
     """Why the unattended sweep must keep a REMOVABLE worktree, or None. Fails closed.
 
@@ -398,11 +431,9 @@ def _unattended_keep_reason(entry, repo_slug, cwds, now):
     wt, branch = entry["path"], entry.get("branch")
     if not branch:
         return "detached HEAD: no branch to match to a merged PR"
-    if cwds is None:
-        return "could not list running processes"
-    real_wt = os.path.realpath(wt)
-    if any(c == real_wt or c.startswith(real_wt + os.sep) for c in cwds):
-        return "a running process is using it"
+    in_use = _in_use(wt, cwds)
+    if in_use:
+        return in_use
     head = git("rev-parse", "--verify", "HEAD", cwd=wt)
     try:
         prs = gh_json([
@@ -458,7 +489,11 @@ def start_background_cleanup(cfg):
         wt_cfg = load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
         prefix = _managed_prefix(main_checkout, wt_cfg)
         listed = run_cmd(["git", "worktree", "list", "--porcelain", "-z"], cwd=main_checkout)
-        if not any(os.path.realpath(w["path"]).startswith(prefix) for w in parse_worktree_list_porcelain(listed.stdout)):
+        if not any(
+            os.path.realpath(w["path"]).startswith(prefix)
+            or (wt_cfg.get("sweepDesktopApp") is True and is_desktop_worktree(main_checkout, w["path"]))
+            for w in parse_worktree_list_porcelain(listed.stdout)
+        ):
             return
         log_path = _sweep_state_path(main_checkout, "log")
         if not log_path:
@@ -545,7 +580,7 @@ def remove_worktree_safely(cfg, wt, branch, worktree_cfg):
 
 
 def apply_worktree_sweep(cfg, entries, worktree_cfg=None, desktop_count=None):
-    """Safely remove ONLY `REMOVABLE` non-desktop worktrees without `--force` or `branch -D`."""
+    """Safely remove ONLY `REMOVABLE` worktrees without `--force` or `branch -D`."""
     wt_cfg = worktree_cfg if worktree_cfg is not None else load_trusted_team_config(cfg, fetch=False)[0]["worktree"]
     removed = []
     failed = []
@@ -556,6 +591,12 @@ def apply_worktree_sweep(cfg, entries, worktree_cfg=None, desktop_count=None):
     todo = [e for e in entries if e["status"] == "REMOVABLE"]
     interrupted = False
     for idx, entry in enumerate(todo, 1):
+        reused = _app_reuse_reason(entry) if entry.get("desktopApp") else None
+        if reused:
+            entry["status"] = "KEEP"
+            entry["reasons"].append(reused)
+            kept_count += 1
+            continue
         # Deleting dependencies takes a while per worktree; silence looks like a hang and gets Ctrl+C.
         print(f"[{idx}/{len(todo)}] removing {entry['path']} ...", file=sys.stderr, flush=True)
         try:
@@ -722,10 +763,11 @@ def cmd_worktree(cfg, args):
     sub = parser.add_subparsers(dest="subcmd")
 
     p_sweep = sub.add_parser("sweep", help="classify and safely tear down merged/clean worktrees", allow_abbrev=False)
-    p_sweep.add_argument("--apply", action="store_true", help="remove REMOVABLE non-desktop worktrees (never Claude Desktop's own)")
+    p_sweep.add_argument("--apply", action="store_true", help="remove the REMOVABLE worktrees")
     p_sweep.add_argument(
         "--merged", action="store_true",
-        help="only managed worktrees whose exact HEAD a PR merged over 24 hours ago and no process is using",
+        help="only managed worktrees whose exact HEAD a PR merged over 24 hours ago and no process is using; "
+             "with worktree.sweepDesktopApp also those Claude Desktop made",
     )
     p_sweep.add_argument("--no-fetch", action="store_true", help="skip git fetch origin <defaultBranch>")
     p_sweep.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
@@ -753,10 +795,13 @@ def cmd_worktree(cfg, args):
         with file_lock(lock_path, timeout=0) if lock_path else contextlib.nullcontext():
             trusted_data, _source = load_trusted_team_config(cfg, fetch=False)
             wt_cfg = trusted_data["worktree"]
-            entries = scan_worktrees(cfg, fetch=not ns.no_fetch, worktree_cfg=wt_cfg, managed_only=ns.merged)
+            sweeps_app = wt_cfg.get("sweepDesktopApp") is True
+            entries = scan_worktrees(cfg, fetch=not ns.no_fetch, worktree_cfg=wt_cfg, managed_only=ns.merged,
+                                     app_worktrees=ns.merged and sweeps_app)
             if ns.merged:
                 keep_unless_pr_merged(entries, (trusted_data.get("repo") or {}).get("slug"))
-            desktop_count = count_desktop_worktrees(cfg.main_checkout)
+            # Those this sweep classified itself are in `entries`; the rest it left alone.
+            desktop_count = 0 if ns.merged and sweeps_app else count_desktop_worktrees(cfg.main_checkout)
             apply_res = apply_worktree_sweep(cfg, entries, wt_cfg, desktop_count) if ns.apply else None
     except TimeoutError:
         print("qstack: another worktree sweep is already running; nothing done here", file=sys.stderr)
@@ -786,7 +831,10 @@ def cmd_worktree(cfg, args):
             f"Summary: removable={counts['REMOVABLE']} keep={counts['KEEP']} "
             f"desktop-app={counts['DESKTOP-APP']} missing={counts['MISSING']}"
         )
-        if desktop_count:
+        if desktop_count and sweeps_app:
+            print("Desktop-app worktrees are only removed by `qstack worktree sweep --merged --apply`, "
+                  "24 hours after their PR merged.")
+        elif desktop_count:
             print("Desktop-app worktrees are never removed here: archive the session in the app, "
                   "then run `git worktree remove <path>` once no session uses the folder.")
         if apply_res is not None:

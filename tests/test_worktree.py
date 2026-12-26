@@ -235,6 +235,57 @@ class MergedSweepTest(unittest.TestCase):
             self.assertIn("desktop-app=1", out.stdout)
             self.assertIn("are never removed here", out.stdout)
 
+    def sweep_app_worktrees(self):
+        """Turn `worktree.sweepDesktopApp` on in the policy the sweep reads (`origin/main`)."""
+        path = os.path.join(self.repo, ".claude", "qstack.json")
+        with open(path, encoding="utf-8") as fh:
+            team = json.load(fh)
+        team["worktree"]["sweepDesktopApp"] = True
+        self.write(path, json.dumps(team))
+        git(self.repo, "commit", "-qam", "chore: sweep the app's worktrees")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.sha = git(self.repo, "rev-parse", "HEAD")
+
+    def test_merged_sweep_removes_app_made_worktrees_when_the_switch_is_on(self):
+        self.sweep_app_worktrees()
+        elsewhere = self.add("desk", parent=os.path.join(".claude", "worktrees"))
+        marked = self.add_app_made("app-made")
+        fresh = self.add("desk-new", merged_hours=None, parent=os.path.join(".claude", "worktrees"))
+        recent = self.add("desk-recent", merged_hours=1, parent=os.path.join(".claude", "worktrees"))
+        out = self.run_qstack("worktree", "sweep", "--merged", "--apply", "--json")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual([os.path.isdir(w) for w in (elsewhere, marked, fresh, recent)], [False, False, True, True])
+        self.assertEqual(json.loads(out.stdout)["counts"]["DESKTOP-APP"], 0)
+
+    def test_plain_sweep_leaves_app_made_worktrees_alone_with_the_switch_on(self):
+        self.sweep_app_worktrees()
+        wt = self.add_app_made("app-made")
+        out = self.run_qstack("worktree", "sweep", "--apply")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("only removed by `qstack worktree sweep --merged --apply`", out.stdout)
+        self.assertTrue(os.path.isdir(wt))
+
+    def test_keeps_an_app_made_worktree_that_changed_hands_after_the_scan(self):
+        wt = self.add_app_made("app-made")
+        entry = {"path": wt, "branch": "app-made", "head": self.sha, "desktopApp": True}
+        with mock.patch.object(worktree, "_process_cwds", return_value={self.home}):
+            self.assertIsNone(worktree._app_reuse_reason(entry))
+            for changed in ({"head": "f" * 40}, {"branch": "other"}):
+                self.assertIn("another session", worktree._app_reuse_reason({**entry, **changed}))
+        for cwds, reason in (({wt}, "a running process is using it"), (None, "could not list running processes")):
+            with mock.patch.object(worktree, "_process_cwds", return_value=cwds):
+                self.assertEqual(worktree._app_reuse_reason(entry), reason)
+
+    def test_sweep_does_not_remove_an_app_made_worktree_that_changed_hands(self):
+        self.sweep_app_worktrees()
+        wt = self.add_app_made("app-made")
+        entry = {"path": wt, "branch": "app-made", "head": "f" * 40, "desktopApp": True,
+                 "status": "REMOVABLE", "reasons": []}
+        with mock.patch.dict(os.environ, HOME=self.home, QSTACK_USER_FILE=""):
+            res = worktree.apply_worktree_sweep(Config(self.repo), [entry])
+        self.assertEqual((res["removed"], res["failed"], entry["status"]), ([], [], "KEEP"))
+        self.assertTrue(os.path.isdir(wt))
+
     def test_second_sweep_refuses_while_one_is_running(self):
         wt = self.add("feat-race")
         with file_lock(os.path.join(self.repo, ".git", "qstack-worktree-sweep.lock"), timeout=0):
