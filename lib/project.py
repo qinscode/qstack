@@ -1999,7 +1999,10 @@ def _resolve_triage_role_map(cfg):
                         if canonical in line.lower():
                             for bt in re.findall(r"`([^`\n]{1,40})`", line):
                                 cand = bt.strip().lower()
-                                if cand and " " not in cand and not cand.startswith(("gh ", "qstack")):
+                                # A label may hold a space (`status: ready-for-human`). In prose, a space
+                                # more likely means a command, so only a table row may name such a label.
+                                spaced_ok = " " not in cand or line.lstrip().startswith("|")
+                                if cand and spaced_ok and not cand.startswith(("gh ", "qstack")):
                                     roles[role_key].add(cand)
             except OSError:
                 pass
