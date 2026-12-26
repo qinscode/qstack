@@ -235,12 +235,12 @@ class MergedSweepTest(unittest.TestCase):
             self.assertIn("desktop-app=1", out.stdout)
             self.assertIn("are never removed here", out.stdout)
 
-    def sweep_app_worktrees(self):
+    def sweep_app_worktrees(self, linked=()):
         """Turn `worktree.sweepDesktopApp` on in the policy the sweep reads (`origin/main`)."""
         path = os.path.join(self.repo, ".claude", "qstack.json")
         with open(path, encoding="utf-8") as fh:
             team = json.load(fh)
-        team["worktree"]["sweepDesktopApp"] = True
+        team["worktree"].update(sweepDesktopApp=True, linked=list(linked))
         self.write(path, json.dumps(team))
         git(self.repo, "commit", "-qam", "chore: sweep the app's worktrees")
         git(self.repo, "push", "-q", "origin", "main")
@@ -256,6 +256,18 @@ class MergedSweepTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual([os.path.isdir(w) for w in (elsewhere, marked, fresh, recent)], [False, False, True, True])
         self.assertEqual(json.loads(out.stdout)["counts"]["DESKTOP-APP"], 0)
+
+    def test_app_made_worktree_goes_with_the_copies_the_app_made_of_linked_files(self):
+        self.write(os.path.join(self.repo, ".git", "info", "exclude"), "NOTES.local.md\nlocal-dir/\n")
+        self.sweep_app_worktrees(linked=("NOTES.local.md", "local-dir"))
+        app, own = self.add_app_made("app-made"), self.add("own")
+        for wt in (app, own):
+            self.write(os.path.join(wt, "NOTES.local.md"), "copy")
+            os.makedirs(os.path.join(wt, "local-dir"))
+            self.write(os.path.join(wt, "local-dir", "a"), "copy")
+        out = self.run_qstack("worktree", "sweep", "--merged", "--apply")
+        self.assertIn("linked path 'NOTES.local.md' is not a symlink", out.stderr)
+        self.assertEqual([os.path.isdir(w) for w in (app, own)], [False, True])
 
     def test_plain_sweep_leaves_app_made_worktrees_alone_with_the_switch_on(self):
         self.sweep_app_worktrees()
