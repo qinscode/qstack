@@ -2,6 +2,8 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.24.1` (2026-12-26)** — `git-commit` runs the project's `tests.gates` before it commits, so a cheap check fails on your machine and not in CI:
+  - **Only what the change touches:** an entry runs when its `paths` match a changed file, and one that already passed on the same files is skipped. Before, only `flow` ran the gates.
 - **`v0.24.0` (2026-12-23)** — Skills load fewer tokens, so a session that ships a change costs less:
   - **`qstack config <key> ...`** prints only the named sections or values, and every bundled skill asks for just the keys it uses. An unknown key prints nothing and exits `1`; without keys it works as before.
   - **`git-commit` is about 40% shorter:** it no longer retells what `board-sync` and `merge-watch` do by themselves. Every rule the agent has to apply stays.

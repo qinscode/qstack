@@ -11,7 +11,7 @@ Invoke once the changes are tested and ready to ship.
 ## Configuration (read first)
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.commitWhenVerified board.enabled board.notes commit docs.changePolicy docs.triageLabels docs.workflow merge.notes merge.selfApproval repo.defaultBranch repo.mainCheckout ship.issueTemplatesDir ship.prTemplate task.branchPattern task.skill
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.commitWhenVerified board.enabled board.notes commit docs.changePolicy docs.triageLabels docs.workflow merge.notes merge.selfApproval repo.defaultBranch repo.mainCheckout ship.issueTemplatesDir ship.prTemplate task.branchPattern task.skill tests.gates
 ```
 
 `cfg.<key>` below means a key of the JSON it prints. A key that is `null` or an empty list means
@@ -33,6 +33,11 @@ Who asked decides how far this goes:
   the commit hook fail. If it fails, fix what it prints first.
 - For each entry of `cfg.commit.formatters` whose `paths` match a changed file, run its `command`.
   Never run one area's formatter on another area's files.
+- **Run the gates once, after the last edit and before you commit:** the `command` of each entry of
+  `cfg.tests.gates` whose `paths` match a changed file; an entry without `paths` always applies. Skip
+  one that already passed on these exact files. Read its exit code and full output, never through
+  `| tail` or a filter. Fix what your change broke before you commit. If a gate fails on something
+  your change does not touch, check whether the default branch fails too, and report it.
 - Read `git status` and `git diff --stat`, point out files that look unrelated, and stage by path:
   never `git add -A` / `git add .`, which leaks `.env`, generated files and other local edits.
 - One commit per concern (feature, refactor, docs) and per area of `cfg.commit.scopes`, unless it is

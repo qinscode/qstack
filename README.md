@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.24.0` (2026-12-23) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.24.1` (2026-12-26) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -463,7 +463,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `board.sprint` | `null` or `{field, weeks, startParity, format}` for automatic Sprint calculation & assignment. | `{"field": "Sprint", "weeks": 2, "startParity": "odd", "format": "Sprint {year}-W{start:02d}-W{end:02d}"}` |
 | `board.notes` | Project-specific board conventions. | `"Never use a Milestone for a sprint."` |
 | `ship.skill`, `ship.prTemplate`, `ship.issueTemplatesDir` | Ship skill (`qstack:git-commit` or custom), PR template, and issue templates directory. | `"qstack:git-commit"` |
-| `tests.targeted`, `tests.gates`, `tests.never`, `tests.wholeProjectWhen` | Targeted test commands, cheap lint/typecheck gates, forbidden whole-repo commands, and exceptions. Rendered into worker rules. | see [`examples/dust-iq/qstack.json`](examples/dust-iq/qstack.json) |
+| `tests.targeted`, `tests.gates`, `tests.never`, `tests.wholeProjectWhen` | Targeted test commands, cheap gates (lint, typecheck, whole-tree guard tests) that `git-commit` runs before the commit when their `paths` match, forbidden whole-repo commands, and exceptions. Rendered into worker rules. | see [`examples/dust-iq/qstack.json`](examples/dust-iq/qstack.json) |
 | `merge.method`, `merge.anchorCheck`, `merge.agentMerge` | `merge`/`squash`/`rebase`; CI check that must register before green; `allowed` or `never`. | `"merge"`, `"semgrep/ci"`, `"allowed"` |
 | `merge.holdPaths`, `merge.highRiskPaths` | Python regexes for paths held unconditionally vs paths requiring a populated `merge.selfApproval` record before merge (rename sources included). | `["^\\.claude/", "^\\.agents/"]`, `["^\\.github/"]` |
 | `merge.requireEvidence`, `merge.requireVerifiedKinds`, `merge.verifyCommands`, `merge.carryReviewOnPatchId` | Required SHA-bound `qstack evidence` kinds (`review`, `test`, …) checked against `headRefOid` by `merge-watch` (`[]` disables); kinds in `requireVerifiedKinds` (e.g. `["test", "build"]`) reject manual `evidence record` self-reports and require real `qstack verify` execution; `verifyCommands` optionally maps each evidence kind to allowed command regexes; when trusted `carryReviewOnPatchId` is `true` (default), clean `review` evidence carries across clean rebases whose `git patch-id --stable` matches. | `["review", "test"]`, `["test"]`, `{"test": ["^pytest\\b"]}`, `true` |
