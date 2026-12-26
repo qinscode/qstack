@@ -2226,6 +2226,23 @@ def _recommend_route(task, graph_node, role_map=None):
     return {"skill": "qstack:flow", "command": f"flow #{num}", "why": f"{task.get('tier', 'medium')}-tier end-to-end delivery"}
 
 
+def _dispatch_wait(task, today):
+    """Why nobody should work on this open task yet, as `{reason, detail, due}`, or None.
+
+    A person reading the brief can judge these; a cycle that dispatches on its own cannot, and they
+    rank first as "finish what is started"."""
+    if task.get("hasVerifyLabel"):
+        due = task.get("verifyDue")
+        if due is None:
+            return {"reason": "verify_no_due_date", "detail": "waits for a check after release, with no `Due: YYYY-MM-DD` line", "due": None}
+        if due > today.isoformat():
+            return {"reason": "verify_not_due", "detail": f"waits for a check on {due}", "due": due}
+    drafts = [p["number"] for p in (task.get("linkedPrs") or []) if p.get("state") == "OPEN" and p.get("isDraft")]
+    if drafts:
+        return {"reason": "draft_pr", "detail": "its pull request is still a draft: " + ", ".join(f"#{n}" for n in drafts), "due": None}
+    return None
+
+
 def compute_next_recommendations(
     cfg,
     state,
@@ -2239,8 +2256,11 @@ def compute_next_recommendations(
     policy=None,
     claims_info=None,
     offline=False,
+    for_dispatch=False,
 ):
-    """Compute deterministic, strictly gated and layered convergence-first next-task recommendations."""
+    """Compute deterministic, strictly gated and layered convergence-first next-task recommendations.
+
+    `for_dispatch` leaves out what has to wait (`_dispatch_wait`) and lists it under `waiting`."""
     tasks = state.get("tasks") or []
     prs = state.get("prs") or []
     triage = state.get("triage") or {}
@@ -2287,6 +2307,7 @@ def compute_next_recommendations(
     candidates = []
     blocked = []
     excluded = []
+    waiting = []
     escalations = []
     decision_frontier = []
 
@@ -2451,6 +2472,11 @@ def compute_next_recommendations(
         if num in parents_with_open_children and not t.get("verifyPending"):
             continue
 
+        wait = _dispatch_wait(t, today) if for_dispatch else None
+        if wait:
+            waiting.append({"number": num, "title": t["title"], **wait})
+            continue
+
         signals = {}
         reasons = []
         linked_prs = t.get("linkedPrs") or []
@@ -2568,6 +2594,7 @@ def compute_next_recommendations(
         "blocked": blocked[:10],
         "excludedCount": len(excluded),
         "excluded": excluded[:20],
+        "waiting": waiting,
         "decisionFrontier": decision_frontier[:10],
         "triageAttentionCount": int(triage.get("attentionCount") or 0),
         "escalations": escalations,
@@ -3289,6 +3316,7 @@ def build_pm_brief(
     project_override=None,
     requested_mode=None,
     state=None,
+    for_dispatch=False,
 ):
     """Build a single-fetch unified portfolio brief (policy, status, graph, trace, next, reconcile, claims)."""
     policy = resolve_effective_pm_policy(cfg, requested_mode=requested_mode)
@@ -3311,6 +3339,7 @@ def build_pm_brief(
         policy=policy,
         claims_info=claims,
         offline=offline,
+        for_dispatch=for_dispatch,
     )
     reconcile = build_reconcile_plan(cfg, proj_state, graph, trace)
     return {
@@ -3394,6 +3423,7 @@ def run_pm_cycle(
         project_override=project_override,
         requested_mode=requested_mode,
         state=state,
+        for_dispatch=eff_mode in ("supervised", "autonomous"),
     )
     graph = brief["graph"]
     nxt = brief["next"]
@@ -3738,6 +3768,7 @@ def run_pm_cycle(
             "applied": reconcile_apply,
             "skippedReason": reconcile_skipped_reason,
         },
+        "waiting": nxt.get("waiting") or [],
         "escalations": nxt.get("escalations") or [],
         "decisionFrontier": nxt.get("decisionFrontier") or [],
         "health": brief["status"]["health"],
@@ -3796,6 +3827,10 @@ def _print_cycle_text(payload):
         print("\nSelected work orders:")
         for c in payload["selected"]:
             print(f"  - #{c['number']} {c['title']} (tier={c['rankTierName']}, score={c['score']}) -> {c['recommendedRoute']['command']}")
+    if payload.get("waiting"):
+        print("\nLeft out, not ready to work on:")
+        for w in payload["waiting"]:
+            print(f"  - #{w['number']} {w['title']}: {w['detail']}")
     if payload["claimed"]:
         print("\nClaimed leases:")
         for r in payload["claimed"]:
