@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.24.1` (2026-12-26) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.25.0` (2026-12-26) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -453,7 +453,8 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `task.skill` | Task skill invoked by `flow` (`qstack:task` or a project-local skill name). | `"qstack:task"` |
 | `task.branchPattern`, `task.workDir` | Branch naming convention (`qstack task` uses `<issue>-<slug>`, recognizing `<prefix>/<issue>-<slug>`); work folder root under main checkout. | `"<issue>-<slug>"`, `".work"` |
 | `task.specStatusCommand` | Command reporting on an issue's requirement doc (`<issue>` substituted). | `"node scripts/requirements.mjs status \"#<issue>\" --spec"` |
-| `worktree.dir` | Directory under main checkout for agent-created worktrees. It may be `.claude/worktrees`, the Claude Desktop default: only worktrees `qstack` marked as its own are swept there. | `".worktree"` |
+| `worktree.dir` | Directory under main checkout for agent-created worktrees. It may be `.claude/worktrees`, the Claude Desktop default: only worktrees `qstack` marked as its own are swept there, unless `worktree.sweepDesktopApp` is on. | `".worktree"` |
+| `worktree.sweepDesktopApp` | Let `qstack worktree sweep --merged` (and the background sweep of `pull-main`) also remove worktrees Claude Desktop made, once a PR merged their exact `HEAD` over 24 hours ago, they are clean and no process uses them. Sessions and their history stay; one you continue later runs in the main checkout. | `false` |
 | `worktree.localFilesScript`, `worktree.installCommand`, `worktree.depsProbe` | Script linking/copying gitignored local files (`<script> <wt>`), dependency install command, and installed-deps probe file. `task start` runs the install command when the probe file already exists in the worktree. | `"pnpm install --frozen-lockfile"` |
 | `worktree.linked`, `worktree.copied`, `worktree.regenerable` | Linked paths, copied globs, and safe-to-delete ignored globs checked by `qstack worktree-leftovers`. | `["node_modules", "dist", "*.tsbuildinfo"]` |
 | `commit.formatters` | Per-area formatters: `{paths, command}`. | `{"paths": "apps/web/**", "command": "pnpm --filter web lint:fix"}` |
@@ -549,7 +550,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack sprint-name [--date YYYY-MM-DD]` | Print today's (or given date's) Sprint name from `board.sprint`. | `0` ok, `1` unconfigured |
 | `qstack tree-snapshot [path]` | Print a SHA-256 snapshot of staged/unstaged diffs and untracked files for pre/post clean-tree verification. | `0` ok, `2` error |
 | `qstack worktree-leftovers <path>` | List ignored files in a worktree not covered by `regenerable`, `linked`, or `copied`. | `0` clean, `1` leftovers, `2` error |
-| `qstack worktree sweep [--apply] [--merged] [--no-fetch] [--json]` | Classify all linked worktrees (`REMOVABLE`, `KEEP`, `DESKTOP-APP`, `MISSING`) and safely remove `REMOVABLE` ones under `--apply`. `--merged` keeps all but managed worktrees whose exact `HEAD` a PR merged over 24 hours ago and that no process is using. | `0` ok, `1` error or another sweep running, `130` interrupted |
+| `qstack worktree sweep [--apply] [--merged] [--no-fetch] [--json]` | Classify all linked worktrees (`REMOVABLE`, `KEEP`, `DESKTOP-APP`, `MISSING`) and safely remove `REMOVABLE` ones under `--apply`. `--merged` keeps all but managed worktrees whose exact `HEAD` a PR merged over 24 hours ago and that no process is using; with `worktree.sweepDesktopApp` also those Claude Desktop made. | `0` ok, `1` error or another sweep running, `130` interrupted |
 | `qstack worktree update-deps` | In the current linked worktree, run the trusted `worktree.installCommand` when `worktree.depsProbe` exists there. Leaves the main checkout, a linked dependency folder and a worktree with nothing installed alone; exit `1` when the update did not happen. `/qstack:git-commit` runs it before the first commit. |
 
 ---
@@ -581,7 +582,7 @@ Every destructive or external action is guarded in tested code (`tests/test_merg
 ### `task` & `git-worktree`
 1. **Strict CLI parsing & repo scoping:** `argparse(..., allow_abbrev=False)` prevents abbreviated flags (`--arch`) and boolean flags (`--milestone`) from mis-parsing; every repo-scoped `gh` call passes `--repo <repo.slug>`.
 2. **Exact board reads:** queries the configured `board.statusField` and exact project node ID via GraphQL, distinguishing `No status` from `Not on the board` even when two projects share a title.
-3. **Safe worktree adoption & teardown:** desktop-app worktree adoption fast-forwards with `--no-overwrite-ignore` *before* renaming the branch; teardown scans separate `.claude/worktrees/*` so unarchived Claude Desktop sessions are never broken on disk, and record `head_sha` before removal so detached worktrees recover cleanly.
+3. **Safe worktree adoption & teardown:** desktop-app worktree adoption fast-forwards with `--no-overwrite-ignore` *before* renaming the branch; teardown leaves worktrees Claude Desktop made alone unless `worktree.sweepDesktopApp` is on, and records `head_sha` before removal so detached worktrees recover cleanly.
 4. **Verified PR close-out & atomic archive:** `task done` rejects mismatched cross-branch PRs, accepts closed issues under `--allow-merged` (normal after `Closes #N`), refuses symlinks, and uses a single-syscall exclusive directory rename (`renamex_np(RENAME_EXCL)` on macOS, `renameat2(RENAME_NOREPLACE)` on Linux) so it never splits or overwrites an existing archive directory.
 5. **Untrusted worktree protection:** `task status` skips running a `task.specStatusCommand` modified in a worktree relative to the main checkout unless `--trust-spec-command` is explicitly passed.
 

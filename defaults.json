@@ -54,7 +54,8 @@
     "regenerable": [
       "node_modules",
       ".DS_Store"
-    ]
+    ],
+    "sweepDesktopApp": false
   },
   "commit": {
     "formatters": [],
