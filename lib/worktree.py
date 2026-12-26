@@ -521,6 +521,9 @@ def remove_worktree_safely(cfg, wt, branch, worktree_cfg):
     main_checkout = cfg.main_checkout
     linked_paths = list(worktree_cfg.get("linked") or [])
     real_wt = os.path.realpath(wt)
+    # Claude Desktop copies the local files that qstack links; `git clean` below removes those copies,
+    # as it does for `worktree.copied`.
+    app_made = is_desktop_worktree(main_checkout, wt)
 
     try:
         leftovers = find_worktree_leftovers(cfg, wt, worktree_cfg=worktree_cfg)
@@ -536,7 +539,7 @@ def remove_worktree_safely(cfg, wt, branch, worktree_cfg):
             if not (parent_real == real_wt or parent_real.startswith(real_wt + os.sep)):
                 return {"ok": False, "error": f"linked path '{rel}' escapes worktree via parent symlink"}
             os.unlink(full)
-        elif os.path.lexists(full):
+        elif os.path.lexists(full) and not app_made:
             return {"ok": False, "error": f"linked path '{rel}' is not a symlink; refusing to delete"}
 
     cleaned = run_cmd(["git", "clean", "-fdX"], cwd=wt)
