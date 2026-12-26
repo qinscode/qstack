@@ -606,6 +606,20 @@ def extract_latest_remote_claim(comments, now_utc=None):
     return active_holder
 
 
+_DUE_LINE_RE = re.compile(r"^(?:Due:|\*\*Due:\*\*)[ \t]*(\d{4}-\d{2}-\d{2})\b", re.MULTILINE)
+
+
+def parse_due_line(body):
+    """Date of the first `Due: YYYY-MM-DD` line of an issue body (`**Due:**` too), or None."""
+    match = _DUE_LINE_RE.search(str(body or "").replace("\r", ""))
+    if not match:
+        return None
+    try:
+        return datetime.date.fromisoformat(match[1]).isoformat()
+    except ValueError:
+        return None
+
+
 def _parse_blocked_by_refs(body):
     """Extract fallback `#N` blocker references from a `## Blocked by` section or `**Blocked by:**` line."""
     refs = []
@@ -2794,6 +2808,7 @@ def assemble_project_state(
             "tier": "large" if req_doc else ("medium" if (ac["total"] > 0 or ac.get("headingsCount", 0) > 0) else "small"),
             "isWayfinder": is_wayfinder,
             "hasVerifyLabel": has_verify_label,
+            "verifyDue": parse_due_line(raw.get("body")) if has_verify_label else None,
         }
         pct, source = _compute_task_progress(task_item, in_progress_name)
         bucket = _classify_task_bucket(task_item, in_progress_name)

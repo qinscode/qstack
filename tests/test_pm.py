@@ -1197,6 +1197,59 @@ class PmCliTest(unittest.TestCase):
         self.assertEqual(cap["action"], "at_capacity")
         self.assertEqual(cap["capacity"]["availableSlots"], 0)
 
+    def test_dispatching_cycle_leaves_out_work_that_has_to_wait(self):
+        self._write_json(".claude/qstack.json", {
+            "version": 1,
+            "repo": {"slug": "acme/widgets", "defaultBranch": "main"},
+            "board": {"enabled": True, "number": 1, "statusField": "Status", "inProgress": "In Progress"},
+            "pm": {"maxMode": "autonomous", "maxConcurrentTasks": 5},
+        })
+        _git(self.repo, "add", ".claude/qstack.json")
+        _git(self.repo, "commit", "-q", "-m", "chore: autonomous pm")
+        _git(self.repo, "push", "-q", "origin", "main")
+        ac = "## Acceptance Criteria\n- [ ] AC-01\n"
+        later, today = _date_in_days(9), _date_in_days(0)
+
+        def verify(num, body):
+            return _mk_gql_issue(num, f"Check {num}", labels=["verify-later"], board_status="In Progress", body=ac + body)
+
+        self._write_fixture({
+            "boardFields": self._default_board_fields(),
+            "issues": [
+                verify(1, f"Due: {later}\n"),
+                verify(2, ""),
+                verify(3, f"**Due:** {today}\n\nDue: {later}\n"),
+                verify(4, "Due: 2026-13-45\n"),
+                _mk_gql_issue(5, "Held in a draft", board_status="In Progress", body=ac),
+                _mk_gql_issue(6, "New work", priority="P1", body=ac + f"Due: {later}\n"),
+                verify(7, f"Due: {today}\n"),
+            ],
+            "prs": [{
+                "number": 50, "title": "feat: draft (#5)", "state": "OPEN", "url": "https://github.com/acme/widgets/pull/50",
+                "headRefName": "5-draft", "headRefOid": "a" * 40, "isDraft": True, "mergeable": "CONFLICTING",
+                "createdAt": _iso_days_ago(2), "updatedAt": _iso_days_ago(1), "mergedAt": None,
+                "author": {"login": "dev"}, "closingIssuesReferences": [{"number": 5}, {"number": 7}],
+                "statusCheckRollup": [], "files": [],
+            }],
+        })
+        for mode in ("supervised", "autonomous"):
+            self._write_json(".claude/qstack.local.json", {"autonomy": {"pmMode": mode}})
+            cyc = json.loads(self._run_qstack(["pm", "cycle", "--limit", "2", "--json"]).stdout)
+            self.assertEqual((cyc["action"], [c["number"] for c in cyc["selected"]]), ("dispatch", [3, 6]), mode)
+            self.assertEqual({w["number"]: (w["reason"], w["due"]) for w in cyc["waiting"]}, {
+                1: ("verify_not_due", later),
+                2: ("verify_no_due_date", None),
+                4: ("verify_no_due_date", None),
+                5: ("draft_pr", None),
+                7: ("draft_pr", None),
+            })
+        self.assertIn(f"#1 Check 1: waits for a check on {later}", self._run_qstack(["pm", "cycle"]).stdout)
+
+        # A person decides in `assisted` mode and in the brief, so nothing is hidden there.
+        shown = json.loads(self._run_qstack(["pm", "next", "--limit", "10", "--json"]).stdout)
+        self.assertEqual({c["number"] for c in shown["candidates"]}, {1, 2, 3, 4, 5, 6, 7})
+        self.assertEqual(json.loads(self._run_qstack(["pm", "cycle", "--mode", "assisted", "--json"]).stdout)["waiting"], [])
+
     def test_v0132_p0_bottom_layer_autonomy_enforcement_and_plan_digest(self):
         # 1. Trusted team pm.maxMode = advisory MUST block ALL direct mutating PM CLIs (even with --force / --approved / personal override).
         wt_rem = os.path.join(self.repo, ".worktree", "89-advisory-keep")

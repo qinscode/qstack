@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.25.1` (2026-12-26) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.25.2` (2026-12-26) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -483,7 +483,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
 | `autonomy.unattendedMerge` | `false` | Allow `qstack merge-watch <pr> --unattended` (used by `autopilot`) to merge green PRs when `mergeOnGreen` is also `true`, trusted `merge.agentMerge` is not `"never"`, and zero trusted `holdPaths` or `highRiskPaths` match. |
 | `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`; `pull-main` later removes the ones it missed (held, hand-merged or interrupted PRs). |
-| `autonomy.pmMode` | `"assisted"` | Preferred PM autonomy tier for `qstack:project-manager` & `qstack pm cycle` (`advisory` \| `assisted` \| `supervised` \| `autonomous`); effective mode is strictly clamped by trusted team `pm.maxMode`. |
+| `autonomy.pmMode` | `"assisted"` | Preferred PM autonomy tier for `qstack:project-manager` & `qstack pm cycle` (`advisory` \| `assisted` \| `supervised` \| `autonomous`); effective mode is strictly clamped by trusted team `pm.maxMode`. In the last two, a cycle leaves out `verify-later` issues before their `Due: YYYY-MM-DD` line (or without one) and issues whose open PR is a draft. |
 | `reviewers.enabled` | `true` | Master enable/disable switch for external peer review (`false` skips peer review cleanly without clearing saved `default` / `priority`). Toggle via `qstack reviewers disable` / `qstack reviewers enable` or `qstack reviewers setup`. |
 | `reviewers.default` | `["auto"]` | `["auto"]` (cross-vendor priority + fallback), static reviewer list (e.g. `["claude", "codex"]`), or `[]` to disable. Customize via `qstack reviewers setup`. |
 | `reviewers.priority` | `["codex", "claude", "antigravity"]` | Global ordered priority list used by `auto` mode (skips same-vendor host, `enabled: false`, and uninstalled CLIs). |

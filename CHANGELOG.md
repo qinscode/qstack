@@ -2,6 +2,9 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.25.2` (2026-12-26)** — A `supervised` or `autonomous` `pm cycle` no longer picks work that has to wait:
+  - **Checks after a release:** a `verify-later` issue is left out until the date on its `Due: YYYY-MM-DD` line, and also when it has no such line.
+  - **Draft pull requests:** an issue whose open pull request is a draft is left out. The cycle lists both kinds under `waiting`, with the reason. `pm brief` and `pm next` still show them.
 - **`v0.25.1` (2026-12-26)** — `worktree.sweepDesktopApp` now really removes the app's worktrees when the project has `worktree.linked` files. The app copies those files instead of linking them, and the sweep refused to delete a copy.
 - **`v0.25.0` (2026-12-26)** — `qstack` can also clean up the worktrees Claude Desktop makes, which pile up when you keep your sessions:
   - **`worktree.sweepDesktopApp: true`** (off by default) lets the background sweep remove one when a PR merged its exact `HEAD` over 24 hours ago, it is clean and no process uses it. It is checked again just before it is deleted, because the app reuses folders.
