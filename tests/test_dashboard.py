@@ -585,7 +585,9 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(charts["sprintWindow"]["isSprint"])
         self.assertEqual(charts["burndown"]["totalScope"], 2)
         self.assertEqual(charts["burndown"]["completedNow"], 1)
-        self.assertGreaterEqual(len(charts["burndown"]["series"]), 14)
+        # Odd-parity 2-week sprints are 14 days normally, or 7 days in a 53-week ISO year (e.g., 2026-W53).
+        self.assertIn(charts["sprintWindow"]["daysTotal"], (7, 14))
+        self.assertEqual(len(charts["burndown"]["series"]), charts["sprintWindow"]["daysTotal"])
         self.assertGreaterEqual(len(charts["gantt"]["items"]), 3)
         self.assertGreaterEqual(len(charts["statusDonut"]), 2)
         self.assertEqual(len(charts["funnel"]), 4)
