@@ -12,12 +12,43 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 QSTACK = os.path.join(ROOT, "bin", "qstack")
-FAKE_GH = os.path.join(ROOT, "tests", "fake_gh.py")
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from lib.common import file_lock  # noqa: E402
 from lib.upstream import _is_within_cooldown  # noqa: E402
+
+FAKE_GH_SCRIPT = """#!/usr/bin/env python3
+import base64
+import json
+import os
+import sys
+
+with open(os.environ["FAKE_UPSTREAM_GH"], encoding="utf-8") as fh:
+    data = json.load(fh)
+
+if len(sys.argv) < 3 or sys.argv[1] != "api":
+    sys.stderr.write(f"unexpected gh call: {sys.argv}\\n")
+    sys.exit(2)
+
+endpoint = sys.argv[2]
+log_path = os.environ.get("FAKE_UPSTREAM_LOG")
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as lfh:
+        lfh.write(endpoint + "\\n")
+
+endpoints = data.get("endpoints") or {}
+if endpoint not in endpoints:
+    sys.stderr.write(f"gh: Not Found (HTTP 404) for {endpoint}\\n")
+    sys.exit(1)
+
+val = endpoints[endpoint]
+if isinstance(val, dict) and "__blobText" in val:
+    encoded = base64.b64encode(val["__blobText"].encode("utf-8")).decode("ascii")
+    print(json.dumps({"content": encoded + "\\n"}))
+else:
+    print(json.dumps(val))
+"""
 
 RUNTIME_ENV_KEYS = (
     "QSTACK_RUNTIME",
@@ -59,7 +90,7 @@ class AutoUpgradeTest(unittest.TestCase):
         self.state_dir = os.path.join(self.tmp.name, "upgrade-state")
         self.event_log = os.path.join(self.tmp.name, "events.jsonl")
         self.gh_file = os.path.join(self.tmp.name, "gh.json")
-        self.gh_log = os.path.join(self.tmp.name, "gh.log")
+        self.gh_log = self.gh_file + ".log"
         for d in (os.path.join(self.home, ".claude"), self.repo, self.bin):
             os.makedirs(d, exist_ok=True)
 
@@ -84,9 +115,12 @@ class AutoUpgradeTest(unittest.TestCase):
         })
 
     def _install_fake_gh(self, target_dir):
+        gh_py = os.path.join(target_dir, "fake_upstream_gh.py")
+        with open(gh_py, "w", encoding="utf-8") as fh:
+            fh.write(FAKE_GH_SCRIPT)
         gh_wrap = os.path.join(target_dir, "gh")
         with open(gh_wrap, "w", encoding="utf-8") as fh:
-            fh.write(f"#!/bin/sh\nexec {sys.executable} -I {FAKE_GH} \"$@\"\n")
+            fh.write(f"#!/bin/sh\nexec {sys.executable} -I {gh_py} \"$@\"\n")
         os.chmod(gh_wrap, stat.S_IRWXU)
 
     def _write_json(self, path, data):
@@ -98,8 +132,8 @@ class AutoUpgradeTest(unittest.TestCase):
         pdir = self.bin if path_dir is None else path_dir
         base = {
             "PATH": pdir + os.pathsep + "/usr/bin:/bin",
-            "FAKE_GH_STATE": self.gh_file,
-            "FAKE_GH_LOG": self.gh_log,
+            "FAKE_UPSTREAM_GH": self.gh_file,
+            "FAKE_UPSTREAM_LOG": self.gh_log,
             "QSTACK_UPGRADE_STATE_DIR": self.state_dir,
             "QSTACK_EVENT_LOG": self.event_log,
         }
