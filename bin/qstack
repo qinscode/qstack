@@ -20,8 +20,8 @@ Usage (run from any checkout or worktree of the project):
                                 install a ~/.local/bin/qstack shim and wire Codex SessionStart hook
   qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--with-dashboard|--without-dashboard] [--no-shim] [--no-hooks] [--dry-run]
                                 generate live Antigravity skill wrappers and wire .agents/hooks.json
-  qstack upgrade [--check] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]
-                                check/update qstack plugins across Claude, Codex, shim, and Antigravity
+  qstack upgrade [--check|--status|--auto [--force]] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]
+                                check/update qstack plugins across Claude, Codex, shim, and Antigravity (auto-upgrade runs via --auto)
   qstack upstream <check|diff|sync> [...]
                                 check upstream skill drift (mattpocock/skills), inspect diffs, or 3-way merge updates
   qstack hold-check <pr>        does this PR touch a path the agent must not merge? exit 1 = held

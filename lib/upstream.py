@@ -11,13 +11,19 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
-from lib.common import PLUGIN_ROOT, on_path, read_json, run_cmd, write_atomic
-from lib.dashboard_proxy import discover_dashboard_caches
+from lib.common import PLUGIN_ROOT, file_lock, on_path, read_json, run_cmd, utc_now_iso, write_atomic
+from lib.dashboard_proxy import discover_dashboard_caches, resolve_dashboard_root
+from lib.events import emit_event
 
 MANIFEST_FILE = "upstream-skills.json"
 QSTACK_REPO_SLUG = "qinscode/qstack"
+AUTO_UPGRADE_MODES = ("auto", "notify", "off")
+AUTO_UPGRADE_FAILURE_BACKOFF_SECONDS = 3600
+AUTO_UPGRADE_SPAWN_DEBOUNCE_SECONDS = 60
+AUTO_UPGRADE_MAX_LOG_BYTES = 1_000_000
 
 
 def parse_version_tuple(raw):
@@ -661,6 +667,140 @@ def _discover_newest_qstack_cli():
     return candidates[0][1], candidates[0][2]
 
 
+def _effective_installed_version():
+    installed_ver = _read_installed_plugin_version()
+    newest_ver, newest_cli = _discover_newest_qstack_cli()
+    if newest_ver and parse_version_tuple(newest_ver) > parse_version_tuple(installed_ver):
+        return newest_ver, newest_cli
+    return installed_ver, newest_cli
+
+
+def resolve_upgrade_state_dir():
+    """Directory holding auto-upgrade state, lock, and log files."""
+    override = os.environ.get("QSTACK_UPGRADE_STATE_DIR")
+    if override and override.strip():
+        return os.path.abspath(os.path.expanduser(override.strip()))
+    return os.path.expanduser(os.path.join("~", ".claude", "qstack"))
+
+
+def _upgrade_state_paths():
+    base = resolve_upgrade_state_dir()
+    return (
+        os.path.join(base, "upgrade-state.json"),
+        os.path.join(base, "upgrade.lock"),
+        os.path.join(base, "upgrade.log"),
+        os.path.join(base, "upgrade-spawn.stamp"),
+    )
+
+
+def read_upgrade_state(state_path=None):
+    path = state_path or _upgrade_state_paths()[0]
+    if not os.path.isfile(path):
+        return {}
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_upgrade_state(state, state_path=None):
+    path = state_path or _upgrade_state_paths()[0]
+    write_atomic(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n", mode=0o600)
+
+
+def is_dev_checkout(root=PLUGIN_ROOT):
+    """True when running directly from a git checkout/worktree rather than an installed plugin cache."""
+    return os.path.exists(os.path.join(root, ".git"))
+
+
+def resolve_auto_upgrade_config(cfg):
+    """Return `(mode, interval_hours)` from effective config (`None` signals an invalid value)."""
+    autonomy = (cfg.data.get("autonomy") or {}) if hasattr(cfg, "data") else {}
+    raw_mode = autonomy.get("autoUpgrade", "auto")
+    if raw_mode is False:
+        mode = "off"
+    elif isinstance(raw_mode, str):
+        norm = raw_mode.strip().lower()
+        mode = norm if norm in AUTO_UPGRADE_MODES else None
+    else:
+        mode = None
+
+    raw_interval = autonomy.get("autoUpgradeIntervalHours", 24)
+    if isinstance(raw_interval, int) and not isinstance(raw_interval, bool) and raw_interval >= 1:
+        interval_hours = raw_interval
+    else:
+        interval_hours = None
+    return mode, interval_hours
+
+
+def _cooldown_seconds(state, interval_hours):
+    interval_sec = max(1, int(interval_hours)) * 3600
+    if state.get("lastOutcome") in ("check_failed", "failed"):
+        return min(interval_sec, AUTO_UPGRADE_FAILURE_BACKOFF_SECONDS)
+    return interval_sec
+
+
+def _is_within_cooldown(state, interval_hours, now=None):
+    now_ts = time.time() if now is None else float(now)
+    last_epoch = state.get("lastCheckEpoch")
+    if not isinstance(last_epoch, (int, float)) or isinstance(last_epoch, bool):
+        return False
+    elapsed = now_ts - float(last_epoch)
+    return 0 <= elapsed < _cooldown_seconds(state, interval_hours)
+
+
+def _check_remote_version():
+    remote_ver = None
+    remote_sha = None
+    remote_error = None
+    if on_path("gh"):
+        try:
+            pj = fetch_upstream_blob(QSTACK_REPO_SLUG, ".claude-plugin/plugin.json", "main")
+            if pj:
+                remote_ver = str((json.loads(pj) or {}).get("version") or "") or None
+            _, remote_sha = resolve_upstream_target(QSTACK_REPO_SLUG, "branch", "main")
+        except (RuntimeError, ValueError) as err:
+            remote_error = str(err)
+    else:
+        remote_error = "gh CLI not on PATH"
+    return remote_ver, remote_sha, remote_error
+
+
+def _has_stale_antigravity_wrappers(repo_dir, expected_ver):
+    """True when `<repo_dir>/.agents/skills/` contains any qstack wrapper whose version differs."""
+    if not repo_dir:
+        return False
+    skills_dir = os.path.join(repo_dir, ".agents", "skills")
+    if not os.path.isdir(skills_dir):
+        return False
+    from lib.adapters import QSTACK_VERSION_RE, get_plugin_version, is_qstack_antigravity_wrapper
+
+    dash_root, _ = resolve_dashboard_root(allow_dev_checkout=True)
+    dash_ver = get_plugin_version(dash_root) if dash_root else expected_ver
+    try:
+        entries = sorted(os.listdir(skills_dir))
+    except OSError:
+        return False
+    for sname in entries:
+        wfile = os.path.join(skills_dir, sname, "SKILL.md")
+        if not os.path.isfile(wfile):
+            continue
+        try:
+            with open(wfile, encoding="utf-8", errors="replace") as fh:
+                wtext = fh.read()
+        except OSError:
+            continue
+        if not is_qstack_antigravity_wrapper(wtext):
+            continue
+        want = dash_ver if sname == "dashboard" else expected_ver
+        match = QSTACK_VERSION_RE.search(wtext)
+        actual = match.group(1) if match else "unversioned"
+        if actual != want:
+            return True
+    return False
+
+
 def _run_upgrade_step(steps, name, cmd, dry_run=False):
     if dry_run:
         steps.append({"step": name, "status": "dry-run", "command": " ".join(cmd), "output": None})
@@ -676,10 +816,535 @@ def _run_upgrade_step(steps, name, cmd, dry_run=False):
     return proc.returncode == 0
 
 
+def _resolve_upgrade_target_repo(cfg, repo_arg):
+    if repo_arg:
+        target_repo = os.path.abspath(os.path.expanduser(repo_arg))
+        if not os.path.isdir(target_repo):
+            raise ValueError(f"--repo {repo_arg!r} is not an existing directory")
+        return target_repo
+    if cfg.main_checkout and os.path.isdir(os.path.join(cfg.main_checkout, ".agents")):
+        return cfg.main_checkout
+    return None
+
+
+def _execute_upgrade_steps(cfg, *, target_repo, skip_claude=False, skip_codex=False, skip_antigravity=False, dry_run=False):
+    steps = []
+    all_ok = True
+    dash_caches = discover_dashboard_caches()
+
+    if not skip_claude and on_path("claude"):
+        ok1 = _run_upgrade_step(steps, "claude-marketplace", ["claude", "plugin", "marketplace", "update", "qstack"], dry_run=dry_run)
+        ok2 = _run_upgrade_step(steps, "claude-plugin", ["claude", "plugin", "update", "qstack@qstack"], dry_run=dry_run)
+        all_ok = all_ok and ok1 and ok2
+        if dash_caches["claude"]:
+            ok3 = _run_upgrade_step(steps, "claude-dashboard-plugin", ["claude", "plugin", "update", "qstack-dashboard@qstack"], dry_run=dry_run)
+            all_ok = all_ok and ok3
+    elif not skip_claude:
+        steps.append({"step": "claude", "status": "skipped", "command": None, "output": "claude CLI not on PATH"})
+
+    if not skip_codex and on_path("codex"):
+        ok1 = _run_upgrade_step(steps, "codex-marketplace", ["codex", "plugin", "marketplace", "upgrade", "qstack"], dry_run=dry_run)
+        ok2 = _run_upgrade_step(steps, "codex-plugin", ["codex", "plugin", "add", "qstack@qstack", "--json"], dry_run=dry_run)
+        all_ok = all_ok and ok1 and ok2
+        if dash_caches["codex"]:
+            ok3 = _run_upgrade_step(steps, "codex-dashboard-plugin", ["codex", "plugin", "add", "qstack-dashboard@qstack", "--json"], dry_run=dry_run)
+            all_ok = all_ok and ok3
+    elif not skip_codex:
+        steps.append({"step": "codex", "status": "skipped", "command": None, "output": "codex CLI not on PATH"})
+
+    newest_ver, newest_cli = _discover_newest_qstack_cli()
+    has_codex_state = on_path("codex") or os.path.isfile(os.path.expanduser(os.path.join("~", ".codex", "hooks.json")))
+    if not skip_codex and has_codex_state:
+        cmd = [sys.executable, "-I", newest_cli, "setup-codex"]
+        if dry_run:
+            cmd.append("--dry-run")
+        ok = _run_upgrade_step(steps, "setup-codex", cmd, dry_run=False)
+        all_ok = all_ok and ok
+    elif not skip_codex:
+        steps.append({"step": "setup-codex", "status": "skipped", "command": None, "output": "codex not installed/configured"})
+
+    if not skip_antigravity and target_repo:
+        cmd = [sys.executable, "-I", newest_cli, "sync-antigravity", "--repo", target_repo]
+        if dry_run:
+            cmd.append("--dry-run")
+        ok = _run_upgrade_step(steps, "sync-antigravity", cmd, dry_run=False)
+        all_ok = all_ok and ok
+    elif not skip_antigravity:
+        steps.append({"step": "sync-antigravity", "status": "skipped", "command": None, "output": "no .agents repo targeted"})
+
+    return steps, all_ok, newest_ver, newest_cli
+
+
+def _first_step_error(steps):
+    for st in steps:
+        if st.get("status") == "failed":
+            detail = st.get("output") or "failed"
+            return f"{st.get('step')}: {detail}"
+    return None
+
+
+def _record_synced_repo(state, target_repo, version_str):
+    if not target_repo:
+        return
+    synced = state.get("syncedRepos")
+    if not isinstance(synced, dict):
+        synced = {}
+    synced[os.path.realpath(target_repo)] = version_str
+    state["syncedRepos"] = synced
+
+
+def maybe_start_background_upgrade(cfg):
+    """Non-blocking SessionStart helper: returns an optional 1-line notice and spawns detached auto-upgrade when due.
+
+    Never performs network I/O synchronously and never raises into `session-context`.
+    """
+    try:
+        no_auto = os.environ.get("QSTACK_NO_AUTO_UPGRADE", "").strip().lower()
+        if no_auto in ("1", "true", "yes"):
+            return None
+        mode, interval_hours = resolve_auto_upgrade_config(cfg)
+        if mode not in ("auto", "notify") or interval_hours is None:
+            return None
+        if is_dev_checkout(PLUGIN_ROOT) and os.environ.get("QSTACK_AUTO_UPGRADE_ALLOW_DEV", "").strip() != "1":
+            return None
+
+        state_path, _, log_path, spawn_stamp = _upgrade_state_paths()
+        state = read_upgrade_state(state_path)
+        installed_ver, _ = _effective_installed_version()
+        remote_ver = state.get("remoteVersion")
+        has_newer = bool(
+            remote_ver and parse_version_tuple(remote_ver) > parse_version_tuple(installed_ver)
+        )
+
+        notice = None
+        if mode == "notify" and has_newer:
+            notice = f"- **Update available:** `qstack` v{installed_ver} -> v{remote_ver}; run `qstack upgrade` to update."
+        elif mode == "auto" and state.get("lastOutcome") == "failed" and has_newer:
+            notice = (
+                f"- **Auto-upgrade notice:** background update to `qstack` v{remote_ver} did not finish; "
+                "run `qstack upgrade --status` or `qstack upgrade`."
+            )
+
+        target_repo = None
+        if cfg.main_checkout and os.path.isdir(os.path.join(cfg.main_checkout, ".agents")):
+            target_repo = cfg.main_checkout
+
+        need_check = not _is_within_cooldown(state, interval_hours)
+        need_wrapper_sync = bool(
+            mode == "auto" and target_repo and _has_stale_antigravity_wrappers(target_repo, installed_ver)
+        )
+        if not (need_check or need_wrapper_sync):
+            return notice
+
+        now_ts = time.time()
+        if os.path.isfile(spawn_stamp):
+            try:
+                if 0 <= now_ts - os.path.getmtime(spawn_stamp) < AUTO_UPGRADE_SPAWN_DEBOUNCE_SECONDS:
+                    return notice
+            except OSError:
+                pass
+
+        state_dir = os.path.dirname(log_path)
+        os.makedirs(state_dir, exist_ok=True)
+        write_atomic(spawn_stamp, f"{int(now_ts)}\n", mode=0o600)
+        if os.path.isfile(log_path):
+            try:
+                if os.path.getsize(log_path) > AUTO_UPGRADE_MAX_LOG_BYTES:
+                    os.unlink(log_path)
+            except OSError:
+                pass
+
+        cmd = [sys.executable, "-I", os.path.join(PLUGIN_ROOT, "bin", "qstack"), "upgrade", "--auto"]
+        if target_repo:
+            cmd.extend(["--repo", target_repo])
+        with open(log_path, "a", encoding="utf-8") as log_fh:
+            subprocess.Popen(
+                cmd,
+                cwd=cfg.main_checkout or cfg.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=log_fh,
+                start_new_session=True,
+            )
+        return notice
+    except Exception:
+        return None
+
+
+def _emit_auto_upgrade_output(payload, as_json, dry_run=False):
+    if as_json:
+        json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+        print()
+        return
+    prefix = "[dry-run] " if dry_run else ""
+    outcome = payload["outcome"]
+    mode = payload["mode"]
+    before = payload.get("installedBefore") or "unknown"
+    after = payload.get("installedAfter") or before
+    remote = payload.get("remoteVersion")
+    if outcome == "disabled":
+        print(f"{prefix}qstack upgrade --auto: disabled (autonomy.autoUpgrade=off)")
+    elif outcome == "locked":
+        print(f"{prefix}qstack upgrade --auto: skipped (another upgrade is already running)")
+    elif outcome == "cooldown":
+        print(f"{prefix}qstack upgrade --auto: skipped (within {payload.get('intervalHours')}h cooldown; use --force to check now)")
+    elif outcome == "up_to_date":
+        print(f"{prefix}qstack upgrade --auto ({mode}): up to date (v{before})")
+    elif outcome == "notified":
+        print(f"{prefix}qstack upgrade --auto (notify): update available v{before} -> v{remote} (`qstack upgrade`)")
+    elif outcome == "synced_wrappers":
+        print(f"{prefix}qstack upgrade --auto ({mode}): refreshed Antigravity wrappers for v{after}")
+    elif outcome == "upgraded":
+        print(f"{prefix}qstack upgrade --auto: upgraded v{before} -> v{after}")
+    elif outcome == "check_failed":
+        print(f"{prefix}qstack upgrade --auto ({mode}): version check failed ({payload.get('error')})")
+    else:
+        print(f"{prefix}qstack upgrade --auto ({mode}): {outcome} ({payload.get('error') or 'see steps'})")
+    for st in payload.get("steps") or []:
+        print(f"  {st['status']:8} {st['step']}")
+        if st["status"] == "failed" and st.get("output"):
+            print(f"    {st['output']}")
+
+
+def _cmd_upgrade_status(cfg, ns):
+    state_path, _, log_path, _ = _upgrade_state_paths()
+    mode, interval_hours = resolve_auto_upgrade_config(cfg)
+    installed_ver, newest_cli = _effective_installed_version()
+    state = read_upgrade_state(state_path)
+    remote_ver = state.get("remoteVersion")
+    update_available = bool(
+        remote_ver and parse_version_tuple(remote_ver) > parse_version_tuple(installed_ver)
+    )
+    cooldown_active = bool(interval_hours and _is_within_cooldown(state, interval_hours))
+    payload = {
+        "mode": mode,
+        "intervalHours": interval_hours,
+        "installedVersion": installed_ver,
+        "newestCli": newest_cli,
+        "remoteVersion": remote_ver,
+        "remoteSha": state.get("remoteSha"),
+        "updateAvailable": update_available,
+        "cooldownActive": cooldown_active,
+        "lastCheckAt": state.get("lastCheckAt"),
+        "lastAttemptAt": state.get("lastAttemptAt"),
+        "lastUpgradeAt": state.get("lastUpgradeAt"),
+        "lastOutcome": state.get("lastOutcome"),
+        "upgradedFrom": state.get("upgradedFrom"),
+        "upgradedTo": state.get("upgradedTo"),
+        "lastError": state.get("lastError"),
+        "statePath": state_path,
+        "logPath": log_path,
+    }
+    if ns.as_json:
+        json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+        print()
+    else:
+        print(f"Auto-upgrade mode: {mode or 'invalid'}")
+        print(f"Check interval:    {interval_hours}h" if interval_hours is not None else "Check interval:    invalid")
+        print(f"Installed version: v{installed_ver}")
+        if remote_ver:
+            status_note = " (update available)" if update_available else " (up to date)"
+            print(f"Last known remote: v{remote_ver}{status_note}")
+        else:
+            print("Last known remote: (not checked yet)")
+        print(f"Last check:        {state.get('lastCheckAt') or 'never'}")
+        print(f"Last outcome:      {state.get('lastOutcome') or 'none'}")
+        if state.get("lastUpgradeAt"):
+            print(f"Last upgrade:      {state.get('lastUpgradeAt')} (v{state.get('upgradedFrom') or '?'} -> v{state.get('upgradedTo') or '?'})")
+        if state.get("lastError"):
+            print(f"Last error:        {state.get('lastError')}")
+        print(f"State file:        {state_path}")
+        print(f"Background log:    {log_path}")
+    return 0
+
+
+def _cmd_upgrade_auto(cfg, ns):
+    mode, interval_hours = resolve_auto_upgrade_config(cfg)
+    installed_ver, newest_cli = _effective_installed_version()
+    if mode == "off":
+        payload = {
+            "mode": "off",
+            "intervalHours": interval_hours,
+            "installedBefore": installed_ver,
+            "installedAfter": installed_ver,
+            "remoteVersion": None,
+            "outcome": "disabled",
+            "steps": [],
+            "ok": True,
+            "error": None,
+        }
+        _emit_auto_upgrade_output(payload, ns.as_json, dry_run=ns.dry_run)
+        return 0
+    if mode not in ("auto", "notify") or interval_hours is None:
+        print(
+            "qstack upgrade --auto: invalid autonomy.autoUpgrade or autonomy.autoUpgradeIntervalHours; "
+            "run `qstack doctor` to inspect",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        target_repo = _resolve_upgrade_target_repo(cfg, ns.repo)
+    except ValueError as err:
+        print(f"qstack: {err}", file=sys.stderr)
+        return 2
+
+    state_path, lock_path, _, _ = _upgrade_state_paths()
+
+    def _run_locked():
+        now_ts = time.time()
+        now_iso = utc_now_iso()
+        state = read_upgrade_state(state_path)
+        within_cooldown = (not ns.force) and _is_within_cooldown(state, interval_hours, now=now_ts)
+
+        def _sync_stale_wrappers(current_ver, remote_ver=None, remote_sha=None, update_check_ts=False):
+            steps = []
+            cmd = [sys.executable, "-I", newest_cli, "sync-antigravity", "--repo", target_repo]
+            if ns.dry_run:
+                cmd.append("--dry-run")
+            ok = _run_upgrade_step(steps, "sync-antigravity", cmd, dry_run=False)
+            outcome = "synced_wrappers" if ok else "failed"
+            err_msg = None if ok else _first_step_error(steps)
+            if not ns.dry_run:
+                if update_check_ts:
+                    state["lastCheckAt"] = now_iso
+                    state["lastCheckEpoch"] = now_ts
+                if remote_ver is not None:
+                    state["remoteVersion"] = remote_ver
+                    state["remoteSha"] = remote_sha
+                state["installedVersion"] = current_ver
+                state["lastOutcome"] = outcome
+                state["lastError"] = err_msg
+                if ok:
+                    _record_synced_repo(state, target_repo, current_ver)
+                write_upgrade_state(state, state_path)
+                emit_event(cfg, "upgrade.auto", {
+                    "mode": mode,
+                    "outcome": outcome,
+                    "installedVersion": current_ver,
+                    "remoteVersion": remote_ver or state.get("remoteVersion"),
+                    "targetRepo": target_repo,
+                    "error": err_msg,
+                })
+            payload = {
+                "mode": mode,
+                "intervalHours": interval_hours,
+                "installedBefore": current_ver,
+                "installedAfter": current_ver,
+                "remoteVersion": remote_ver or state.get("remoteVersion"),
+                "targetRepo": target_repo,
+                "outcome": outcome,
+                "steps": steps,
+                "ok": ok,
+                "error": err_msg,
+            }
+            _emit_auto_upgrade_output(payload, ns.as_json, dry_run=ns.dry_run)
+            return 0 if ok else 1
+
+        if within_cooldown:
+            if (
+                mode == "auto"
+                and not ns.skip_antigravity
+                and target_repo
+                and _has_stale_antigravity_wrappers(target_repo, installed_ver)
+            ):
+                return _sync_stale_wrappers(installed_ver)
+            payload = {
+                "mode": mode,
+                "intervalHours": interval_hours,
+                "installedBefore": installed_ver,
+                "installedAfter": installed_ver,
+                "remoteVersion": state.get("remoteVersion"),
+                "targetRepo": target_repo,
+                "outcome": "cooldown",
+                "steps": [],
+                "ok": True,
+                "error": None,
+            }
+            _emit_auto_upgrade_output(payload, ns.as_json, dry_run=ns.dry_run)
+            return 0
+
+        remote_ver, remote_sha, remote_error = _check_remote_version()
+        if remote_ver is None:
+            if not ns.dry_run:
+                state["lastCheckAt"] = now_iso
+                state["lastCheckEpoch"] = now_ts
+                state["installedVersion"] = installed_ver
+                state["lastOutcome"] = "check_failed"
+                state["lastError"] = remote_error
+                write_upgrade_state(state, state_path)
+                emit_event(cfg, "upgrade.auto", {
+                    "mode": mode,
+                    "outcome": "check_failed",
+                    "installedVersion": installed_ver,
+                    "error": remote_error,
+                })
+            payload = {
+                "mode": mode,
+                "intervalHours": interval_hours,
+                "installedBefore": installed_ver,
+                "installedAfter": installed_ver,
+                "remoteVersion": None,
+                "targetRepo": target_repo,
+                "outcome": "check_failed",
+                "steps": [],
+                "ok": False,
+                "error": remote_error,
+            }
+            _emit_auto_upgrade_output(payload, ns.as_json, dry_run=ns.dry_run)
+            return 1
+
+        update_available = parse_version_tuple(remote_ver) > parse_version_tuple(installed_ver)
+        if not update_available:
+            if (
+                mode == "auto"
+                and not ns.skip_antigravity
+                and target_repo
+                and _has_stale_antigravity_wrappers(target_repo, installed_ver)
+            ):
+                return _sync_stale_wrappers(installed_ver, remote_ver=remote_ver, remote_sha=remote_sha, update_check_ts=True)
+            if not ns.dry_run:
+                state["lastCheckAt"] = now_iso
+                state["lastCheckEpoch"] = now_ts
+                state["installedVersion"] = installed_ver
+                state["remoteVersion"] = remote_ver
+                state["remoteSha"] = remote_sha
+                state["lastOutcome"] = "up_to_date"
+                state["lastError"] = None
+                write_upgrade_state(state, state_path)
+                emit_event(cfg, "upgrade.auto", {
+                    "mode": mode,
+                    "outcome": "up_to_date",
+                    "installedVersion": installed_ver,
+                    "remoteVersion": remote_ver,
+                })
+            payload = {
+                "mode": mode,
+                "intervalHours": interval_hours,
+                "installedBefore": installed_ver,
+                "installedAfter": installed_ver,
+                "remoteVersion": remote_ver,
+                "targetRepo": target_repo,
+                "outcome": "up_to_date",
+                "steps": [],
+                "ok": True,
+                "error": None,
+            }
+            _emit_auto_upgrade_output(payload, ns.as_json, dry_run=ns.dry_run)
+            return 0
+
+        if mode == "notify":
+            if not ns.dry_run:
+                state["lastCheckAt"] = now_iso
+                state["lastCheckEpoch"] = now_ts
+                state["installedVersion"] = installed_ver
+                state["remoteVersion"] = remote_ver
+                state["remoteSha"] = remote_sha
+                state["lastOutcome"] = "notified"
+                state["lastError"] = None
+                write_upgrade_state(state, state_path)
+                emit_event(cfg, "upgrade.auto", {
+                    "mode": "notify",
+                    "outcome": "notified",
+                    "installedVersion": installed_ver,
+                    "remoteVersion": remote_ver,
+                })
+            payload = {
+                "mode": "notify",
+                "intervalHours": interval_hours,
+                "installedBefore": installed_ver,
+                "installedAfter": installed_ver,
+                "remoteVersion": remote_ver,
+                "targetRepo": target_repo,
+                "outcome": "notified",
+                "steps": [],
+                "ok": True,
+                "error": None,
+            }
+            _emit_auto_upgrade_output(payload, ns.as_json, dry_run=ns.dry_run)
+            return 0
+
+        steps, all_ok, newest_ver, _ = _execute_upgrade_steps(
+            cfg,
+            target_repo=target_repo,
+            skip_claude=ns.skip_claude,
+            skip_codex=ns.skip_codex,
+            skip_antigravity=ns.skip_antigravity,
+            dry_run=ns.dry_run,
+        )
+        after_ver = newest_ver or installed_ver
+        outcome = "upgraded" if all_ok else "failed"
+        err_msg = None if all_ok else _first_step_error(steps)
+        if not ns.dry_run:
+            state["lastCheckAt"] = now_iso
+            state["lastCheckEpoch"] = now_ts
+            state["lastAttemptAt"] = now_iso
+            state["installedVersion"] = after_ver
+            state["remoteVersion"] = remote_ver
+            state["remoteSha"] = remote_sha
+            state["lastOutcome"] = outcome
+            state["lastError"] = err_msg
+            if all_ok:
+                state["lastUpgradeAt"] = now_iso
+                state["upgradedFrom"] = installed_ver
+                state["upgradedTo"] = after_ver
+                if not ns.skip_antigravity and target_repo:
+                    _record_synced_repo(state, target_repo, after_ver)
+            write_upgrade_state(state, state_path)
+            emit_event(cfg, "upgrade.auto", {
+                "mode": "auto",
+                "outcome": outcome,
+                "fromVersion": installed_ver,
+                "toVersion": after_ver,
+                "remoteVersion": remote_ver,
+                "stepsOk": sum(1 for st in steps if st.get("status") == "ok"),
+                "stepsFailed": sum(1 for st in steps if st.get("status") == "failed"),
+                "error": err_msg,
+            })
+        payload = {
+            "mode": "auto",
+            "intervalHours": interval_hours,
+            "installedBefore": installed_ver,
+            "installedAfter": after_ver,
+            "remoteVersion": remote_ver,
+            "targetRepo": target_repo,
+            "outcome": outcome,
+            "steps": steps,
+            "ok": all_ok,
+            "error": err_msg,
+        }
+        _emit_auto_upgrade_output(payload, ns.as_json, dry_run=ns.dry_run)
+        return 0 if all_ok else 1
+
+    if ns.dry_run:
+        return _run_locked()
+    try:
+        with file_lock(lock_path, timeout=0.0):
+            return _run_locked()
+    except TimeoutError:
+        payload = {
+            "mode": mode,
+            "intervalHours": interval_hours,
+            "installedBefore": installed_ver,
+            "installedAfter": installed_ver,
+            "remoteVersion": None,
+            "targetRepo": target_repo,
+            "outcome": "locked",
+            "steps": [],
+            "ok": True,
+            "error": None,
+        }
+        _emit_auto_upgrade_output(payload, ns.as_json, dry_run=ns.dry_run)
+        return 0
+
+
 def cmd_upgrade(cfg, args):
     """Check and upgrade qstack across Claude Code, Codex, shim, and Antigravity repo wrappers."""
     parser = argparse.ArgumentParser(prog="qstack upgrade", allow_abbrev=False)
     parser.add_argument("--check", action="store_true", help="only check installed vs GitHub version")
+    parser.add_argument("--status", action="store_true", help="show local auto-upgrade configuration and last run state")
+    parser.add_argument("--auto", action="store_true", help="run cooldown-guarded auto-upgrade according to autonomy.autoUpgrade")
+    parser.add_argument("--force", action="store_true", help="with --auto, bypass the cooldown interval")
     parser.add_argument("--repo", default=None, help="project repository for Antigravity sync (default: current mainCheckout)")
     parser.add_argument("--skip-claude", action="store_true", help="skip updating Claude Code plugin")
     parser.add_argument("--skip-codex", action="store_true", help="skip updating Codex plugin + setup-codex")
@@ -691,21 +1356,21 @@ def cmd_upgrade(cfg, args):
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
 
-    installed_ver = _read_installed_plugin_version()
-    remote_ver = None
-    remote_sha = None
-    remote_error = None
-    if on_path("gh"):
-        try:
-            pj = fetch_upstream_blob(QSTACK_REPO_SLUG, ".claude-plugin/plugin.json", "main")
-            if pj:
-                remote_ver = str((json.loads(pj) or {}).get("version") or "") or None
-            _, remote_sha = resolve_upstream_target(QSTACK_REPO_SLUG, "branch", "main")
-        except (RuntimeError, ValueError) as err:
-            remote_error = str(err)
-    else:
-        remote_error = "gh CLI not on PATH"
+    mode_flags = sum(1 for flag in (ns.check, ns.status, ns.auto) if flag)
+    if mode_flags > 1:
+        print("qstack upgrade: pass at most one of --check, --status, or --auto", file=sys.stderr)
+        return 2
+    if ns.force and not ns.auto:
+        print("qstack upgrade: --force is only valid with --auto", file=sys.stderr)
+        return 2
 
+    if ns.status:
+        return _cmd_upgrade_status(cfg, ns)
+    if ns.auto:
+        return _cmd_upgrade_auto(cfg, ns)
+
+    installed_ver = _read_installed_plugin_version()
+    remote_ver, remote_sha, remote_error = _check_remote_version()
     update_available = bool(
         remote_ver and parse_version_tuple(remote_ver) > parse_version_tuple(installed_ver)
     )
@@ -732,60 +1397,46 @@ def cmd_upgrade(cfg, args):
                 print(f"qstack GitHub:    unavailable ({remote_error})")
         return 1 if (remote_error and remote_ver is None) else 0
 
-    steps = []
-    all_ok = True
-    dash_caches = discover_dashboard_caches()
+    try:
+        target_repo = _resolve_upgrade_target_repo(cfg, ns.repo)
+    except ValueError as err:
+        print(f"qstack: {err}", file=sys.stderr)
+        return 2
 
-    if not ns.skip_claude and on_path("claude"):
-        ok1 = _run_upgrade_step(steps, "claude-marketplace", ["claude", "plugin", "marketplace", "update", "qstack"], dry_run=ns.dry_run)
-        ok2 = _run_upgrade_step(steps, "claude-plugin", ["claude", "plugin", "update", "qstack@qstack"], dry_run=ns.dry_run)
-        all_ok = all_ok and ok1 and ok2
-        if dash_caches["claude"]:
-            ok3 = _run_upgrade_step(steps, "claude-dashboard-plugin", ["claude", "plugin", "update", "qstack-dashboard@qstack"], dry_run=ns.dry_run)
-            all_ok = all_ok and ok3
-    elif not ns.skip_claude:
-        steps.append({"step": "claude", "status": "skipped", "command": None, "output": "claude CLI not on PATH"})
-
-    if not ns.skip_codex and on_path("codex"):
-        ok1 = _run_upgrade_step(steps, "codex-marketplace", ["codex", "plugin", "marketplace", "upgrade", "qstack"], dry_run=ns.dry_run)
-        ok2 = _run_upgrade_step(steps, "codex-plugin", ["codex", "plugin", "add", "qstack@qstack", "--json"], dry_run=ns.dry_run)
-        all_ok = all_ok and ok1 and ok2
-        if dash_caches["codex"]:
-            ok3 = _run_upgrade_step(steps, "codex-dashboard-plugin", ["codex", "plugin", "add", "qstack-dashboard@qstack", "--json"], dry_run=ns.dry_run)
-            all_ok = all_ok and ok3
-    elif not ns.skip_codex:
-        steps.append({"step": "codex", "status": "skipped", "command": None, "output": "codex CLI not on PATH"})
-
-    newest_ver, newest_cli = _discover_newest_qstack_cli()
-    has_codex_state = on_path("codex") or os.path.isfile(os.path.expanduser(os.path.join("~", ".codex", "hooks.json")))
-    if not ns.skip_codex and has_codex_state:
-        cmd = [sys.executable, "-I", newest_cli, "setup-codex"]
-        if ns.dry_run:
-            cmd.append("--dry-run")
-        ok = _run_upgrade_step(steps, "setup-codex", cmd, dry_run=False)
-        all_ok = all_ok and ok
-    elif not ns.skip_codex:
-        steps.append({"step": "setup-codex", "status": "skipped", "command": None, "output": "codex not installed/configured"})
-
-    target_repo = None
-    if ns.repo:
-        target_repo = os.path.abspath(os.path.expanduser(ns.repo))
-        if not os.path.isdir(target_repo):
-            print(f"qstack: --repo {ns.repo!r} is not an existing directory", file=sys.stderr)
-            return 2
-    elif cfg.main_checkout and os.path.isdir(os.path.join(cfg.main_checkout, ".agents")):
-        target_repo = cfg.main_checkout
-
-    if not ns.skip_antigravity and target_repo:
-        cmd = [sys.executable, "-I", newest_cli, "sync-antigravity", "--repo", target_repo]
-        if ns.dry_run:
-            cmd.append("--dry-run")
-        ok = _run_upgrade_step(steps, "sync-antigravity", cmd, dry_run=False)
-        all_ok = all_ok and ok
-    elif not ns.skip_antigravity:
-        steps.append({"step": "sync-antigravity", "status": "skipped", "command": None, "output": "no .agents repo targeted"})
+    steps, all_ok, newest_ver, newest_cli = _execute_upgrade_steps(
+        cfg,
+        target_repo=target_repo,
+        skip_claude=ns.skip_claude,
+        skip_codex=ns.skip_codex,
+        skip_antigravity=ns.skip_antigravity,
+        dry_run=ns.dry_run,
+    )
 
     after_ver = newest_ver or installed_ver
+    if not ns.dry_run:
+        try:
+            state_path = _upgrade_state_paths()[0]
+            state = read_upgrade_state(state_path)
+            now_iso = utc_now_iso()
+            state["lastCheckAt"] = now_iso
+            state["lastCheckEpoch"] = time.time()
+            state["lastAttemptAt"] = now_iso
+            state["installedVersion"] = after_ver
+            if remote_ver is not None:
+                state["remoteVersion"] = remote_ver
+                state["remoteSha"] = remote_sha
+            state["lastOutcome"] = "upgraded" if all_ok else "failed"
+            state["lastError"] = None if all_ok else _first_step_error(steps)
+            if all_ok:
+                state["lastUpgradeAt"] = now_iso
+                state["upgradedFrom"] = installed_ver
+                state["upgradedTo"] = after_ver
+                if not ns.skip_antigravity and target_repo:
+                    _record_synced_repo(state, target_repo, after_ver)
+            write_upgrade_state(state, state_path)
+        except OSError:
+            pass
+
     payload = {
         "installedBefore": installed_ver,
         "installedAfter": after_ver,

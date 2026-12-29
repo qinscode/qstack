@@ -10,6 +10,7 @@ import sys
 from lib.common import PLUGIN_ROOT, read_json, write_atomic
 from lib.config import Config, load_trusted_team_config
 from lib.dashboard_proxy import format_install_instructions, resolve_dashboard_root
+from lib.upstream import maybe_start_background_upgrade
 
 QSTACK_WRAPPER_MARKERS = (
     "<!-- qstack-wrapper:",
@@ -173,6 +174,9 @@ def cmd_session_context(cfg, args):
     on = [k for k, v in autonomy.items() if v is True]
     off = [k for k, v in autonomy.items() if isinstance(v, bool) and v is False]
     effective_facts = _render_effective_facts(cfg.data, trusted_data=trusted_data, policy_source=policy_source)
+    upgrade_notice = maybe_start_background_upgrade(cfg)
+    if upgrade_notice:
+        effective_facts = effective_facts + "\n" + upgrade_notice
     text = (text.replace("{{SPEC_BUDGET}}", str(pace["specBudgetMinutes"]))
             .replace("{{PR_BUDGET}}", str(pace["prBudgetMinutes"]))
             .replace("{{ANNOUNCE}}", str(pace["announceOverMinutes"]))
