@@ -163,7 +163,9 @@
     "mergeOnGreen": false,
     "unattendedMerge": false,
     "cleanupWorktreeOnMerge": false,
-    "pmMode": "assisted"
+    "pmMode": "assisted",
+    "autoUpgrade": "auto",
+    "autoUpgradeIntervalHours": 24
   },
   "reviewers": {
     "enabled": true,

@@ -319,6 +319,7 @@ class InstallerCliTest(unittest.TestCase):
                 "--runtimes", "claude,codex,antigravity",
                 "--with-dashboard",
                 "--autonomy", "balanced",
+                "--auto-upgrade", "notify",
                 "--reviewers", "auto",
                 "--scope", "user",
                 "--init",
@@ -354,6 +355,7 @@ class InstallerCliTest(unittest.TestCase):
         self.assertTrue(saved_user["autonomy"]["actOnReviewFindings"])
         self.assertTrue(saved_user["autonomy"]["commitWhenVerified"])
         self.assertFalse(saved_user["autonomy"]["mergeOnGreen"])
+        self.assertEqual(saved_user["autonomy"]["autoUpgrade"], "notify")
         self.assertTrue(saved_user["reviewers"]["enabled"])
         self.assertEqual(saved_user["reviewers"]["default"], ["auto"])
         self.assertNotIn("merge", saved_user)
@@ -434,7 +436,8 @@ class InstallerCliTest(unittest.TestCase):
                 ("peer reviewer mode", b"\r"),             # Step 3a: auto cross-vendor
                 ("priority order", b"\r"),                 # Step 3b: confirm priority order
                 ("Personal autonomy", b"\x1b[B\r"),        # Step 3c: down arrow + Enter
-                ("personal preferences be saved", b"\r"),  # Step 3d: Global scope
+                ("Auto-upgrade policy", b"\r"),            # Step 3d: auto-upgrade default
+                ("personal preferences be saved", b"\r"),  # Step 3e: Global scope
                 ("Initialize .claude/qstack.json", b"\r"), # Step 4a: smart init
                 ("health check", b"\r"),                   # Step 4b: run doctor
                 ("Run dry-run preview", b"\r"),            # Step 5: confirm launch

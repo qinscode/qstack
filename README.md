@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.25.2` (2026-12-26) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.26.0` (2026-12-29) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -196,12 +196,16 @@ qstack sync-antigravity --repo /path/to/repo --with-dashboard
 
 Once installed, both `qstack dashboard [serve|build|data]` (lazily proxied by `bin/qstack`) and the `qstack-dashboard:dashboard` skill work automatically. `qstack upgrade` also updates `qstack-dashboard@qstack` whenever it is installed. Without it, `qstack init` omits the `dashboard` config section and `qstack dashboard` prints install instructions.
 
-### Upgrading (`qstack upgrade` + manual upstream sync)
+### Upgrading (background auto-upgrade + `qstack upgrade`)
 
-Check whether a newer `qstack` version exists on GitHub, or update Claude Code, Codex, `~/.local/bin/qstack`, and Antigravity wrappers in one command:
+By default (`autonomy.autoUpgrade: "auto"`), `qstack` checks for updates in a detached background process on `SessionStart` at most once every `autonomy.autoUpgradeIntervalHours` (default `24`) and updates installed plugins (Claude Code, Codex, `qstack-dashboard` if installed), `~/.local/bin/qstack`, and the repository's `.agents/skills/` wrappers automatically. Switch to `"notify"` (check and show a one-line notice without upgrading) or `"off"` (manual only) in `~/.claude/qstack.json`, `.claude/qstack.local.json`, or via `qstack install --auto-upgrade <auto|notify|off>` (set `QSTACK_NO_AUTO_UPGRADE=1` to bypass in CI/scripts).
+
+Check status, inspect GitHub directly, or run an upgrade manually at any time:
 
 ```bash
+qstack upgrade --status              # show auto-upgrade mode, last check, and outcome (local, read-only)
 qstack upgrade --check               # compare installed vs GitHub version (read-only)
+qstack upgrade --auto [--force]      # run one cooldown-guarded auto-upgrade cycle now
 qstack upgrade --repo /path/to/repo  # update Claude + Codex + shim + .agents/skills/
 ```
 
@@ -484,6 +488,8 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `autonomy.unattendedMerge` | `false` | Allow `qstack merge-watch <pr> --unattended` (used by `autopilot`) to merge green PRs when `mergeOnGreen` is also `true`, trusted `merge.agentMerge` is not `"never"`, and zero trusted `holdPaths` or `highRiskPaths` match. |
 | `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`; `pull-main` later removes the ones it missed (held, hand-merged or interrupted PRs). |
 | `autonomy.pmMode` | `"assisted"` | Preferred PM autonomy tier for `qstack:project-manager` & `qstack pm cycle` (`advisory` \| `assisted` \| `supervised` \| `autonomous`); effective mode is strictly clamped by trusted team `pm.maxMode`. In the last two, a cycle leaves out `verify-later` issues before their `Due: YYYY-MM-DD` line (or without one) and issues whose open PR is a draft. |
+| `autonomy.autoUpgrade` | `"auto"` | Background upgrade policy triggered non-blockingly on `SessionStart`: `"auto"` (check & update Claude/Codex/shim/`.agents/` automatically), `"notify"` (check & show a one-line notice), or `"off"` (manual `qstack upgrade` only). |
+| `autonomy.autoUpgradeIntervalHours` | `24` | Minimum hours between background update checks (`>= 1`; failed checks/upgrades retry after 1 hour). |
 | `reviewers.enabled` | `true` | Master enable/disable switch for external peer review (`false` skips peer review cleanly without clearing saved `default` / `priority`). Toggle via `qstack reviewers disable` / `qstack reviewers enable` or `qstack reviewers setup`. |
 | `reviewers.default` | `["auto"]` | `["auto"]` (cross-vendor priority + fallback), static reviewer list (e.g. `["claude", "codex"]`), or `[]` to disable. Customize via `qstack reviewers setup`. |
 | `reviewers.priority` | `["codex", "claude", "antigravity"]` | Global ordered priority list used by `auto` mode (skips same-vendor host, `enabled: false`, and uninstalled CLIs). |
@@ -531,7 +537,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack session-context [--runtime claude\|codex\|antigravity] [--format text\|codex-hook\|antigravity-hook]` | Emit compact SessionStart rules (`codex` / `antigravity` append runtime adapters and emit hook JSON). | `0` |
 | `qstack setup-codex [--hooks-file PATH] [--bin-dir PATH] [--no-shim] [--dry-run]` | Install self-healing `~/.local/bin/qstack` shim and idempotently register `SessionStart` in `~/.codex/hooks.json`. | `0` ok, `1` error |
 | `qstack sync-antigravity [--repo DIR] [--bin-dir PATH] [--with-dashboard\|--without-dashboard] [--no-shim] [--no-hooks] [--dry-run]` | Sync live `.agents/skills/` wrappers (omitting locked skills; optional `dashboard` included when installed or `--with-dashboard`) and `.agents/hooks.json`. | `0` ok, `1` error |
-| `qstack upgrade [--check] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]` | Check or upgrade `qstack` plugins across Claude, Codex, `~/.local/bin/qstack`, and Antigravity repo wrappers. | `0` ok, `1` failed |
+| `qstack upgrade [--check\|--status\|--auto [--force]] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]` | Check, inspect auto-upgrade state, run cooldown-guarded auto-upgrade, or update `qstack` plugins across Claude, Codex, `~/.local/bin/qstack`, and Antigravity repo wrappers. | `0` ok, `1` failed, `2` usage |
 | `qstack upstream <check\|diff\|sync> [...]` | Inspect upstream skill drift (`upstream-skills.json`), view pure upstream diffs, or 3-way merge updates (`--apply` inside a `qstack` checkout). | `0` ok, `1` failed, `2` usage |
 | `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching **trusted** `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
 | `qstack merge-watch <pr> [--no-merge] [--approved] [--approved-head <sha>] [--unattended] [--cleanup-worktree\|--no-cleanup-worktree]` | Wait for anchor + all checks, enforce trusted holds/evidence/high-risk self-approval/autonomy (`--unattended` enforces `unattendedMerge` and unconditionally holds `highRiskPaths`), fill self-approval CI line, merge, and optionally clean the PR's worktree. | `0` merged or green-held, `1` not green/failed |
