@@ -302,9 +302,38 @@ class MergedSweepTest(unittest.TestCase):
         wt = self.add("feat-race")
         with file_lock(os.path.join(self.repo, ".git", "qstack-worktree-sweep.lock"), timeout=0):
             out = self.run_qstack("worktree", "sweep", "--apply")
-        self.assertEqual(out.returncode, 1)
-        self.assertIn("already running", out.stderr)
+            merged = self.run_qstack("worktree", "sweep", "--merged", "--apply")
+        self.assertEqual((out.returncode, merged.returncode), (1, 0))
+        for result in (out, merged):
+            self.assertIn("already running", result.stderr)
         self.assertTrue(os.path.isdir(wt))
+
+    def test_session_names_the_files_that_keep_finished_worktrees(self):
+        ignore = os.path.join(self.repo, ".git", "info", "exclude")
+        self.write(ignore, "out/\n")
+        for n in range(worktree.STUCK_WORKTREES_NOTICE):
+            wt = self.add(f"feat-stuck-{n}")
+            os.makedirs(os.path.join(wt, "out"))
+            self.write(os.path.join(wt, "out", "a.txt"), "x")
+            if n == worktree.STUCK_WORKTREES_NOTICE - 2:
+                self.run_qstack("worktree", "sweep", "--merged", "--apply")
+                self.assertNotIn("hold no unmerged work", self.run_qstack("pull-main").stdout)
+                self.wait_for_background_sweep()
+        self.run_qstack("worktree", "sweep", "--merged", "--apply")
+        out = self.run_qstack("pull-main")
+        self.assertIn(f"{worktree.STUCK_WORKTREES_NOTICE} worktrees hold no unmerged work", out.stdout)
+        self.assertIn("out/", out.stdout)
+        self.assertTrue(os.path.isdir(wt))
+
+    def wait_for_background_sweep(self):
+        log = os.path.join(self.repo, ".git", "qstack-worktree-sweep.log")
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            with open(log, encoding="utf-8") as fh:
+                if "Applied:" in fh.read():
+                    return
+            time.sleep(0.1)
+        self.fail("the background sweep did not finish")
 
     def test_interrupted_sweep_reports_what_it_finished(self):
         entries = [{"path": p, "branch": p, "status": "REMOVABLE"} for p in ("a", "b", "c")]

@@ -81,6 +81,18 @@ def cmd_doctor(cfg, args):
         add("WARN", "unset docs keys (the skills skip what they describe): " + ", ".join(unset))
     if not data["tests"]["targeted"]:
         add("WARN", "tests.targeted is empty: workers get no targeted test command")
+    for key in ("targeted", "gates", "never"):
+        entries = data["tests"][key]
+        if not isinstance(entries, list):
+            add("FAIL", f"tests.{key} = {entries!r}: must be a list")
+            continue
+        # A gate needs `paths` or the deliberate lack of it, so only the object form says what it means.
+        text_ok = key != "gates"
+        for idx, entry in enumerate(entries):
+            command = entry.get("command") if isinstance(entry, dict) else entry if text_ok else None
+            if not (isinstance(command, str) and command.strip()):
+                wanted = "a command string or an object with a `command`" if text_ok else "an object with a `command`"
+                add("FAIL", f"tests.{key}[{idx}] = {entry!r}: must be {wanted}")
 
     def find_skill(name):
         if ":" in name:

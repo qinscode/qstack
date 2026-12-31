@@ -2,6 +2,12 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.25.3` (2026-12-31)** — Five problems from the workflow log of 26 to 31 December are fixed:
+  - **`worker-rules` no longer crashes** when `tests.targeted` holds plain command strings. `doctor` now fails on an entry of `tests.targeted`, `tests.gates` or `tests.never` that has no command.
+  - **Commands in `git-worktree` and `peer-review-code` arrive intact:** Claude Code replaced `$0` and `$2` in them with the skill's arguments, so worktree paths came out empty. The teardown command that Claude Code refused is written in the form it accepts.
+  - **Edits after `task start`:** `task` and `git-worktree` say when to call `EnterWorktree` and `ExitWorktree`, so the desktop app does not refuse the edits.
+  - **A cleanup that cannot clean says so:** when five or more finished worktrees stay only because of ignored files `worktree.regenerable` does not list, the next session names them. Before, only a log file did.
+  - **`worktree sweep --merged` exits `0`** when another sweep is already running, so it no longer counts as a failed command.
 - **`v0.25.2` (2026-12-26)** — A `supervised` or `autonomous` `pm cycle` no longer picks work that has to wait:
   - **Checks after a release:** a `verify-later` issue is left out until the date on its `Due: YYYY-MM-DD` line, and also when it has no such line.
   - **Draft pull requests:** an issue whose open pull request is a draft is left out. The cycle lists both kinds under `waiting`, with the reason. `pm brief` and `pm next` still show them.
