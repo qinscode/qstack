@@ -98,6 +98,11 @@ class Config:
             if data["autonomy"].get("unattendedMerge"):
                 data["autonomy"]["unattendedMerge"] = False
                 self.warnings.append("merge.agentMerge is 'never' for this project: autonomy.unattendedMerge forced to false")
+        # Without the watch nothing merges by itself. Anything but `true` counts as off; no warning, as the
+        # usual case is a global mergeOnGreen with the watch switched off in one project.
+        if data["autonomy"].get("mergeWatch") is not True:
+            data["autonomy"]["mergeOnGreen"] = False
+            data["autonomy"]["unattendedMerge"] = False
         pm_max_raw = str((data.get("pm") or {}).get("maxMode") or "assisted").strip().lower()
         pm_req_raw = str((data.get("autonomy") or {}).get("pmMode") or "assisted").strip().lower()
         if pm_max_raw in PM_MODE_RANK and pm_req_raw in PM_MODE_RANK:

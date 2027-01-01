@@ -160,6 +160,7 @@
     "selfAnswerSpecGates": false,
     "actOnReviewFindings": false,
     "commitWhenVerified": false,
+    "mergeWatch": true,
     "mergeOnGreen": false,
     "unattendedMerge": false,
     "cleanupWorktreeOnMerge": false,

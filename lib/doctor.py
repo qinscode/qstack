@@ -302,6 +302,9 @@ def cmd_doctor(cfg, args):
     cleanup_wt = data["autonomy"].get("cleanupWorktreeOnMerge")
     if cleanup_wt is not None and not isinstance(cleanup_wt, bool):
         add("FAIL", f"autonomy.cleanupWorktreeOnMerge = {cleanup_wt!r}: must be a boolean")
+    merge_watch = data["autonomy"].get("mergeWatch")
+    if not isinstance(merge_watch, bool):
+        add("FAIL", f"autonomy.mergeWatch = {merge_watch!r}: must be a boolean (read as off)")
     unattended_merge = data["autonomy"].get("unattendedMerge")
     if unattended_merge is not None and not isinstance(unattended_merge, bool):
         add("FAIL", f"autonomy.unattendedMerge = {unattended_merge!r}: must be a boolean")

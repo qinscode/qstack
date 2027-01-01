@@ -221,6 +221,7 @@ MERGE_WATCH_USAGE = (
 MERGE_WATCH_HELP = f"""{MERGE_WATCH_USAGE}
 
 Wait for the PR's checks, then merge it when they are green and the configuration allows it.
+With autonomy.mergeWatch off it does neither, unless --approved or --approved-head is passed.
 
   --no-merge              only wait and report
   --approved              the developer told you to merge this PR; stands in for
@@ -235,14 +236,14 @@ Wait for the PR's checks, then merge it when they are green and the configuratio
   --no-cleanup-worktree   keep it
 
 Read the output, not only the exit code:
-  exit 0  MERGED <sha>, or GREEN ... - not merged: <why>
+  exit 0  MERGED <sha>, GREEN ... - not merged: <why>, or SKIPPED - <why>
   exit 1  NOT MERGED - <why>
   exit 2  wrong arguments"""
 
 
 def cmd_merge_watch(cfg, args):
     """One command to run in the background. Read its OUTPUT, not the wrapper's exit code:
-    `MERGED <sha>`, `GREEN ... not merged: <why>` (exit 0), or `NOT MERGED ...` (exit 1)."""
+    `MERGED <sha>`, `GREEN ... not merged: <why>`, `SKIPPED ...` (exit 0), or `NOT MERGED ...` (exit 1)."""
     if args in (["--help"], ["-h"]):
         print(MERGE_WATCH_HELP)
         return 0
@@ -277,6 +278,11 @@ def cmd_merge_watch(cfg, args):
         print(MERGE_WATCH_USAGE, file=sys.stderr)
         return 2
     n = numbers[0]
+    # The developer's own word for this PR still goes through the whole gate below.
+    if cfg.data["autonomy"].get("mergeWatch") is not True and "--approved" not in flags and not approved_head:
+        print(f"SKIPPED - autonomy.mergeWatch is off: the checks of PR #{n} were not watched and it was not merged")
+        print(f"Once the developer tells you to merge this PR: qstack merge-watch {n} --approved")
+        return 0
     pr_int = int(n)
     unattended = "--unattended" in flags
     started = time.monotonic()
