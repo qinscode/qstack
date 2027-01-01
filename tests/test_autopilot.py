@@ -46,6 +46,8 @@ def git_run(repo, *args):
             *args,
         ],
         cwd=repo,
+        # The developer's own settings (`merge.ff = false` breaks `merge --squash`) must not reach the tests.
+        env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull),
         check=True,
         capture_output=True,
         text=True,

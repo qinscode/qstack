@@ -1330,13 +1330,13 @@ class ReportGenerationTest(unittest.TestCase):
 class EndToEndCliSmokeTest(unittest.TestCase):
     """End-to-end `python3 -I evals/cli.py` smoke tests across all suites & arms."""
 
-    def _run_cli(self, *args: str) -> subprocess.CompletedProcess:
+    def _run_cli(self, *args: str, timeout: int = 180) -> subprocess.CompletedProcess:
         return subprocess.run(
             [sys.executable, "-I", CLI, *args],
             cwd=ROOT,
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=timeout,
         )
 
     def test_cli_validate_list_and_dry_run(self):
@@ -1401,6 +1401,9 @@ class EndToEndCliSmokeTest(unittest.TestCase):
         self.assertEqual(pm_detected, [])
 
     def test_cli_full_mock_run_grade_and_report(self):
+        # 480 trials that mostly wait for `git` and shim subprocesses: use the cores the machine has.
+        # The timeout only stops a hang, so a busy machine does not fail the test.
+        workers = min(12, max(4, os.cpu_count() or 4))
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = os.path.join(tmp, "smoke_out")
             proc = self._run_cli(
@@ -1409,9 +1412,10 @@ class EndToEndCliSmokeTest(unittest.TestCase):
                 "--arms", "A0_vanilla,A1_vanilla_high,B1_qstack_single,B2_qstack_full",
                 "--runtime", "mock",
                 "--trials", "2",
-                "--concurrency", "4",
+                "--concurrency", str(workers),
                 "--judge", "mock",
                 "--out", out_dir,
+                timeout=600,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
