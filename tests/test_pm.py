@@ -221,7 +221,8 @@ def _iso_days_ago(days):
 
 
 def _date_in_days(days):
-    return (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+    """UTC date, as `lib/pm.py` compares due dates: the local date differs for part of every day."""
+    return (datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=days)).isoformat()
 
 
 def _mk_gql_issue(
