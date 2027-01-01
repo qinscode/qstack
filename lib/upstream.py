@@ -19,7 +19,7 @@ from lib.dashboard_proxy import discover_dashboard_caches, resolve_dashboard_roo
 from lib.events import emit_event
 
 MANIFEST_FILE = "upstream-skills.json"
-QSTACK_REPO_SLUG = "qinscode/qstack"
+QSTACK_REPO_SLUG = "qinsdev/qstack"
 AUTO_UPGRADE_MODES = ("auto", "notify", "off")
 AUTO_UPGRADE_FAILURE_BACKOFF_SECONDS = 3600
 AUTO_UPGRADE_SPAWN_DEBOUNCE_SECONDS = 60

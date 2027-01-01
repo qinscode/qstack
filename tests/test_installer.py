@@ -335,11 +335,11 @@ class InstallerCliTest(unittest.TestCase):
 
         with open(self.cli_log, encoding="utf-8") as fh:
             cli_calls = fh.read().splitlines()
-        self.assertIn("claude plugin marketplace add qinscode/qstack", cli_calls)
+        self.assertIn("claude plugin marketplace add qinsdev/qstack", cli_calls)
         self.assertIn("claude plugin marketplace update qstack", cli_calls)
         self.assertIn("claude plugin install qstack@qstack", cli_calls)
         self.assertIn("claude plugin install qstack-dashboard@qstack", cli_calls)
-        self.assertIn("codex plugin marketplace add qinscode/qstack --ref main", cli_calls)
+        self.assertIn("codex plugin marketplace add qinsdev/qstack --ref main", cli_calls)
         self.assertIn("codex plugin add qstack@qstack", cli_calls)
         self.assertIn("codex plugin add qstack-dashboard@qstack", cli_calls)
 
@@ -683,7 +683,7 @@ class InstallerCliTest(unittest.TestCase):
         self.assertEqual(pkg["version"], plugin["version"])
         self.assertEqual(pkg["bin"]["qstack"], "./bin/qstack-npx.mjs")
         self.assertEqual(pkg["publishConfig"]["access"], "public")
-        self.assertEqual(pkg["repository"]["url"], "git+https://github.com/qinscode/qstack.git")
+        self.assertEqual(pkg["repository"]["url"], "git+https://github.com/qinsdev/qstack.git")
         self.assertTrue(pkg.get("homepage"))
         self.assertTrue((pkg.get("bugs") or {}).get("url"))
         self.assertFalse(pkg.get("dependencies"))

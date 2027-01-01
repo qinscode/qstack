@@ -300,10 +300,10 @@ class UpstreamAndUpgradeTest(unittest.TestCase):
 
         self._write_json(self.gh_file, {
             "endpoints": {
-                "repos/qinscode/qstack/contents/.claude-plugin/plugin.json?ref=main": {
+                "repos/qinsdev/qstack/contents/.claude-plugin/plugin.json?ref=main": {
                     "__blobText": json.dumps({"name": "qstack", "version": "9.9.9"}),
                 },
-                "repos/qinscode/qstack/commits/main": {"sha": "abcdef1234567890"},
+                "repos/qinsdev/qstack/commits/main": {"sha": "abcdef1234567890"},
             }
         })
         chk = run_qstack(["upgrade", "--check", "--json"], self.other_repo, self.home, extra_env=self._env())

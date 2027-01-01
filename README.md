@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.27.1` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.27.2` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
 
 ## Table of contents
 
@@ -167,7 +167,7 @@ qstack install --dry-run
 qstack install --yes --runtimes claude,codex --with-dashboard --autonomy balanced
 
 # First-time bootstrap on a fresh machine (without Node/npm):
-curl -fsSL https://raw.githubusercontent.com/qinscode/qstack/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/qinsdev/qstack/main/install.sh | sh
 ```
 
 ### First-time install (manual per-runtime)
@@ -175,7 +175,7 @@ curl -fsSL https://raw.githubusercontent.com/qinscode/qstack/main/install.sh | s
 Each developer installs the plugin once:
 
 ```bash
-claude plugin marketplace add qinscode/qstack
+claude plugin marketplace add qinsdev/qstack
 claude plugin install qstack@qstack
 ```
 
@@ -242,7 +242,7 @@ A project can announce the marketplace and enable `qstack` in its tracked `.clau
 ```json
 {
   "extraKnownMarketplaces": {
-    "qstack": { "source": { "source": "github", "repo": "qinscode/qstack" } }
+    "qstack": { "source": { "source": "github", "repo": "qinsdev/qstack" } }
   },
   "enabledPlugins": { "qstack@qstack": true }
 }
@@ -259,7 +259,7 @@ claude --plugin-dir ~/Projects/qstack
 `qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 28 core skills (plus the optional `qstack-dashboard@qstack` companion plugin):
 
 ```bash
-codex plugin marketplace add qinscode/qstack --ref main
+codex plugin marketplace add qinsdev/qstack --ref main
 codex plugin add qstack@qstack
 # Optional: codex plugin add qstack-dashboard@qstack
 python3 -I ~/.codex/plugins/cache/qstack/qstack/*/bin/qstack setup-codex
@@ -685,7 +685,7 @@ claude plugin validate .
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `claude plugin marketplace add qinscode/qstack` fails | GitHub network or git authentication issue | Check network access to `https://github.com/qinscode/qstack` (or run `gh auth login` / verify SSH access if git rewrites HTTPS to SSH). |
+| `claude plugin marketplace add qinsdev/qstack` fails | GitHub network or git authentication issue | Check network access to `https://github.com/qinsdev/qstack` (or run `gh auth login` / verify SSH access if git rewrites HTTPS to SSH). |
 | `merge-watch` prints `anchor check '...' never registered` | Workflows didn't dispatch (billing, outage, conflict) or wrong check name | Check PR mergeability and GitHub Actions; verify `merge.anchorCheck` matches the exact check name from `gh pr checks <pr>`. |
 | `merge-watch` prints `GREEN - not merged: it changes paths...` | PR touched a path matching `merge.holdPaths` (including rename sources) | Expected safety hold. Review it, then tell the agent to merge: it runs the `--approved-head <sha>` command `merge-watch` printed. |
 | `task done --allow-merged` fails after `merge-watch` deleted the worktree | Running inside a removed directory or from `main` without identifying the PR | Run from `cfg.repo.mainCheckout`: `qstack task done --issue <N> --allow-merged --pr <M> --archive`. |
