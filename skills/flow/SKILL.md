@@ -239,7 +239,8 @@ links to an untracked one. "Nothing worth recording" is a valid outcome.
      ready to ship, and wait.
    - on → it commits, pushes, opens the PR, runs `qstack board-sync`, and launches
      `qstack merge-watch` (which enforces `cfg.autonomy.mergeOnGreen`, `cfg.merge.agentMerge`, and
-     `cfg.merge.holdPaths` itself).
+     `cfg.merge.holdPaths` itself). With `cfg.autonomy.mergeWatch` off there is no watch and no
+     merge: the PR stays open for the developer.
 
    This flow adds nothing to the project's merge rules and relaxes none of them.
 
@@ -285,7 +286,7 @@ reviewers off. A step that runs is taken off the list by itself.
 | Status comment / milestone comments | Notes | only with an issue | ✓ | ✓ |
 | Sub-issues, labels, dependencies | D | — | after approval | after approval |
 | Push, PR, board | I | `commitWhenVerified` | `commitWhenVerified` | `commitWhenVerified` |
-| Merge on green | I | `mergeOnGreen`, no hold | `mergeOnGreen`, no hold | `mergeOnGreen`, no hold |
+| Merge on green (`mergeWatch` on) | I | `mergeOnGreen`, no hold | `mergeOnGreen`, no hold | `mergeOnGreen`, no hold |
 
 Everything else that leaves this machine is asked first: comments on other issues, labels beyond
 these, closing issues by hand, production data, deploys, releases. Production stays read-only.

@@ -472,6 +472,7 @@ def _default_plan_from_flags(ns, env: dict) -> dict:
         reviewers_priority = installed_rev + [b for b in DEFAULT_PRIORITY if b not in installed_rev]
 
     autonomy_preset = ns.autonomy or "keep"
+    auto_upgrade_mode = ns.auto_upgrade or "keep"
 
     if ns.do_init is not None:
         init_repo = bool(ns.do_init and env["repo"]["path"] and (ns.force_init or not env["repo"]["hasTeamConfig"]))
@@ -493,6 +494,7 @@ def _default_plan_from_flags(ns, env: dict) -> dict:
         "reviewersMode": reviewers_mode,
         "reviewersPriority": reviewers_priority,
         "autonomyPreset": autonomy_preset,
+        "autoUpgrade": auto_upgrade_mode,
         "initRepo": init_repo,
         "initSmart": True,
         "forceInit": bool(ns.force_init),
@@ -615,7 +617,19 @@ def _collect_interactive_plan(ui: TUI, ns, env: dict) -> dict:
         default=ns.autonomy or "balanced",
     )
 
-    need_personal_write = reviewers_mode != "keep" or autonomy_preset != "keep"
+    auto_upgrade_choices = [
+        Choice("auto", "Auto-upgrade in background (Recommended)", hint="check every 24h on SessionStart and update automatically", badge="default", badge_tone="accent"),
+        Choice("notify", "Notify only", hint="check every 24h and show an update notice without modifying plugins"),
+        Choice("off", "Off (manual only)", hint="only upgrade when you run `qstack upgrade`"),
+        Choice("keep", "Keep current auto-upgrade setting", hint="leave existing file unchanged"),
+    ]
+    auto_upgrade_mode = ui.select_one(
+        "Auto-upgrade policy",
+        auto_upgrade_choices,
+        default=ns.auto_upgrade or "auto",
+    )
+
+    need_personal_write = reviewers_mode != "keep" or autonomy_preset != "keep" or auto_upgrade_mode != "keep"
     scope = ns.scope or "user"
     if need_personal_write and repo_path and not ns.scope:
         scope = ui.select_one(
@@ -684,6 +698,7 @@ def _collect_interactive_plan(ui: TUI, ns, env: dict) -> dict:
         "reviewersMode": reviewers_mode,
         "reviewersPriority": reviewers_priority,
         "autonomyPreset": autonomy_preset,
+        "autoUpgrade": auto_upgrade_mode,
         "initRepo": init_repo,
         "initSmart": init_smart,
         "forceInit": force_init,
@@ -719,6 +734,8 @@ def _render_plan_card(ui: TUI, plan: dict, env: dict, dry_run: bool = False):
         pref_bits.append("reviewers=off")
     if plan["autonomyPreset"] != "keep":
         pref_bits.append(f"autonomy={plan['autonomyPreset']}")
+    if plan.get("autoUpgrade", "keep") != "keep":
+        pref_bits.append(f"autoUpgrade={plan['autoUpgrade']}")
     if pref_bits:
         dest = (
             os.path.join(plan["repoPath"], LOCAL_FILE)
@@ -906,6 +923,8 @@ def _execute_plan(cfg: Config, plan: dict, env: dict, ui: TUI | None, dry_run: b
 
     if plan["autonomyPreset"] in AUTONOMY_PRESETS:
         personal_updates["autonomy"] = copy.deepcopy(AUTONOMY_PRESETS[plan["autonomyPreset"]]["values"])
+    if plan.get("autoUpgrade") in ("auto", "notify", "off"):
+        personal_updates.setdefault("autonomy", {})["autoUpgrade"] = plan["autoUpgrade"]
 
     if personal_updates:
         if plan["scope"] == "project" and plan["repoPath"]:
@@ -1062,6 +1081,7 @@ def cmd_install(cfg: Config, args: list[str]) -> int:
     parser.add_argument("--with-dashboard", action="store_true", help="include optional qstack-dashboard companion plugin")
     parser.add_argument("--without-dashboard", action="store_true", help="exclude optional qstack-dashboard companion plugin")
     parser.add_argument("--autonomy", choices=("safe", "balanced", "autonomous", "keep"), default=None, help="personal autonomy preset")
+    parser.add_argument("--auto-upgrade", choices=("auto", "notify", "off", "keep"), default=None, help="personal auto-upgrade policy (auto, notify, off, keep)")
     parser.add_argument("--reviewers", choices=("auto", "off", "keep"), default=None, help="personal peer-reviewer mode (off sets reviewers.enabled = false)")
     parser.add_argument("--scope", choices=("user", "project"), default=None, help="personal config write target")
     parser.add_argument("--init", dest="do_init", action="store_true", default=None, help="initialize .claude/qstack.json if missing")

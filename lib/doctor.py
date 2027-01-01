@@ -7,6 +7,7 @@ import re
 import sys
 
 from lib.adapters import QSTACK_VERSION_RE, get_plugin_version, is_qstack_antigravity_wrapper
+from lib.upstream import AUTO_UPGRADE_MODES, read_upgrade_state
 from lib.board import sprint_name
 from lib.common import PLUGIN_ROOT, TEAM_FILE, on_path, run_cmd
 from lib.dashboard_proxy import is_dashboard_installed, resolve_dashboard_root
@@ -313,6 +314,9 @@ def cmd_doctor(cfg, args):
     cleanup_wt = data["autonomy"].get("cleanupWorktreeOnMerge")
     if cleanup_wt is not None and not isinstance(cleanup_wt, bool):
         add("FAIL", f"autonomy.cleanupWorktreeOnMerge = {cleanup_wt!r}: must be a boolean")
+    merge_watch = data["autonomy"].get("mergeWatch")
+    if not isinstance(merge_watch, bool):
+        add("FAIL", f"autonomy.mergeWatch = {merge_watch!r}: must be a boolean (read as off)")
     unattended_merge = data["autonomy"].get("unattendedMerge")
     if unattended_merge is not None and not isinstance(unattended_merge, bool):
         add("FAIL", f"autonomy.unattendedMerge = {unattended_merge!r}: must be a boolean")
@@ -322,6 +326,19 @@ def cmd_doctor(cfg, args):
     pm_mode_val = data["autonomy"].get("pmMode")
     if pm_mode_val is not None and (not isinstance(pm_mode_val, str) or pm_mode_val.strip().lower() not in valid_pm_modes):
         add("FAIL", f"autonomy.pmMode = {pm_mode_val!r}: must be one of {', '.join(valid_pm_modes)}")
+    auto_up_val = data["autonomy"].get("autoUpgrade")
+    if auto_up_val is not None and (not isinstance(auto_up_val, str) or auto_up_val.strip().lower() not in AUTO_UPGRADE_MODES):
+        add("FAIL", f"autonomy.autoUpgrade = {auto_up_val!r}: must be one of {', '.join(AUTO_UPGRADE_MODES)}")
+    auto_up_hours = data["autonomy"].get("autoUpgradeIntervalHours")
+    if auto_up_hours is not None and (isinstance(auto_up_hours, bool) or not isinstance(auto_up_hours, int) or auto_up_hours < 1):
+        add("FAIL", f"autonomy.autoUpgradeIntervalHours = {auto_up_hours!r}: must be an integer >= 1")
+    up_state = read_upgrade_state()
+    if up_state.get("lastOutcome") == "failed" and up_state.get("lastError"):
+        add(
+            "WARN",
+            f"last auto-upgrade failed ({up_state['lastError']}); "
+            "run `qstack upgrade --status` or `qstack upgrade`",
+        )
     detail_log = (data.get("pace") or {}).get("detailLog")
     if detail_log is not None and not isinstance(detail_log, bool):
         add("FAIL", f"pace.detailLog = {detail_log!r}: must be a boolean")

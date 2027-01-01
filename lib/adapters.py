@@ -10,6 +10,7 @@ import sys
 from lib.common import PLUGIN_ROOT, read_json, write_atomic
 from lib.config import Config, load_trusted_team_config
 from lib.dashboard_proxy import format_install_instructions, resolve_dashboard_root
+from lib.upstream import maybe_start_background_upgrade
 
 QSTACK_WRAPPER_MARKERS = (
     "<!-- qstack-wrapper:",
@@ -170,9 +171,20 @@ def cmd_session_context(cfg, args):
     if trusted_data and (trusted_data.get("merge") or {}).get("agentMerge") == "never":
         autonomy["mergeOnGreen"] = False
         autonomy["unattendedMerge"] = False
+    # On is the default and changes nothing in the rules, so only off is worth the tokens.
+    merge_watch = autonomy.pop("mergeWatch", None) is True
     on = [k for k, v in autonomy.items() if v is True]
     off = [k for k, v in autonomy.items() if isinstance(v, bool) and v is False]
     effective_facts = _render_effective_facts(cfg.data, trusted_data=trusted_data, policy_source=policy_source)
+    if not merge_watch:
+        effective_facts += (
+            "\n- **Merge watch:** off (`autonomy.mergeWatch`). After opening a PR do not run `qstack merge-watch` or wait for "
+            "its checks: report it as open and leave checks and merge to the developer. If they tell you to merge "
+            "it, run `qstack merge-watch <pr> --approved`."
+        )
+    upgrade_notice = maybe_start_background_upgrade(cfg)
+    if upgrade_notice:
+        effective_facts = effective_facts + "\n" + upgrade_notice
     text = (text.replace("{{SPEC_BUDGET}}", str(pace["specBudgetMinutes"]))
             .replace("{{PR_BUDGET}}", str(pace["prBudgetMinutes"]))
             .replace("{{ANNOUNCE}}", str(pace["announceOverMinutes"]))
