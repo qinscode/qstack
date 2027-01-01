@@ -4,7 +4,7 @@ How far the agent goes without asking is a personal choice, so it lives in the p
 the configuration (`~/.claude/qstack.json` for every project, `<main checkout>/.claude/qstack.local.json`
 for one). The team file may set defaults, and caps what a personal file can turn on
 (`merge.agentMerge: "never"` forces `mergeOnGreen` and `unattendedMerge` off; `pm.maxMode` clamps
-`autonomy.pmMode`). Every boolean switch defaults to `false`, and `autonomy.pmMode` defaults to
+`autonomy.pmMode`). Every boolean switch defaults to `false` except `autonomy.mergeWatch`, and `autonomy.pmMode` defaults to
 `"assisted"`.
 
 A switch that is off never removes the step: the agent does the work up to the outward or
@@ -53,6 +53,16 @@ for the developer at the end of the report:
   the PR, without asking first. Never hand-roll the commit, branch and PR steps. If the branch
   carries commits the developer has not seen, say so in the PR body and the final report.
 - **Off:** report that the work is verified and ready, and wait.
+
+## `autonomy.mergeWatch`
+
+- **On (default):** after the PR is open, the ship skill runs `qstack merge-watch`, which waits for
+  the checks and then merges or reports, as `mergeOnGreen` and the holds decide.
+- **Off:** the run ends at the open PR. Do not run `merge-watch`, and do not watch the checks another
+  way: report the PR as open with its checks not watched. `mergeOnGreen` and `unattendedMerge` count
+  as off. When the developer, in this conversation, tells you to merge the PR, run
+  `qstack merge-watch <pr> --approved` (or `--approved-head <sha>` for a held one): it still waits
+  for the checks and applies every gate.
 
 ## `autonomy.mergeOnGreen`
 

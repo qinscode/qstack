@@ -11,7 +11,7 @@ Invoke once the changes are tested and ready to ship.
 ## Configuration (read first)
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.commitWhenVerified board.enabled board.notes commit docs.changePolicy docs.triageLabels docs.workflow merge.notes merge.selfApproval repo.defaultBranch repo.mainCheckout ship.issueTemplatesDir ship.prTemplate task.branchPattern task.skill tests.gates
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.commitWhenVerified autonomy.mergeWatch board.enabled board.notes commit docs.changePolicy docs.triageLabels docs.workflow merge.notes merge.selfApproval repo.defaultBranch repo.mainCheckout ship.issueTemplatesDir ship.prTemplate task.branchPattern task.skill tests.gates
 ```
 
 `cfg.<key>` below means a key of the JSON it prints. A key that is `null` or an empty list means
@@ -115,6 +115,10 @@ If it fails, go on, and report the board as still to do.
 
 ## 6. Watch CI and merge on green
 
+Skip this step when `cfg.autonomy.mergeWatch` is false, and do not watch the checks another way: report
+the PR as open with its checks not watched. Only when the developer, in this conversation, tells you to
+merge it, run the command below with `--approved`.
+
 Run this as ONE background command (Bash `run_in_background: true`; CI usually outlasts a
 foreground call):
 
@@ -141,6 +145,7 @@ meanwhile. Read the OUTPUT, not the notification's exit code:
 |---|---|
 | `MERGED <sha>` | Merged, even if a second line says the local branch cleanup failed: never re-run it. Record the sha and update the default branch (below). |
 | `GREEN … - not merged: <why>` | Report the reason and leave the merge to the developer. If only held paths stopped it and they then tell you to merge, run the `--approved-head` command it printed. |
+| `SKIPPED - …` | `autonomy.mergeWatch` is off: report the PR as open with its checks not watched. |
 | `NOT MERGED - …` | Report the listed checks (bucket, name, link) and stop. `pending` rows next to a `fail` were still running: read their results too before you push a fix. |
 
 On `NOT MERGED`, never merge around a red check (a red audit or a known flaky job is still red), and
@@ -159,7 +164,7 @@ cd "<cfg.repo.mainCheckout>" && python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" pu
 ## 7. Close out the task
 
 Only on an issue branch (`cfg.task.branchPattern`). As soon as the PR is open, while step 6's watch
-runs, run the `done` subcommand of the task skill (`cfg.task.skill`). If the PR has already merged,
+(if any) runs, run the `done` subcommand of the task skill (`cfg.task.skill`). If the PR has already merged,
 run it from `cfg.repo.mainCheckout` with `--issue <N> --allow-merged --pr <pr-number>`.
 
 ## Final report

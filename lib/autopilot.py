@@ -386,6 +386,8 @@ def _merge_policy_summary(cfg, merge_cfg=None):
     if mcfg.get("agentMerge") == "never":
         return "merge-ready-only", ["merge.agentMerge is 'never' for this project"]
     reasons = []
+    if autonomy.get("mergeWatch") is not True:
+        reasons.append("autonomy.mergeWatch is off (checks are not watched and nothing is merged)")
     if not autonomy.get("mergeOnGreen"):
         reasons.append("autonomy.mergeOnGreen is off")
     if not autonomy.get("unattendedMerge"):

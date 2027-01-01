@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.26.0` (2026-12-29) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.27.0` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -484,6 +484,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `autonomy.selfAnswerSpecGates` | `false` | Answer large-tier spec grilling questions from code/docs within `pace.specGateRounds`. |
 | `autonomy.actOnReviewFindings` | `false` | Verify and fix `peer-review-*` findings automatically (never silently overriding settled decisions or unverifiable items). |
 | `autonomy.commitWhenVerified` | `false` | Run the ship skill automatically once work is verified. |
+| `autonomy.mergeWatch` | `true` | Run `qstack merge-watch` after a PR is opened. `false` ends the run at the open PR: checks are not watched, nothing merges, and `mergeOnGreen` / `unattendedMerge` count as off. Set it in `~/.claude/qstack.json` for every project or in `.claude/qstack.local.json` for one. Merging a PR you approve (`--approved`, `--approved-head`) still works. |
 | `autonomy.mergeOnGreen` | `false` | Merge on green via `qstack merge-watch` unless a hold applies or `merge.agentMerge` is `never`. |
 | `autonomy.unattendedMerge` | `false` | Allow `qstack merge-watch <pr> --unattended` (used by `autopilot`) to merge green PRs when `mergeOnGreen` is also `true`, trusted `merge.agentMerge` is not `"never"`, and zero trusted `holdPaths` or `highRiskPaths` match. |
 | `autonomy.cleanupWorktreeOnMerge` | `false` | Safely remove the matching managed `<worktree.dir>/*` checkout once `merge-watch` confirms `MERGED`; `pull-main` later removes the ones it missed (held, hand-merged or interrupted PRs). |
@@ -540,7 +541,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack upgrade [--check\|--status\|--auto [--force]] [--repo DIR] [--skip-claude] [--skip-codex] [--skip-antigravity] [--dry-run] [--json]` | Check, inspect auto-upgrade state, run cooldown-guarded auto-upgrade, or update `qstack` plugins across Claude, Codex, `~/.local/bin/qstack`, and Antigravity repo wrappers. | `0` ok, `1` failed, `2` usage |
 | `qstack upstream <check\|diff\|sync> [...]` | Inspect upstream skill drift (`upstream-skills.json`), view pure upstream diffs, or 3-way merge updates (`--apply` inside a `qstack` checkout). | `0` ok, `1` failed, `2` usage |
 | `qstack hold-check <pr> \| --stdin` | List changed paths (rename sources included) matching **trusted** `merge.holdPaths`. | `0` clear, `1` held, `2` empty/error |
-| `qstack merge-watch <pr> [--no-merge] [--approved] [--approved-head <sha>] [--unattended] [--cleanup-worktree\|--no-cleanup-worktree]` | Wait for anchor + all checks, enforce trusted holds/evidence/high-risk self-approval/autonomy (`--unattended` enforces `unattendedMerge` and unconditionally holds `highRiskPaths`), fill self-approval CI line, merge, and optionally clean the PR's worktree. | `0` merged or green-held, `1` not green/failed |
+| `qstack merge-watch <pr> [--no-merge] [--approved] [--approved-head <sha>] [--unattended] [--cleanup-worktree\|--no-cleanup-worktree]` | Wait for anchor + all checks, enforce trusted holds/evidence/high-risk self-approval/autonomy (`--unattended` enforces `unattendedMerge` and unconditionally holds `highRiskPaths`), fill self-approval CI line, merge, and optionally clean the PR's worktree. Skips at once when `autonomy.mergeWatch` is off and the PR is not approved. | `0` merged, green-held or skipped, `1` not green/failed |
 | `qstack autopilot <start\|tick\|status\|pause\|resume\|finish\|check-gate> [...]` | Local iteration/stagnation/wall-clock circuit-breaker guard, safe pause/pickup checkpoints, and trusted unattended merge-gate checks for `qstack:autopilot`. | `0` ok/continue, `1` breaker/held/failed, `2` usage |
 | `qstack trail <log\|show\|audit-check> [...]` | Append-only TSV decision trail (`decisions.tsv`) with formula-injection sanitization and structural/commit-pointer audit checks (`audit-check --current-run` scopes to the latest `start` stretch). | `0` ok, `1` audit failed, `2` usage |
 | `qstack verify --kind <k> [--cwd DIR] [--issue N] [--ac AC-01] [--junit PATH] [--allow-dirty] [--json] -- <cmd...>` | Run verification command on a clean tree and record real exit code, duration, SHA-bound evidence, and observed per-test execution proof (`--junit` or verbose runner output). | command exit (or `2` dirty/usage, `1` dirtied tree) |

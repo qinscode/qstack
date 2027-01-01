@@ -2,6 +2,9 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.27.0` (2027-01-02)** — You can switch `merge-watch` off, for every project or for one:
+  - **`autonomy.mergeWatch: false`** in `~/.claude/qstack.json` (every project) or `.claude/qstack.local.json` (this project) ends a run at the open PR: the agent neither waits for CI nor merges. It is on by default, and a project's file wins over the global one.
+  - **Your word still works:** tell the agent to merge a PR and it runs `merge-watch --approved`, with every check and hold applied as before.
 - **`v0.26.0` (2026-12-29)** — `qstack` checks for and installs updates automatically in the background on `SessionStart` (`autonomy.autoUpgrade: "auto"` by default):
   - **Non-blocking & rate-limited:** each opted-in session spawns a detached `qstack upgrade --auto` at most once every `autonomy.autoUpgradeIntervalHours` (default `24`, with a 1-hour retry backoff on failure), guarded by an exclusive lock. Running from a git checkout or with `QSTACK_NO_AUTO_UPGRADE=1` skips the background trigger.
   - **Three personal modes:** configure `autonomy.autoUpgrade` as `"auto"` (updates Claude Code, Codex, `~/.local/bin/qstack`, and the repository's `.agents/skills/` wrappers), `"notify"` (checks in the background and shows a one-line notice), or `"off"` (manual `qstack upgrade` only).

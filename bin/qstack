@@ -31,7 +31,8 @@ Usage (run from any checkout or worktree of the project):
                                 --approved-head <sha> is their word for a PR with held paths, valid
                                 for that commit only;
                                 --unattended enforces autonomy.unattendedMerge and holds high-risk PRs;
-                                --cleanup-worktree / --no-cleanup-worktree overrides post-merge cleanup
+                                --cleanup-worktree / --no-cleanup-worktree overrides post-merge cleanup;
+                                does nothing when autonomy.mergeWatch is off, unless approved
   qstack autopilot <start|tick|status|pause|resume|finish|check-gate> [...]
                                 local circuit-breaker, pause/pickup checkpoint, and trusted unattended
                                 merge-gate helper for qstack:autopilot runs

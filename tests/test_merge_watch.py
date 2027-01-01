@@ -223,6 +223,69 @@ class MergeWatchTest(unittest.TestCase):
         self.assertIn("autonomy.mergeOnGreen is off", out.stdout)
         self.assertEqual(self.merge_calls(), [])
 
+    def write_personal(self, value, home=False):
+        path = (os.path.join(self.home, ".claude", "qstack.json") if home
+                else os.path.join(self.repo, ".claude", "qstack.local.json"))
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"autonomy": value}, fh)
+
+    def run_qstack(self, *args):
+        with open(self.scenario, "w", encoding="utf-8") as fh:
+            json.dump({"checks": GREEN}, fh)
+        for suffix in (".log", ".merged", ".body"):
+            if os.path.exists(self.scenario + suffix):
+                os.unlink(self.scenario + suffix)
+        env = dict(os.environ, HOME=self.home, FAKE_GH=self.scenario, QSTACK_SLEEP_SCALE="0",
+                   PATH=self.bin + os.pathsep + os.environ["PATH"])
+        env.pop("QSTACK_USER_FILE", None)
+        return subprocess.run([sys.executable, "-I", QSTACK, *args], cwd=self.repo, env=env,
+                              capture_output=True, text=True)
+
+    def test_merge_watch_switched_off_globally_or_for_one_project(self):
+        self.watch({"checks": GREEN})  # writes the team file
+        on, off = {"mergeWatch": True, "mergeOnGreen": True}, {"mergeWatch": False, "mergeOnGreen": True}
+        for user, local, skipped in ((off, {}, True), (on, off, True), (off, on, False)):
+            self.write_personal(user, home=True)
+            self.write_personal(local)
+            out = self.run_qstack("merge-watch", "42")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertEqual("SKIPPED - autonomy.mergeWatch is off" in out.stdout, skipped, out.stdout)
+            self.assertEqual(os.path.exists(self.scenario + ".log"), not skipped)  # no gh call at all
+            self.assertEqual("MERGED abc1234" in out.stdout, not skipped, out.stdout)
+
+    def test_merge_watch_off_skips_every_unapproved_form_and_bad_values(self):
+        self.watch({"checks": GREEN})
+        for value in (False, None, "true", 1):
+            self.write_personal({"mergeWatch": value, "mergeOnGreen": True, "unattendedMerge": True})
+            for args in ((), ("--no-merge",), ("--unattended",)):
+                out = self.run_qstack("merge-watch", "42", *args)
+                self.assertIn("SKIPPED", out.stdout, (value, args))
+                self.assertFalse(os.path.exists(self.scenario + ".log"), (value, args))
+        self.assertEqual(self.run_qstack("merge-watch").returncode, 2)
+
+    def test_merge_watch_off_still_gates_an_approved_pr(self):
+        self.watch({"checks": GREEN})
+        self.write_personal({"mergeWatch": False})
+        for args in (("--approved",), ("--approved-head", "deadbeef1111")):
+            self.assertIn("MERGED abc1234", self.run_qstack("merge-watch", "42", *args).stdout, args)
+        self.watch({"checks": GREEN}, team={"agentMerge": "never"})
+        self.write_personal({"mergeWatch": False})
+        out = self.run_qstack("merge-watch", "42", "--approved")
+        self.assertIn("merge.agentMerge is 'never'", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def test_merge_watch_off_reaches_config_session_context_and_doctor(self):
+        self.watch({"checks": GREEN})
+        self.assertNotIn("mergeWatch", self.run_qstack("session-context").stdout)
+        self.write_personal({"mergeWatch": False, "mergeOnGreen": True, "unattendedMerge": True})
+        autonomy = json.loads(self.run_qstack("config", "autonomy").stdout)["autonomy"]
+        self.assertFalse(autonomy["mergeOnGreen"] or autonomy["unattendedMerge"])
+        context = self.run_qstack("session-context").stdout
+        self.assertIn("**Merge watch:** off", context)
+        self.assertIn("On: none.", context)
+        self.write_personal({"mergeWatch": "off"})
+        self.assertIn("FAIL  autonomy.mergeWatch = 'off'", self.run_qstack("doctor").stdout)
+
     def test_approved_stands_in_for_the_switch_but_not_for_the_team_cap(self):
         self.watch({"checks": GREEN}, autonomy=False, args=("--approved",))
         self.assertEqual(len(self.merge_calls()), 1)
