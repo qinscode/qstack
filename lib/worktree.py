@@ -1,6 +1,7 @@
 """Worktree inspection, leftover detection, guarded sweep, and post-merge cleanup."""
 
 import argparse
+import collections
 import contextlib
 import datetime
 import fnmatch
@@ -11,7 +12,7 @@ import sys
 import time
 
 from lib import PLUGIN_ROOT
-from lib.common import file_lock, gh_json, git, run_cmd
+from lib.common import file_lock, gh_json, git, read_json, run_cmd, write_atomic
 from lib.config import load_trusted_team_config
 from lib.events import emit_event, parse_iso_utc
 
@@ -19,6 +20,8 @@ from lib.events import emit_event, parse_iso_utc
 # so the unattended sweep leaves it alone for this long after the merge.
 MERGED_SWEEP_GRACE = datetime.timedelta(hours=24)
 BACKGROUND_SWEEP_INTERVAL_SECONDS = 60 * 60
+# Fewer than this many stuck worktrees is not worth a line in every session.
+STUCK_WORKTREES_NOTICE = 5
 OWN_WORKTREE_FILE = "qstack-worktree"
 
 
@@ -473,6 +476,33 @@ def _sweep_state_path(main_checkout, suffix):
     return os.path.join(main_checkout, common, f"qstack-worktree-sweep.{suffix}") if common else None
 
 
+def _record_stuck(cfg, entries):
+    """Note the worktrees that only unknown ignored files keep, for `_report_stuck` in a later session."""
+    path = _sweep_state_path(cfg.main_checkout, "json") if cfg.main_checkout else None
+    if not path:
+        return
+    stuck = [e for e in entries
+             if e["status"] == "KEEP" and e["leftovers"] and e["merged"] and not e["dirty"] and not e["ahead"]]
+    names = collections.Counter(name for e in stuck for name in set(e["leftovers"]))
+    try:
+        write_atomic(path, json.dumps({"stuck": len(stuck), "leftovers": [n for n, _ in names.most_common(3)]}) + "\n")
+    except OSError as err:
+        print(f"qstack: [worktree-sweep] could not write {path}: {err}", file=sys.stderr)
+
+
+def _report_stuck(main_checkout, log_path):
+    """Say in the session what the last sweep could only write to its log."""
+    try:
+        state = read_json(_sweep_state_path(main_checkout, "json"))
+        count, names = int(state["stuck"]), ", ".join(state["leftovers"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return  # no sweep has recorded anything yet
+    if count >= STUCK_WORKTREES_NOTICE:
+        print(f"[worktree-sweep] {count} worktrees hold no unmerged work but were kept for ignored files that "
+              f"worktree.regenerable does not list (most common: {names}). Tell the developer; add only names "
+              f"that can be rebuilt. Log: {log_path}")
+
+
 def start_background_cleanup(cfg):
     """Finish cleanups merge-watch never reached (held, hand-merged or interrupted PRs).
 
@@ -498,6 +528,7 @@ def start_background_cleanup(cfg):
         log_path = _sweep_state_path(main_checkout, "log")
         if not log_path:
             return
+        _report_stuck(main_checkout, log_path)
         if os.path.isfile(log_path):
             # Every background sweep writes the log, so its age is the time since the last one.
             if 0 <= time.time() - os.path.getmtime(log_path) < BACKGROUND_SWEEP_INTERVAL_SECONDS:
@@ -806,9 +837,12 @@ def cmd_worktree(cfg, args):
             # Those this sweep classified itself are in `entries`; the rest it left alone.
             desktop_count = 0 if ns.merged and sweeps_app else count_desktop_worktrees(cfg.main_checkout)
             apply_res = apply_worktree_sweep(cfg, entries, wt_cfg, desktop_count) if ns.apply else None
+            if ns.apply and ns.merged:
+                _record_stuck(cfg, entries)
     except TimeoutError:
         print("qstack: another worktree sweep is already running; nothing done here", file=sys.stderr)
-        return 1
+        # Sessions that start together each launch the background sweep; the one running does the work.
+        return 0 if ns.merged else 1
     except RuntimeError as err:
         print(f"qstack: {err}", file=sys.stderr)
         return 1

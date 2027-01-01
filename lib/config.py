@@ -487,6 +487,9 @@ def render_tests(data):
     if tests["targeted"]:
         lines.append("- Run only the tests this change touches; CI runs the rest:")
         for entry in tests["targeted"]:
+            if isinstance(entry, str):
+                lines.append(f"  - `{entry}`")
+                continue
             where = f" (run from `{entry['cwd']}/`)" if entry.get("cwd") else ""
             note = f" {entry['note']}" if entry.get("note") else ""
             lines.append(f"  - {entry.get('name', entry.get('paths', 'tests'))}: `{entry['command']}`{where}.{note}")

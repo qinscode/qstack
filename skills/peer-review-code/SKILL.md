@@ -29,7 +29,7 @@ Decide which checkout's diff to review (the user may pass a path, an issue numbe
 - **Explicit worktree path given** → use that path as `<DIR>`. Verify it is a worktree: `git -C <DIR> rev-parse --show-toplevel`.
 - **Issue number given** → map it to a worktree. Issue branches follow `cfg.task.branchPattern` (default `<n>-<slug>`); list them:
   ```bash
-  git worktree list --porcelain | awk '/^worktree /{p=$2} /^branch /{print p"\t"$2}'
+  git worktree list    # path, commit, [branch]
   ```
   Use the worktree whose branch starts with `<n>-`. If none matches, ask the user — do not guess.
 - **PR number given** → fetch and check it out into a dedicated worktree, then review against base:

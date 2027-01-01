@@ -68,6 +68,10 @@ After it runs:
 
 - If the worktree is not this session's own folder, use absolute paths under the printed `Worktree:`
   (or `git -C`), and never edit the main checkout.
+- In Claude Code, a worktree under `.claude/worktrees/` that this session did not start in can refuse
+  every edit as "another session's worktree". Before the first edit, call `EnterWorktree` with `path` set
+  to the worktree, when the session has that tool. Before `merge-watch`, call `ExitWorktree` and keep the
+  worktree, because the cleanup after the merge removes the folder.
 - A new worktree has no installed dependencies: run `cfg.worktree.installCommand` in it when needed.
   `Dependencies NOT updated` means the same: run it before the first commit.
 - Run `task status` next to read the issue and its acceptance criteria.

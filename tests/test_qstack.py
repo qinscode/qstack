@@ -98,6 +98,8 @@ class QstackTest(unittest.TestCase):
             text = read(skill_md)
             self.assertIn(f"name: {name}\n", text, f"frontmatter name mismatch in {skill_md}")
             self.assertNotIn("/setup-matt-pocock-skills", text, skill_md)
+            # Claude Code replaces these with the skill's arguments, so an awk field arrives as another word.
+            self.assertIsNone(re.search(r"\$\d", text), f"positional placeholder in {skill_md}")
             self.assertNotIn("mattpocock-skills:", text, skill_md)
             self.assertNotIn("qstack resolve", text, skill_md)
             self.assertNotIn("codex-review-code", text, skill_md)
@@ -279,6 +281,24 @@ class QstackTest(unittest.TestCase):
         self.assertIn("- Staging database is read-only.", text)
         self.assertIn(f"Read {path} before anything else.", text)
         self.assertNotIn("{{", text)
+
+    def test_worker_rules_accept_plain_command_strings(self):
+        self.write(".claude/qstack.json", {"tests": {"targeted": ["make test"], "never": ["make test-all"]}})
+        out = run(["worker-rules"], self.repo, self.home)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        text = read(out.stdout.strip())
+        self.assertIn("  - `make test`\n", text)
+        self.assertIn("Never run `make test-all`.", text)
+        self.assertEqual(run(["doctor"], self.repo, self.home).returncode, 0)
+
+    def test_doctor_fails_on_test_entries_without_a_command(self):
+        for key, entries in (("targeted", [{"name": "Unit"}]), ("targeted", [3]), ("gates", ["make lint"]),
+                             ("gates", [{"paths": "src/**"}]), ("never", [""]), ("targeted", "make test")):
+            with self.subTest(key=key, entries=entries):
+                self.write(".claude/qstack.json", {"tests": {key: entries}})
+                out = run(["doctor"], self.repo, self.home)
+                self.assertEqual(out.returncode, 1, out.stdout)
+                self.assertIn(f"FAIL  tests.{key}", out.stdout)
 
     def test_session_context_only_in_opted_in_project(self):
         self.assertEqual(run(["session-context"], self.repo, self.home).stdout, "")

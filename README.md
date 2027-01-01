@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.27.0` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
+> **Status:** `v0.27.1` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinscode/qstack`
 
 ## Table of contents
 
@@ -584,7 +584,7 @@ Every destructive or external action is guarded in tested code (`tests/test_merg
 1. **Never uses `git pull`** (worktrees share one `FETCH_HEAD`) and **never resets, rebases, or force-updates**.
 2. **Fetches first and uses full refs** (`refs/remotes/origin/<default>`), preventing local branches named `origin/<default>` from shadowing the remote ref.
 3. **Protects ignored local files** with `git merge --ff-only --no-overwrite-ignore` (and skips dirty tracked trees; leaves ahead or diverged branches untouched and reported).
-4. **Finishes missed worktree cleanups** when `autonomy.cleanupWorktreeOnMerge` is on: starts a detached `worktree sweep --merged --apply`, at most once an hour, so a hook timeout or a closed terminal cannot stop it halfway. Output goes to `<git dir>/qstack-worktree-sweep.log`. A worktree goes only when a merged PR has its exact `HEAD`, the merge is over 24 hours old, no process has its working directory inside, and it is clean, unlocked and free of unknown ignored files.
+4. **Finishes missed worktree cleanups** when `autonomy.cleanupWorktreeOnMerge` is on: starts a detached `worktree sweep --merged --apply`, at most once an hour, so a hook timeout or a closed terminal cannot stop it halfway. Output goes to `<git dir>/qstack-worktree-sweep.log`. A worktree goes only when a merged PR has its exact `HEAD`, the merge is over 24 hours old, no process has its working directory inside, and it is clean, unlocked and free of unknown ignored files. When five or more worktrees without unmerged work stay only because of unknown ignored files, the next session says so and names the most common ones.
 
 ### `task` & `git-worktree`
 1. **Strict CLI parsing & repo scoping:** `argparse(..., allow_abbrev=False)` prevents abbreviated flags (`--arch`) and boolean flags (`--milestone`) from mis-parsing; every repo-scoped `gh` call passes `--repo <repo.slug>`.

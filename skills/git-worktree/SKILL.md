@@ -61,7 +61,7 @@ WT="$BASE_DIR/$(date +%Y-%m-%d)-$(printf '%s' "$BRANCH" | tr / -)"
 mkdir -p "$BASE_DIR"
 
 # The branch may already exist, and may be checked out in another worktree.
-EXISTING_WT=$(git worktree list --porcelain | awk -v b="refs/heads/$BRANCH" '/^worktree /{p=substr($0,10)} $0=="branch "b{print p}')
+EXISTING_WT=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$BRANCH")
 if [ -n "$EXISTING_WT" ]; then
   WT="$EXISTING_WT"; echo "Reusing existing worktree: $WT"
 elif git show-ref --verify --quiet "refs/heads/$BRANCH"; then
@@ -112,7 +112,7 @@ DEFAULT=$(q get repo.defaultBranch) || exit 1; SCRIPT=$(q get worktree.localFile
 MAIN_REPO="$(git rev-parse --show-toplevel)"
 git fetch origin "$DEFAULT" --quiet
 LOCAL_FILES=$(git show "origin/$DEFAULT:$SCRIPT") || exit 1
-git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | while IFS= read -r wt; do
+git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt; do
   [ "$wt" = "$MAIN_REPO" ] || [ ! -d "$wt" ] && continue
   bash -c "$LOCAL_FILES" worktree-local-files "$wt"
 done
@@ -168,6 +168,11 @@ Dependencies: <installed with <command>, or "no install configured">
 All later file operations use <WT>/… absolute paths.
 ```
 
+In Claude Code, a worktree under `.claude/worktrees/` that this session did not start in can refuse
+every edit as "another session's worktree". Before the first edit, call `EnterWorktree` with `path` set
+to the worktree, when the session has that tool. Before `merge-watch`, call `ExitWorktree` and keep the
+worktree, because the cleanup after the merge removes the folder.
+
 ## Step 4: Teardown (on request, unless `cfg.autonomy.cleanupWorktreeOnMerge` is on)
 
 > **Automated option:** Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep` to scan and classify every worktree against all four rules below (`DESKTOP-APP`, `REMOVABLE`, `KEEP` including `~/.gemini/antigravity/worktrees/*`), wait for explicit user confirmation on the `REMOVABLE` list, then run `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" worktree sweep --apply` to perform steps 4a–4c safely without touching `.claude/worktrees/*` or using `--force` / `-D`. Setting `autonomy.cleanupWorktreeOnMerge: true` also cleans each newly merged managed worktree automatically inside `qstack merge-watch`, and `qstack pull-main` removes the ones it missed in the background 24 hours after their PR merged (`git worktree lock <path>` keeps one). With `worktree.sweepDesktopApp: true` that background sweep also takes the worktrees Claude Desktop made, under the same conditions; the sessions stay in the app.
@@ -192,7 +197,7 @@ worktrees whose branch was already merged.
 DEFAULT=$(python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" get repo.defaultBranch) || exit 1
 git fetch origin
 MAIN_REPO="$(git rev-parse --show-toplevel)"
-git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | while IFS= read -r wt; do
+git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r wt; do
   [ "$wt" = "$MAIN_REPO" ] && continue
   b=$(git -C "$wt" branch --show-current)
   ref="${b:-HEAD}"; label="${b:-(detached)}"
@@ -245,7 +250,7 @@ goes dirty, and `git worktree remove` refuses.
 wt="<worktree absolute path>"
 q() { python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" "$@"; }
 q get --lines worktree.linked | while IFS= read -r f; do
-  [ -L "$wt/$f" ] && rm -f "$wt/$f"                 # a symlink only: removes the link, never its target
+  [ -L "$wt/$f" ] && rm -f "${wt:?}/${f:?}"         # a symlink only: removes the link, never its target
   [ -e "$wt/$f" ] && echo "NOT A LINK, left alone: $f (compare it with the main checkout before deleting)"
 done
 git -C "$wt" clean -fdX                              # ignored files only; 4a confirmed they are all regenerable
@@ -277,7 +282,7 @@ worktree's `.git` file and deregister it while leaving what it could not delete.
   done < <(find "$wt" -type f)
   ```
 
-  Only when that prints nothing: `rm -rf "$wt" && git worktree prune`, then `[ -n "$b" ] && git branch -d "$b"`.
+  Only when that prints nothing: `rm -rf "${wt:?}" && git worktree prune`, then `[ -n "$b" ] && git branch -d "$b"`.
 
 `gh pr merge --delete-branch` run inside a worktree removes that worktree itself; there is nothing
 left to tear down then.
