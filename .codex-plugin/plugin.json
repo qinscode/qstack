@@ -1,11 +1,11 @@
 {
   "name": "qstack",
-  "version": "0.27.1",
+  "version": "0.27.2",
   "description": "Self-contained, configurable issue-to-merged-PR workflow plugin for coding agents: orchestrator (flow), spec/planning/TDD/review/PM skills, deterministic task/board/merge/pm CLIs, multi-model peer reviewers (Codex + Antigravity + Claude), and pace/autonomy rules driven by .claude/qstack.json.",
   "author": {
     "name": "qinscode"
   },
-  "repository": "https://github.com/qinscode/qstack",
+  "repository": "https://github.com/qinsdev/qstack",
   "license": "MIT",
   "keywords": [
     "workflow",

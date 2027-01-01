@@ -1,11 +1,11 @@
 {
   "name": "qstack-dashboard",
-  "version": "0.27.1",
+  "version": "0.27.2",
   "description": "Optional project-scoped management progress dashboard companion plugin for qstack (live local server, static HTML export, and JSON snapshot).",
   "author": {
     "name": "qinscode"
   },
-  "repository": "https://github.com/qinscode/qstack",
+  "repository": "https://github.com/qinsdev/qstack",
   "license": "MIT",
   "keywords": [
     "qstack",

@@ -4,11 +4,11 @@
 #
 # Usage:
 #   ./install.sh [qstack install flags...]
-#   curl -fsSL https://raw.githubusercontent.com/qinscode/qstack/main/install.sh | sh
-#   gh api repos/qinscode/qstack/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+#   curl -fsSL https://raw.githubusercontent.com/qinsdev/qstack/main/install.sh | sh
+#   gh api repos/qinsdev/qstack/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
 set -eu
 
-QSTACK_REPO="${QSTACK_REPO:-qinscode/qstack}"
+QSTACK_REPO="${QSTACK_REPO:-qinsdev/qstack}"
 QSTACK_REF="${QSTACK_REF:-main}"
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 QSTACK_INSTALL_DIR="${QSTACK_INSTALL_DIR:-$XDG_DATA_HOME/qstack}"

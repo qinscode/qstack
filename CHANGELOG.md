@@ -2,6 +2,9 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.27.2` (2027-01-02)** — The repository moved to [`qinsdev/qstack`](https://github.com/qinsdev/qstack), and new installs and update checks use that address:
+  - **Existing installs:** GitHub redirects the old address.
+  - **The npm package keeps its name:** `npx @qinscode/qstack`.
 - **`v0.27.1` (2027-01-02)** — Five problems from the workflow log of 26 to 31 December are fixed:
   - **`worker-rules` no longer crashes** when `tests.targeted` holds plain command strings. `doctor` now fails on an entry of `tests.targeted`, `tests.gates` or `tests.never` that has no command.
   - **Commands in `git-worktree` and `peer-review-code` arrive intact:** Claude Code replaced `$0` and `$2` in them with the skill's arguments, so worktree paths came out empty. The teardown command that Claude Code refused is written in the form it accepts.
