@@ -14,6 +14,7 @@ QSTACK = os.path.join(ROOT, "bin", "qstack")
 sys.path.insert(0, ROOT)
 
 from lib.detail_log import loggable_args  # noqa: E402
+from lib.events import looks_like_same_problem  # noqa: E402
 
 
 class DetailLogTest(unittest.TestCase):
@@ -130,6 +131,42 @@ class DetailLogTest(unittest.TestCase):
         self.assertEqual([e["event"] for e in self.events()], ["problem.logged"])
         self.assertEqual(self.events()[0]["data"]["minutes"], 5)
         self.assertIn("[merge-watch] waited twice -> ran it again", self.run_qstack("stats").stdout)
+
+    def log_problem(self, where, problem):
+        return self.run_qstack("log", "--where", where, "--problem", problem, "--fix", "open").stdout
+
+    def test_log_names_a_repeat_and_stats_group_it(self):
+        self.assertEqual(self.log_problem("qstack worker-rules", "crashes with AttributeError in render_tests"), "logged\n")
+        # The same place with another problem is not a repeat.
+        self.assertEqual(self.log_problem("qstack worker-rules", "prints the wrong path"), "logged\n")
+        out = self.log_problem("worker-rules in the api repo", "AttributeError from render_tests, no rules file")
+        self.assertIn("Similar entries in the last 30 days: 1.", out)
+        self.assertIn("[qstack worker-rules] crashes with AttributeError in render_tests -> open", out)
+        self.assertIn("one more note will not stop it", out)
+        groups = json.loads(self.run_qstack("stats", "--json").stdout)["repeatedProblems"]
+        self.assertEqual([len(group) for group in groups], [2])
+        self.assertIn("    - 2x, ", self.run_qstack("stats").stdout.split("Repeated problems")[1])
+
+    def test_a_repeat_in_another_repository_counts_and_an_old_one_does_not(self):
+        self.log_problem("merge-watch", "waited without end for missing checks")
+        event = self.events()[0]
+        with open(self.log_path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(dict(event, repo="acme/other")) + "\n")
+            fh.write(json.dumps(dict(event, ts="2020-01-01T00:00:00Z")) + "\n")
+            fh.write(json.dumps(dict(event, data=None)) + "\n")
+        out = self.log_problem("merge-watch", "waited again, no checks came")
+        self.assertIn("Similar entries in the last 30 days: 1.", out)
+        self.assertIn("acme/other", out)
+
+    def test_same_problem_worded_differently(self):
+        def note(where, problem):
+            return {"where": where, "problem": problem}
+
+        hook = note("worktree pre-commit hook", "The first commit failed: secretlint did not know --no-gitignore")
+        self.assertTrue(looks_like_same_problem(
+            hook, note("git-commit step 1", "The pre-commit hook failed: secretlint rejected --no-gitignore.")))
+        self.assertFalse(looks_like_same_problem(hook, note("merge-watch", "waited for checks that never came")))
+        self.assertFalse(looks_like_same_problem(note("", ""), note("", "")))
 
     def test_log_refusals(self):
         self.assertEqual(self.run_qstack("log", "--where", "x", "--problem", "y").returncode, 2)

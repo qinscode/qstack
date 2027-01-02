@@ -1,6 +1,6 @@
 # AGENTS.md (`qstack`)
 
-`qstack` is a self-contained, zero-dependency issue-to-merged-PR workflow plugin for coding agents (Claude Code, Codex, and Antigravity). It bundles 28 native engineering skills, always-on rules, a `SessionStart` hook, and a deterministic Python CLI (`bin/qstack`) backed by `lib/`, plus an optional companion plugin (`qstack-dashboard@qstack` under `plugins/qstack-dashboard/`).
+`qstack` is a self-contained, zero-dependency issue-to-merged-PR workflow plugin for coding agents (Claude Code, Codex, and Antigravity). It bundles 30 native engineering skills, always-on rules, a `SessionStart` hook, and a deterministic Python CLI (`bin/qstack`) backed by `lib/`, plus an optional companion plugin (`qstack-dashboard@qstack` under `plugins/qstack-dashboard/`).
 
 ## Repository Layout
 
@@ -14,7 +14,7 @@
 - `CHANGELOG.md` — One entry per released version, newest first (see Releases).
 - `upstream-skills.json` — Pinned upstream skill baseline for `qstack upstream`.
 - `rules/` — Plugin-shipped rules (`session.md`, `codex.md`, `antigravity.md`, `pace.md`, `autonomy.md`, `worker.md`). Note: these are shipped to repos using `qstack`, not project rules for developing `qstack` itself.
-- `skills/` — 28 bundled core skills, each with `SKILL.md`, `agents/openai.yaml`, and any companion docs.
+- `skills/` — 30 bundled core skills, each with `SKILL.md`, `agents/openai.yaml`, and any companion docs.
 - `docs/sdd-guide.md` — Manual 7-stage SDD workflow guide (`qstack:sdd`, `write-spec`, `write-plan`, `execute-plan`) and Manual → Guided → Autonomous progression.
 - `hooks/hooks.json` — Claude Code `SessionStart` hook (`python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" session-context`).
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` — Plugin and marketplace manifests for Claude Code and Codex.
@@ -48,7 +48,7 @@ How a change reaches `main`. `claude plugin update` and `qstack upgrade` install
 `README.md` → Design Philosophy states the bar: *don't orchestrate what agents can reason about, don't introduce complexity without evidence, tighten guardrails in response to real failure modes*. These rules are how a PR is held to it.
 
 1. **A change names the failure it fixes.** The PR body links the incident, issue, eval case (`evals/suites/<suite>.json` case id) or `qstack stats` number that shows the problem. "It would be useful" is not a failure.
-2. **Proven core** (changes here are hardening, driven by rule 1): `config`, `merge` (`merge-watch`, `hold-check`), `board`, `task`, `worktree`, `pull_main`, `reviewers`, `evidence` / `verify`, `events` / `stats`, `tree`, `doctor`, the `session-context` adapters, and the skills `flow`, `task`, `git-commit`, `git-worktree`, `peer-review-code`, `peer-review-prd`. These are the parts with recorded use in an adopting repository (`qstack stats --repo qinscode/dust-iq`, 2026-11-24 → 2026-11-28: 121 `merge_watch.result`, 80 `board.sync`, 75 `evidence.recorded`, 9 `task.start`).
+2. **Proven core** (changes here are hardening, driven by rule 1): `config`, `merge` (`merge-watch`, `hold-check`), `board`, `task`, `worktree`, `pull_main`, `reviewers`, `evidence` / `verify`, `events` / `stats`, `detail_log` (`pace.detailLog`, `qstack log`; promoted 2027-01-02: 38 `problem.logged` events from `dust-iq` and 16 from `dust-iq-pro`, each on four or more separate days), `tree`, `doctor`, the `session-context` adapters, and the skills `flow`, `task`, `git-commit`, `git-worktree`, `peer-review-code`, `peer-review-prd`. These are the parts with recorded use in an adopting repository (`qstack stats --repo qinscode/dust-iq`, 2026-11-24 → 2026-11-28: 121 `merge_watch.result`, 80 `board.sync`, 75 `evidence.recorded`, 9 `task.start`).
 3. **A new subsystem ships as Experimental.** A subsystem is a new `lib/` module, a new top-level `qstack <command>`, a new skill, or a new config section. Experimental means all of:
    - explicit invocation only (`disable-model-invocation: true` and `allow_implicit_invocation: false` for a skill; no call from `flow`, `session-context` or another core command);
    - default off or read-only in `defaults.json`;
@@ -63,7 +63,8 @@ How a change reaches `main`. `claude plugin update` and `qstack upgrade` install
    | `sdd` (`skills/sdd`, `docs/sdd-guide.md`) | `v0.12.0` (2026-11-28) | not measured (a skill emits no event) | 2026-12-28 |
    | `install` TUI, `install.sh`, `npx` entrypoint (`lib/installer.py`, `lib/tui.py`, `bin/qstack-npx.mjs`) | `v0.10.3` (2026-11-28) | not measured | 2026-12-28 |
    | `evals/` deliverable suites and runtime probes | `v0.10.2` (2026-11-28) | dev-time only; judged by whether a `LESSONS.md` finding came from them | 2026-12-28 |
-   | `pace.detailLog`, `qstack log` (`lib/detail_log.py`, `rules/detail-log.md`) | `v0.20.0` (2026-12-22) | for `qinscode/dust-iq`; `session-context` adds its rule only while the switch is on. Counted by `command.run` and `problem.logged` events | 2027-01-21 |
+   | `create-verification-skill` (`skills/create-verification-skill`) | `v0.31.0` (2027-01-02) | for `qinscode/dust-iq-pro`, then the phone apps of `Logidata-dev/dust-iq`. Counted by its lines in `pace.trialLog` (`qstack stats` → Trials). `flow` step E uses the `verify-*` skills it makes, and never starts it | 2027-02-01 |
+   | `sharpen` (`skills/sharpen`) | `v0.32.0` (2027-01-02) | for `Logidata-dev/dust-iq`. Counted by its lines in `pace.trialLog`. `flow` step B calls it although it is Experimental: the developer asked for that on 2027-01-02 | 2027-02-01 |
 
 5. **`evals/` and `plugins/qstack-dashboard/` never gate the core.** The core CLI (`bin/qstack`, `lib/`) must not import from either — the one hand-off is `lib/dashboard_proxy.py`, which loads the dashboard lazily and only for `qstack dashboard` — and a core PR is not blocked on extending them.
 
@@ -113,7 +114,7 @@ A release is a `v<version>` tag on a green `main` commit. The `Tag release` job 
   - `agents/openai.yaml` for Codex packaging.
 - Do not introduce references to legacy `mattpocock-skills`, `qstack resolve`, `codex-review-code`, `codex-review-prd`, `to-spec`, `to-tickets`, or `implement-spec`.
 - Keep invocation locks intact:
-  - Must have `disable-model-invocation: true` in `SKILL.md` AND `allow_implicit_invocation: false` in `agents/openai.yaml`: `autopilot`, `project-manager`, `write-spec`, `write-plan`, `execute-plan`, `triage`, `wayfinder`, `handoff`, `reframe`.
+  - Must have `disable-model-invocation: true` in `SKILL.md` AND `allow_implicit_invocation: false` in `agents/openai.yaml`: `autopilot`, `project-manager`, `write-spec`, `write-plan`, `execute-plan`, `triage`, `wayfinder`, `handoff`, `reframe`, `create-verification-skill`, `sharpen`.
   - Must also have `allow_implicit_invocation: false` in `agents/openai.yaml`: `sdd`, `flow`, `arena`, `swarm`.
 - `${CLAUDE_PLUGIN_ROOT}` is expanded by Claude Code in skill bodies and hook commands, **not** in prompts sent to subagents or external reviewer CLIs—always pass resolved absolute paths.
 - Keep versions synchronized as listed in Releases → rule 3 (enforced by `test_plugin_version_is_synchronized`).

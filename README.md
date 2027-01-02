@@ -4,11 +4,11 @@
 
 `qstack` separates **how software gets shipped** from **what is true about your repository** and **how much autonomy you personally grant an agent**:
 
-- **The plugin (`qstack`)** holds the workflow, 28 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands. An optional companion plugin (`qstack-dashboard@qstack`) adds the local project progress dashboard when desired.
+- **The plugin (`qstack`)** holds the workflow, 30 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands. An optional companion plugin (`qstack-dashboard@qstack`) adds the local project progress dashboard when desired.
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.28.1` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
+> **Status:** `v0.32.0` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
 
 ## Table of contents
 
@@ -19,7 +19,7 @@
 - [Install & Upgrade](#install--upgrade)
 - [Quick start: Set up a project](#quick-start-set-up-a-project)
 - [Daily usage cookbook](#daily-usage-cookbook)
-- [Skill catalog (28 built-in + 1 optional)](#skill-catalog-28-built-in--1-optional)
+- [Skill catalog (30 built-in + 1 optional)](#skill-catalog-30-built-in--1-optional)
 - [Configuration](#configuration)
 - [The `qstack` CLI](#the-qstack-cli)
 - [Safety guarantees](#safety-guarantees)
@@ -39,7 +39,7 @@ Most agent workflows break down in four predictable ways:
 1. **Repo hardcoding.** Skills hardcode branch names, `pnpm` vs `dotnet`, project board numbers, or doc paths, so they cannot move between repositories. → `qstack` reads every project fact from `.claude/qstack.json`, and skips any `null` capability cleanly instead of guessing.
 2. **Prose-driven destructive commands.** Asking an LLM to re-type 40 lines of bash + GraphQL for CI merge gates, Sprint field updates, worktree creation, or folder archiving eventually drops an ID, swallows a flag, or merges on a cancelled check. → `qstack` moves every mechanical step into tested stdlib Python commands (`merge-watch`, `board-sync`, `pull-main`, `task`, `hold-check`, `worktree-leftovers`).
 3. **Orchestration overhead.** Uncapped reviewer subagents, cold Workflow fan-outs, and repeated full-suite test runs easily burn hours without shipping a browser-testable PR. → `qstack` enforces incident-backed pace rules (`rules/pace.md`), stage budgets, and explicit opt-in fan-outs (`arena`, `swarm`).
-4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → Since `v0.4.0`, `qstack` bundles all 28 core engineering skills natively with zero external plugin dependencies (while keeping the visual dashboard as an optional companion plugin, `qstack-dashboard@qstack`).
+4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → Since `v0.4.0`, `qstack` bundles all 30 core engineering skills natively with zero external plugin dependencies (while keeping the visual dashboard as an optional companion plugin, `qstack-dashboard@qstack`).
 
 ---
 
@@ -256,7 +256,7 @@ claude --plugin-dir ~/Projects/qstack
 
 ### Install on Codex (CLI & Desktop)
 
-`qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 28 core skills (plus the optional `qstack-dashboard@qstack` companion plugin):
+`qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 30 core skills (plus the optional `qstack-dashboard@qstack` companion plugin):
 
 ```bash
 codex plugin marketplace add qinsdev/qstack --ref main
@@ -321,9 +321,11 @@ Or call the individual atomic skills directly in order: `grilling` → `/qstack:
 
 ### 2. Run the automated issue-to-merged-PR flow (`qstack:flow`)
 
-Once you want one command to drive the whole pipeline (with your personal `balanced` or `autonomous` switches), ask explicitly by name (ordinary coding requests never trigger `flow`):
+Once you want one command to drive the whole pipeline (with your personal `balanced` or `autonomous` switches), start an issue or ask by name (ordinary coding requests never trigger `flow`):
 
 ```text
+start #42                                  # the task skill: worktree, board, then the flow from sizing on
+continue #42                               # goes on at the step the last note recorded
 flow #42
 flow: add CSV export to the weekly report page
 ```
@@ -332,7 +334,7 @@ flow: add CSV export to the weekly report page
 
 ```text
 task list                                  # my open issues grouped by board Status
-task start #42                             # create/reuse worktree, set up local files, assign @me, set board In Progress
+task start #42                             # create/reuse worktree, set up local files, assign @me, set board In Progress, then go on as a flow
 task status                                # title, board Status, size, mode, flow step, ACs, spec status, latest progress note
 task note "Done: API. Next: UI tests."     # update the issue's single status comment in place
 task note --step E "Done: spec."           # also record the flow step (first time: with --tier small|medium|large)
@@ -361,14 +363,14 @@ qstack dashboard build                     # export self-contained static HTML s
 
 ---
 
-## Skill catalog (28 built-in + 1 optional)
+## Skill catalog (30 built-in + 1 optional)
 
 ### Orchestration & delivery
 
 | Skill | Invocation | What it does |
 |---|---|---|
 | `qstack:sdd` | Explicit (`sdd: ...` / `sdd #n` / `sdd next`) | Manual, human-gated 7-stage SDD workflow (Brainstorm → Write Spec → Worktree → Write Plan → Execute Plan via TDD → Review & Verify → Ship), pausing after every stage and supporting both GitHub Issues and local `.scratch/` Markdown files ([`docs/sdd-guide.md`](docs/sdd-guide.md)). |
-| `qstack:flow` | Explicit (`flow #n` / `flow: ...`) | Drives one change end-to-end across tiers (size → start → spec → gates → implement → reviews → retro → ship → close-out). |
+| `qstack:flow` | `start #n` / `continue #n` (through `qstack:task`), or by name (`flow #n` / `flow: ...`) | Drives one change end-to-end across tiers (size → start → spec → gates → implement → reviews → retro → ship → close-out). |
 | `qstack:autopilot` | Manual (`/qstack:autopilot`, `autopilot #n`, `autopilot pause/resume`) | Guarded `poteto-mode`-inspired autonomous front door & router (`autonomous-run`, `pause-safely`, `session-pickup`) backed by `qstack autopilot`, `qstack trail`, hard circuit breakers, cross-model trail auditing, and `merge-watch --unattended` (`disable-model-invocation: true`). |
 | `qstack:project-manager` | Manual (`/qstack:project-manager`, `pm brief`, `pm status`, `pm next`, `pm reconcile`, `pm cycle`) | Stateless portfolio coordinator backed by deterministic `qstack pm` CLI (`brief`, `status`, `graph`, `trace`, `next`, `reconcile`, `claim`, `heartbeat`, `release`, `claims`, `run`, `cycle`). Runs single-fetch health, DAG, per-AC commit-bound traceability, and mandatory plan-digest drift audits, enforces trusted `pm.maxMode` / `autonomy.pmMode` tiered autonomy at every mutating CLI entrypoint, tracks cumulative cycle budgets (`run`), manages claim leases with GitHub lifecycle sync & local CAS, and routes work to native `qstack:*` skills (`disable-model-invocation: true`). |
 | `qstack:git-commit` | Explicit (`/qstack:git-commit`) or `flow` step I | Formats, splits logical commits with legal scopes, pushes, links/creates issue, opens PR, runs `board-sync`, `merge-watch`, `pull-main`, and `task done`. |
@@ -380,6 +382,7 @@ qstack dashboard build                     # export self-contained static HTML s
 | Skill | Invocation | What it does |
 |---|---|---|
 | `qstack:reframe` | Manual (`/qstack:reframe`) | Teaches the expert vocabulary and neighboring-field analogies for what you are building, verifies citations, and rewrites your description before spec or domain modeling (`disable-model-invocation: true`). |
+| `qstack:sharpen` | Manual (`/qstack:sharpen`) or `flow` step B | Experimental. Makes a task deeper, not bigger: what a professional would do, the raw material, the method and the outside proof, then the task rewritten (`disable-model-invocation: true`). |
 | `qstack:grilling` | Model-invocable & slash | Design-tree frontier grilling in rounds; supports interactive mode or autonomous spec-gate mode per `autonomy.selfAnswerSpecGates`. |
 | `qstack:domain-modeling` | Model-invocable & slash | Sharpens domain terms, maintains `GLOSSARY.md` inline (no implementation detail), and records ADRs only when the 3-part bar holds. |
 | `qstack:write-spec` | Manual (`/qstack:write-spec`) or via explicit `sdd` / `flow` | Synthesises conversation context into a structured spec (with seams, `AC-nn`, and Out of Scope) on a GitHub Issue or local `.scratch/<slug>/spec.md` (`disable-model-invocation: true`). |
@@ -391,7 +394,8 @@ qstack dashboard build                     # export self-contained static HTML s
 
 | Skill | Invocation | What it does |
 |---|---|---|
-| `qstack:tdd` | Model-invocable & slash | Vertical red–green TDD at pre-agreed seams (`tests.md`, `mocking.md`), naming proven ACs per `spec.acceptanceIdFormats`. |
+| `qstack:tdd` | Model-invocable & slash | Vertical red–green TDD at pre-agreed seams (`tests.md`, `mocking.md`), bug fixes that start with a failing test, naming proven ACs per `spec.acceptanceIdFormats`. |
+| `qstack:create-verification-skill` | Manual (`/qstack:create-verification-skill`) | Experimental. Writes a project's own `verify-<app>` skill (launch, doctor, drive, evidence, cleanup, feature map) and proves it by running it once. Made once per app, outside the workflow; `flow` step E uses the result (`disable-model-invocation: true`). |
 | `qstack:codebase-design` | Model-invocable & slash | Shared deep-module vocabulary (`module`, `interface`, `depth`, `seam`, `adapter`, `leverage`, `locality`), plus `DEEPENING.md` and `DESIGN-IT-TWICE.md`. |
 | `qstack:execute-plan` | Manual (`/qstack:execute-plan`) or via explicit `sdd` / `flow` | Executes a spec plan either step-by-step via `qstack:tdd` (one unblocked slice per human checkpoint) or across parallel worktree subagents onto one integration branch (`disable-model-invocation: true`). |
 | `qstack:code-review` | Model-invocable & slash | Parallel two-axis review: **Standards** (`CODING_STANDARDS.md` + Fowler smell baseline) and **Spec** (issue/requirement alignment). |
@@ -503,7 +507,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `pace.specGateRounds` | `2` | Maximum grilling rounds per spec gate. |
 | `pace.announceOverMinutes` | `20` | Announce expected finish time when launching runs longer than this. |
 | `pace.arena.*`, `pace.swarm.*`, `pace.autopilot.*`, `pace.trialLog`, `pace.eventLog` | 3 / 30m, 6 / 20m, 8 iters / 2 stagnant / 120m / trail audit on / 15m heartbeat, `~/.claude/qstack/trial-log.tsv`, `~/.claude/qstack/events.jsonl` | Fan-out caps, autopilot circuit breakers & heartbeat interval (`heartbeatMinutes`), trial log, and append-only telemetry event log path (`QSTACK_EVENT_LOG` overrides). |
-| `pace.detailLog` | `false` | Experimental. Add to `pace.eventLog`: every `qstack` command with its exit code, duration, session id and version, the last 1,500 characters of output when it fails (not for `verify` and `config`), and each `gh` retry. The session rules also ask the agent to record workflow problems with `qstack log`. Flag values are left out, but a failed command's output can repeat them; the file stays on this machine. |
+| `pace.detailLog` | `false` | Add to `pace.eventLog`: every `qstack` command with its exit code, duration, session id and version, the last 1,500 characters of output when it fails (not for `verify` and `config`), and each `gh` retry. The session rules also ask the agent to record workflow problems with `qstack log`. Flag values are left out, but a failed command's output can repeat them; the file stays on this machine. |
 
 Every boolean autonomy switch defaults to `false` (and `autonomy.pmMode` defaults to `"assisted"`, so the agent does the work, shows what it would do, and waits). See [`rules/autonomy.md`](rules/autonomy.md) for exact behaviour and holds.
 
@@ -548,7 +552,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack verify --kind <k> [--cwd DIR] [--issue N] [--ac AC-01] [--junit PATH] [--allow-dirty] [--json] -- <cmd...>` | Run verification command on a clean tree and record real exit code, duration, SHA-bound evidence, and observed per-test execution proof (`--junit` or verbose runner output). | command exit (or `2` dirty/usage, `1` dirtied tree) |
 | `qstack evidence <record\|list\|check> [...]` | Record, list, or verify clean SHA-bound verification evidence (`review`, `test`, `build`, `verify`) with optional `git patch-id --stable` carry-over for clean `review` across clean rebases. | `0` ok, `1` missing/failed/dirty, `2` usage |
 | `qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]` | Summarize workflow events (`events.jsonl`), `verify` timings, `merge-watch` rework/first-pass rate, lead time, and `trial-log.tsv`. | `0` ok, `2` usage |
-| `qstack log --where <w> --problem <p> --fix <f> [--cause <c>] [--minutes N]` | Experimental. Write down a problem with the workflow itself and what solved it; `qstack stats` lists them. | `0` logged, `1` event log off or not writable, `2` usage |
+| `qstack log --where <w> --problem <p> --fix <f> [--cause <c>] [--minutes N]` | Write down a problem with the workflow itself and what solved it. When similar entries exist from the last 30 days, in any repository, it shows them and asks for a fix that stops the repeat; `qstack stats` lists and groups them. | `0` logged, `1` event log off or not writable, `2` usage |
 | `qstack dashboard [serve\|build\|data] [...]` | Lazy CLI proxy to the optional `qstack-dashboard@qstack` companion plugin (`serve`: loopback-only live UI; `build`: static single-file HTML snapshot; `data`: JSON snapshot). Exits `1` with install instructions when not installed. | `0` ok, `1` not installed / error, `2` usage |
 | `qstack pm <brief\|status\|graph\|trace\|next\|reconcile\|claim\|heartbeat\|release\|claims\|run\|cycle> [...]` | Deterministic project intelligence, coordination leases, and tiered autonomy CLI: single-fetch portfolio brief (`brief`), health/risks (`status`), DAG cycles & critical path (`graph [--check]`), per-AC commit-bound `REQ → AC → Test → PR → Evidence` traceability (`trace`), strictly gated convergence-first ranking (`next`), mandatory plan-digest 3-tier drift reconciliation (`reconcile --apply --plan-digest <sha>`), two-layer TTL task claims with GitHub lifecycle sync & local CAS (`claim`/`heartbeat`/`release`/`claims`), cumulative budget sessions (`run start\|status\|stop`), and atomic batch-claim dispatch cycles (`cycle`). | `0` ok, `1` cycle/lease conflict/failed, `2` usage |
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
@@ -645,7 +649,7 @@ qstack/
 │   ├── detail-log.md           # Added to the session rules while pace.detailLog is on
 │   └── worker.md               # Subagent worker-rules template
 ├── docs/sdd-guide.md           # Manual 7-stage SDD workflow & Manual → Guided → Autonomous guide
-├── skills/                     # 28 core native skills (each with SKILL.md + agents/openai.yaml + companions)
+├── skills/                     # 30 core native skills (each with SKILL.md + agents/openai.yaml + companions)
 ├── plugins/
 │   └── qstack-dashboard/       # Optional companion plugin (qstack-dashboard@qstack: bin/, dashboard_lib/, skills/dashboard/)
 ├── evals/                      # Zero-dependency stdlib A/B evaluation harness & suites
@@ -714,7 +718,7 @@ See [LICENSE](LICENSE) (MIT):
   `skills/diagnosing-bugs`, `skills/research`, `skills/codebase-design`, and `skills/handoff` are
   adapted from [`mattpocock/skills`](https://github.com/mattpocock/skills) (`v1.3.2` / `main@bbadaa6`, MIT) and wired
   directly into `.claude/qstack.json`.
-- `skills/arena`, `skills/swarm`, `skills/reframe`, `skills/autopilot` (inspired by `poteto-mode` and
+- `skills/arena`, `skills/swarm`, `skills/reframe`, `skills/create-verification-skill`, `skills/sharpen`, `skills/autopilot` (inspired by `poteto-mode` and
   `show-me-your-work`), and the bar and report sections of `rules/worker.md` are adapted
-  from `pstack` (cursor/plugins, MIT).
+  from `pstack` (cursor/plugins, MIT); so is "A repeat gets a check" in `skills/flow` step H (`correct`).
 - `skills/pr`'s Summary visuals menu is adapted from Dex Horthy's `show-me` (Humanlayer).

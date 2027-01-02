@@ -1,6 +1,6 @@
 ---
 name: task
-description: Task management on GitHub Issues plus the project board, as a thin wrapper over `gh`. Subcommands - `task list` (my open issues by board Status, with sub-issue progress), `task start #n` (worktree and issue branch, board In Progress, work folder), `task note "<text>"` (update the issue's one status comment; `--milestone` appends a new comment), `task status` (title, board Status, size, flow step, acceptance criteria, latest progress), `task done` (once the PR is open, promote and archive the work folder and post the final note). Use when the user says "task list", "start #3511", "pick up / continue #n", "what am I working on", "post a progress note", "where was I on this issue", or before ending a session that worked on an issue. NOT for creating or splitting issues, and NOT for committing, opening the PR or merging (that is the ship skill). Every project fact comes from `.claude/qstack.json`.
+description: Task management on GitHub Issues plus the project board, as a thin wrapper over `gh`. Subcommands - `task list` (my open issues by board Status, with sub-issue progress), `task start #n` (worktree and issue branch, board In Progress, work folder, then the work itself as a `flow` run), `task note "<text>"` (update the issue's one status comment; `--milestone` appends a new comment), `task status` (title, board Status, size, flow step, acceptance criteria, latest progress), `task done` (once the PR is open, promote and archive the work folder and post the final note). Use when the user says "task list", "start #3511", "pick up / continue #n", "what am I working on", "post a progress note", "where was I on this issue", or before ending a session that worked on an issue. NOT for creating or splitting issues, and NOT for committing, opening the PR or merging (that is the ship skill). Every project fact comes from `.claude/qstack.json`.
 allowed-tools: Bash(git *), Bash(gh *), Bash(python3 *)
 ---
 
@@ -24,7 +24,8 @@ no pointer file. All mechanical git, GitHub, and board operations run through th
   removal. A tracked file never links into it.
 - **Hard rule:** before ending a session that worked on an issue, run `task note` with Done, Next,
   and Blockers. Nothing injects state into the next session; it reads this note. When resuming an
-  issue branch or asked to "continue #n", run `task status` before anything else.
+  issue branch or asked to "continue #n", run `task status` before anything else, then go on with
+  `flow` at the step it shows.
 
 ## Subcommands
 
@@ -75,6 +76,9 @@ After it runs:
 - A new worktree has no installed dependencies: run `cfg.worktree.installCommand` in it when needed.
   `Dependencies NOT updated` means the same: run it before the first commit.
 - Run `task status` next to read the issue and its acceptance criteria.
+- **Then do the work as a `flow` run:** read `${CLAUDE_PLUGIN_ROOT}/skills/flow/SKILL.md` and go on from its
+  section 1 (size the change); step A is done. A small change skips most steps there. Do not, when a
+  `flow`, `sdd` or `autopilot` run called `task start`, or when the developer asked only for the worktree.
 
 ### `task status`
 
@@ -89,7 +93,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" task status          # optional: -
 
 Open the answer with the size, mode and step lines as printed, then say what is being done, the next
 step and what waits for the developer, from the note. When size and step are `not recorded`, say so;
-do not guess them. For a large-tier issue, read the
+do not guess them: when you go on with the work, size the change as `flow` section 1 says and take the
+first step not yet done. For a large-tier issue, read the
 requirement document's acceptance criteria in full before editing code.
 
 ### `task note "<text>"`
@@ -131,7 +136,8 @@ closes it.
    `cfg.autonomy.commitWhenVerified` on and a `flow` run in progress, decide by `flow` step H):
    - a finding (how something works, an investigation's result, calibration data) →
      `cfg.docs.knowledgeDir`, in that directory's own format, plus its index row;
-   - a trap the next implementer would hit → `cfg.docs.rulesDir` (short, path-scoped).
+   - a trap the next implementer would hit → `cfg.docs.rulesDir` (short, path-scoped). When a rule
+     already covered it, it is a repeat: follow "A repeat gets a check" in `flow` step H instead.
 
    Write the promoted text (rewritten, never a copy of raw data), **commit it on this branch and
    push**, so it lands in the same PR. Skip this when the folder is empty or nothing is picked.

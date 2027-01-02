@@ -1,6 +1,6 @@
 ---
 name: flow
-description: Orchestrator that drives one change from issue to merged PR through the project's own workflow (size → task start → spec → review gates → implement → peer review → retro → PR → merge), reading every project fact from `.claude/qstack.json`. Start ONLY when the developer explicitly asks to run it, as in "run the flow on #3600", "flow #3600" or "flow: <description of a change>". Do NOT use for questions about the workflow, for ordinary coding requests that do not name the flow, or to resume an issue (that is the task skill's `status`).
+description: Orchestrator that drives one change from issue to merged PR through the project's own workflow (size → task start → spec → review gates → implement → peer review → retro → PR → merge), reading every project fact from `.claude/qstack.json`. Start when the developer asks to run it ("run the flow on #3600", "flow #3600", "flow: <description of a change>"), when they start an issue with the task skill ("start #3600"), or when they continue one ("continue #3600", after the task skill's `status`). Do NOT use for questions about the workflow, or for ordinary coding requests that name neither the flow nor an issue.
 ---
 
 # flow
@@ -32,11 +32,16 @@ goes), `cfg.spec.tierRules`, the task skill named by `cfg.task.skill`, and from 
 `${CLAUDE_PLUGIN_ROOT}/rules/pace.md` and `${CLAUDE_PLUGIN_ROOT}/rules/autonomy.md`. Where the
 project's documents and this file disagree on what a step requires, the project's documents win.
 
-## Start only on an explicit request
+## When to start
 
-Start when the developer's message asks for the flow by name: `run the flow on #n`, `flow #n`, or
-`flow: <description>`. Anything else (a question about the flow, "fix this bug", "continue #n") is
-not a start; answer it normally.
+- **By name:** `run the flow on #n`, `flow #n` or `flow: <description>`.
+- **By starting an issue:** `start #n`, or a brief that runs the task skill's `start`. Step A is then done:
+  begin at section 1, size the change, and go on with the first step after A that its tier runs.
+- **By continuing one:** `continue #n`. Go on at the step `task status` shows. When it shows none, size the
+  change and take the first step not yet done.
+
+Anything else (a question about the flow, "fix this bug", a request for only a worktree) is not a start;
+answer it normally. An `sdd` or `autopilot` run that starts an issue keeps its own steps.
 
 The request authorises the outward writes listed for its tier in [Outward writes](#outward-writes),
 as far as `cfg.autonomy` allows, and nothing beyond them. A write the list does not name is asked first.
@@ -50,7 +55,7 @@ as far as `cfg.autonomy` allows, and nothing beyond them. A write the list does 
   `cfg.docs.workflow` explicitly names a different team review skill, follow `cfg.docs.workflow`.
 - **Manual-only outward-writing skills** (`write-spec`, `write-plan`, `execute-plan`) carry
   `disable-model-invocation: true` (and `allow_implicit_invocation: false` for Codex) so an agent
-  can never trigger them spontaneously on an ordinary request. When an explicit `flow` run reaches
+  can never trigger them spontaneously on an ordinary request. When a `flow` run reaches
   one of those steps, read its bundled sibling file `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`
   directly and follow it verbatim.
 
@@ -105,10 +110,10 @@ requires; this table decides when qstack runs each step.
 | Flow step | Small | Medium | Large |
 |-----------|:-:|:-:|:-:|
 | A. Start (task skill `start`) | — (only when an issue is named) | ✓ | ✓ |
-| B. Spec | — (PR description) | issue body (`qstack:write-spec`) | requirement + design document |
+| B. Spec (`qstack:sharpen` first) | — (PR description) | issue body (`qstack:write-spec`) | requirement + design document |
 | C. Spec review gates (`qstack:grilling` + `qstack:domain-modeling`, then `qstack:peer-review-prd`) | — | — | ✓ |
 | D. Split (`qstack:write-plan`) | — | only when warranted | only when warranted |
-| E. Implement (`qstack:tdd` → targeted tests → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:execute-plan`) |
+| E. Implement (`qstack:tdd` → targeted tests → proof in the running app → `qstack:code-review`) | inline; a bug fix starts with `qstack:tdd` | ✓ | ✓ (or `qstack:execute-plan`) |
 | F. `qstack:peer-review-code` | — | ✓ | ✓ |
 | G. Reconcile the requirement document | — | — | ✓ |
 | H. Compound (session retro) | ✓ | ✓ | ✓ |
@@ -134,6 +139,10 @@ The task skill's `note` runs at every stop (see [Notes](#notes)).
   at PR time when the project wants one.
 
 ### B. Spec
+
+**Sharpen the task first (medium, large).** Before you write or complete the spec, read
+`${CLAUDE_PLUGIN_ROOT}/skills/sharpen/SKILL.md` and follow its "In a `flow` run": the same outcome, with the
+source, the method and the proof a professional would use. It takes minutes, not a round of its own.
 
 The spec files for this change are what the gates review and what `qstack:code-review` checks:
 
@@ -178,22 +187,36 @@ one flow run per sub-issue, in blocker order.
 
 - **Medium and large:** execute directly in this session, preserving every step of the project's
   workflow:
-  1. Drive the work with `qstack:tdd` at the seams recorded in the spec (a seam that surfaces during
+  1. Drive the work with `qstack:tdd`, test first, at the seams recorded in the spec (a seam that surfaces during
      the work is settled as step B settles seams and recorded in the spec).
   2. Every test that proves an acceptance criterion names it in its title or a comment beside it,
      in one of `cfg.spec.acceptanceIdFormats`.
   3. Run the targeted tests for every touched project (`cfg.tests.targeted`) plus the cheap gates
      (`cfg.tests.gates`) once after the last edit, and never a command in `cfg.tests.never`: CI
      runs the whole suites. After committing, run `qstack verify --kind test -- <cmd>` on a clean working tree so real pass/exit/duration evidence is recorded for `HEAD`.
-  4. Give `qstack:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec files
+  4. Prove a change to what a user sees or does in the running app, as
+     [Proof in the running app](#proof-in-the-running-app) says.
+  5. Give `qstack:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec files
      from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards` and
      spec alignment); do not add extra reviewer or lens agents beyond this and step F's
      `qstack:peer-review-code`. Do not commit yet — steps F–I follow.
 - **`execute-plan`** (read `${CLAUDE_PLUGIN_ROOT}/skills/execute-plan/SKILL.md`) only when the
   developer explicitly asks for a whole multi-ticket plan in one run (parallel worktree mode; confirm one integration PR may
   close the parent and every sub-issue before starting).
-- **Small:** implement directly in the worktree. Call `qstack:tdd` when the fix has a natural
-  regression test; run the targeted tests and the cheap gates. No `code-review`.
+- **Small:** implement directly in the worktree. A bug fix starts with `qstack:tdd` → Fixing a bug; run the targeted tests and the cheap gates, and prove a visible change in the
+  running app. No `code-review`.
+
+#### Proof in the running app
+
+Every tier, when the change alters what a user sees or does. Skip it otherwise.
+
+1. Follow what `cfg.docs.workflow` names for it. When it names nothing, look for
+   `.claude/skills/verify-*/SKILL.md` in the worktree and take the one whose description covers the
+   surface you changed.
+2. Follow that skill: launch, doctor, drive the changed feature, keep the evidence, clean up. The proof
+   goes into the PR's `## AC → evidence`. When the change alters how a feature is reached or operated,
+   change its file in the skill's `features/` in this PR.
+3. No such skill for this surface: check the app by hand as well as you can, and say in the PR how.
 
 ### F. `qstack:peer-review-code` (medium, large)
 
@@ -220,6 +243,21 @@ economy**, **No-ops**, and **Information access** — and route durable candidat
 - a finding someone will need again → `cfg.docs.knowledgeDir`, in that directory's own format, plus
   its index row;
 - a judgement-call standard → `cfg.docs.codingStandards`.
+
+**A repeat gets a check, not one more paragraph.** It is a repeat when a rule already covered the
+mistake and it happened anyway, when the developer made the same correction before, or when
+`qstack log` or `qstack stats` shows similar entries that turn out to be the same problem. Take the
+first of these that works, and say why the ones before it do not:
+
+1. Remove the cause: one owner for the state, one supported way, the old way deleted.
+2. Make the mistake impossible to write: a type, a schema, a required argument.
+3. A check whose message names what to do instead (lint rule, gate).
+4. A test of the behaviour.
+5. A rule in prose, only for a judgement call that no check can make.
+
+Show that a check or test fails on the real past mistake before you rely on it. In this branch write
+only what fits the change's own scope and is not named in the next paragraph; propose the rest with its
+evidence: how often, when, and which step of this list. Delete a prose rule once a check replaces it.
 
 Everything else the retro proposes (agent steering files, a new CI job or lint rule, settings,
 hooks, personal files, a change to `.claude/qstack.json`) goes into the final report as a proposal,

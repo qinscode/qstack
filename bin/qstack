@@ -45,8 +45,9 @@ Usage (run from any checkout or worktree of the project):
   qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]
                                 summarize workflow events and arena/swarm trials
   qstack log --where <w> --problem <p> --fix <f> [--cause <c>] [--minutes N]
-                                write down a workflow problem and what solved it (experimental; see
-                                pace.detailLog); `qstack stats` lists them
+                                write down a workflow problem and what solved it (see
+                                pace.detailLog); names similar earlier entries, which
+                                `qstack stats` groups
   qstack dashboard [serve|build|data] [...]
                                 optional project-scoped progress dashboard proxy (requires the
                                 optional `qstack-dashboard` companion plugin)

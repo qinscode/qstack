@@ -1,0 +1,5 @@
+interface:
+  display_name: "Create verification skill"
+  short_description: "Write and prove a project skill that drives the real app the way a user does"
+policy:
+  allow_implicit_invocation: false

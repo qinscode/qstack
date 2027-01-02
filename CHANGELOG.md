@@ -2,6 +2,24 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.32.0` (2027-01-02)** — A task is made deeper before its spec is written:
+  - **`flow` step B sharpens medium and large changes first:** the raw source, the method and an outside proof go into the spec. What would make the change bigger goes to Out of Scope, and the developer's own words stay in the issue.
+  - **`/qstack:sharpen` does the same by hand** (experimental) and returns the rewritten task without starting it.
+  - Adapted from `pstack`.
+- **`v0.31.0` (2027-01-02)** — A visible change is proven in the running app as a step of the workflow, and a project can get the skill for it:
+  - **`flow` step E uses the project's own `verify-*` skill** for every change a user can see, at every size, and puts the proof into the PR. Without one it says how the app was checked.
+  - **A bug fix starts with a test that fails because of the bug** (`tdd`, also for small changes in `flow`). When a test does not pay, another check has to fail before the fix and pass after it.
+  - **`/qstack:create-verification-skill` writes that skill** (experimental, once per app, not a step of `flow`): launch, a check that it is the right build, driving the app as a user does, evidence, cleanup and a map of the features. It runs the result once, and shows that it can fail, before it ships.
+  - Adapted from `pstack`.
+- **`v0.30.0` (2027-01-02)** — Starting an issue now runs the whole workflow, so nobody has to ask for `flow` by name:
+  - **`start #n` goes on as a `flow` run** at the size of the change: a small one skips most steps. `qstack task start` prints this as its last line, so a session that runs only the command sees it too.
+  - **`continue #n` goes on at the recorded step**, or sizes the change when none is recorded.
+  - **Not for everything:** a question, a fix without an issue or a request for only a worktree starts nothing, and `sdd` and `autopilot` keep their own steps.
+- **`v0.29.0` (2027-01-02)** — A workflow problem that comes back is named as a repeat, so it gets a fix instead of one more note:
+  - **`qstack log` shows similar entries** of the last 30 days, from every repository, and says which kind of fix to try first. The match compares wording, so the agent still decides whether it is the same problem.
+  - **`qstack stats` groups repeated problems**, with the count and the dates; `--json` has them under `repeatedProblems`.
+  - **`flow` and `task done` prefer a check to a rule:** a mistake that happened again gets its cause removed, a type, a check or a test, and a rule in prose only when none of those works. Adapted from `correct` in `pstack`.
+  - **`pace.detailLog` is no longer experimental.** It stays off by default.
 - **`v0.28.1` (2027-01-02)** — Three more problems from the workflow log are fixed:
   - **An upgrade no longer dirties every wrapper:** `.agents/skills/` names `~/.claude/qstack/current/`, a link to the installed version, instead of the version's own folder. Only a wrapper whose skill text changed is rewritten, after one last rewrite of all of them.
   - **Merge switches that do nothing are named:** when one personal file sets `mergeWatch: false` and `mergeOnGreen` or `unattendedMerge` to `true`, `doctor` and the session rules say so.

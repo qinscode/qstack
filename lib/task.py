@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 
+from lib import PLUGIN_ROOT
 from lib.board import (
     extract_board_status_from_nodes,
     fetch_issue_board_status,
@@ -710,6 +711,9 @@ def task_start(cfg, ns):
     if os.path.realpath(wt) != real_main:
         # Last: the slowest step, and everything above stands if it is interrupted.
         update_installed_dependencies(cfg, wt)
+    print(f"Next: do the work as a flow run. Read {os.path.join(PLUGIN_ROOT, 'skills', 'flow', 'SKILL.md')} and go on from "
+          "its section 1 (size the change), or from the step `task status` shows. Not when a flow, sdd or autopilot run "
+          "called this, or when the developer asked only for the worktree.")
     return 0
 
 
