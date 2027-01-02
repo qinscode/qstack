@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.27.2` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
+> **Status:** `v0.30.0` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
 
 ## Table of contents
 
@@ -321,9 +321,11 @@ Or call the individual atomic skills directly in order: `grilling` → `/qstack:
 
 ### 2. Run the automated issue-to-merged-PR flow (`qstack:flow`)
 
-Once you want one command to drive the whole pipeline (with your personal `balanced` or `autonomous` switches), ask explicitly by name (ordinary coding requests never trigger `flow`):
+Once you want one command to drive the whole pipeline (with your personal `balanced` or `autonomous` switches), start an issue or ask by name (ordinary coding requests never trigger `flow`):
 
 ```text
+start #42                                  # the task skill: worktree, board, then the flow from sizing on
+continue #42                               # goes on at the step the last note recorded
 flow #42
 flow: add CSV export to the weekly report page
 ```
@@ -332,7 +334,7 @@ flow: add CSV export to the weekly report page
 
 ```text
 task list                                  # my open issues grouped by board Status
-task start #42                             # create/reuse worktree, set up local files, assign @me, set board In Progress
+task start #42                             # create/reuse worktree, set up local files, assign @me, set board In Progress, then go on as a flow
 task status                                # title, board Status, size, mode, flow step, ACs, spec status, latest progress note
 task note "Done: API. Next: UI tests."     # update the issue's single status comment in place
 task note --step E "Done: spec."           # also record the flow step (first time: with --tier small|medium|large)
@@ -368,7 +370,7 @@ qstack dashboard build                     # export self-contained static HTML s
 | Skill | Invocation | What it does |
 |---|---|---|
 | `qstack:sdd` | Explicit (`sdd: ...` / `sdd #n` / `sdd next`) | Manual, human-gated 7-stage SDD workflow (Brainstorm → Write Spec → Worktree → Write Plan → Execute Plan via TDD → Review & Verify → Ship), pausing after every stage and supporting both GitHub Issues and local `.scratch/` Markdown files ([`docs/sdd-guide.md`](docs/sdd-guide.md)). |
-| `qstack:flow` | Explicit (`flow #n` / `flow: ...`) | Drives one change end-to-end across tiers (size → start → spec → gates → implement → reviews → retro → ship → close-out). |
+| `qstack:flow` | `start #n` / `continue #n` (through `qstack:task`), or by name (`flow #n` / `flow: ...`) | Drives one change end-to-end across tiers (size → start → spec → gates → implement → reviews → retro → ship → close-out). |
 | `qstack:autopilot` | Manual (`/qstack:autopilot`, `autopilot #n`, `autopilot pause/resume`) | Guarded `poteto-mode`-inspired autonomous front door & router (`autonomous-run`, `pause-safely`, `session-pickup`) backed by `qstack autopilot`, `qstack trail`, hard circuit breakers, cross-model trail auditing, and `merge-watch --unattended` (`disable-model-invocation: true`). |
 | `qstack:project-manager` | Manual (`/qstack:project-manager`, `pm brief`, `pm status`, `pm next`, `pm reconcile`, `pm cycle`) | Stateless portfolio coordinator backed by deterministic `qstack pm` CLI (`brief`, `status`, `graph`, `trace`, `next`, `reconcile`, `claim`, `heartbeat`, `release`, `claims`, `run`, `cycle`). Runs single-fetch health, DAG, per-AC commit-bound traceability, and mandatory plan-digest drift audits, enforces trusted `pm.maxMode` / `autonomy.pmMode` tiered autonomy at every mutating CLI entrypoint, tracks cumulative cycle budgets (`run`), manages claim leases with GitHub lifecycle sync & local CAS, and routes work to native `qstack:*` skills (`disable-model-invocation: true`). |
 | `qstack:git-commit` | Explicit (`/qstack:git-commit`) or `flow` step I | Formats, splits logical commits with legal scopes, pushes, links/creates issue, opens PR, runs `board-sync`, `merge-watch`, `pull-main`, and `task done`. |

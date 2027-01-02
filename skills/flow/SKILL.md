@@ -1,6 +1,6 @@
 ---
 name: flow
-description: Orchestrator that drives one change from issue to merged PR through the project's own workflow (size → task start → spec → review gates → implement → peer review → retro → PR → merge), reading every project fact from `.claude/qstack.json`. Start ONLY when the developer explicitly asks to run it, as in "run the flow on #3600", "flow #3600" or "flow: <description of a change>". Do NOT use for questions about the workflow, for ordinary coding requests that do not name the flow, or to resume an issue (that is the task skill's `status`).
+description: Orchestrator that drives one change from issue to merged PR through the project's own workflow (size → task start → spec → review gates → implement → peer review → retro → PR → merge), reading every project fact from `.claude/qstack.json`. Start when the developer asks to run it ("run the flow on #3600", "flow #3600", "flow: <description of a change>"), when they start an issue with the task skill ("start #3600"), or when they continue one ("continue #3600", after the task skill's `status`). Do NOT use for questions about the workflow, or for ordinary coding requests that name neither the flow nor an issue.
 ---
 
 # flow
@@ -32,11 +32,16 @@ goes), `cfg.spec.tierRules`, the task skill named by `cfg.task.skill`, and from 
 `${CLAUDE_PLUGIN_ROOT}/rules/pace.md` and `${CLAUDE_PLUGIN_ROOT}/rules/autonomy.md`. Where the
 project's documents and this file disagree on what a step requires, the project's documents win.
 
-## Start only on an explicit request
+## When to start
 
-Start when the developer's message asks for the flow by name: `run the flow on #n`, `flow #n`, or
-`flow: <description>`. Anything else (a question about the flow, "fix this bug", "continue #n") is
-not a start; answer it normally.
+- **By name:** `run the flow on #n`, `flow #n` or `flow: <description>`.
+- **By starting an issue:** `start #n`, or a brief that runs the task skill's `start`. Step A is then done:
+  begin at section 1, size the change, and go on with the first step after A that its tier runs.
+- **By continuing one:** `continue #n`. Go on at the step `task status` shows. When it shows none, size the
+  change and take the first step not yet done.
+
+Anything else (a question about the flow, "fix this bug", a request for only a worktree) is not a start;
+answer it normally. An `sdd` or `autopilot` run that starts an issue keeps its own steps.
 
 The request authorises the outward writes listed for its tier in [Outward writes](#outward-writes),
 as far as `cfg.autonomy` allows, and nothing beyond them. A write the list does not name is asked first.
@@ -50,7 +55,7 @@ as far as `cfg.autonomy` allows, and nothing beyond them. A write the list does 
   `cfg.docs.workflow` explicitly names a different team review skill, follow `cfg.docs.workflow`.
 - **Manual-only outward-writing skills** (`write-spec`, `write-plan`, `execute-plan`) carry
   `disable-model-invocation: true` (and `allow_implicit_invocation: false` for Codex) so an agent
-  can never trigger them spontaneously on an ordinary request. When an explicit `flow` run reaches
+  can never trigger them spontaneously on an ordinary request. When a `flow` run reaches
   one of those steps, read its bundled sibling file `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`
   directly and follow it verbatim.
 

@@ -2,6 +2,10 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.30.0` (2027-01-02)** — Starting an issue now runs the whole workflow, so nobody has to ask for `flow` by name:
+  - **`start #n` goes on as a `flow` run** at the size of the change: a small one skips most steps. `qstack task start` prints this as its last line, so a session that runs only the command sees it too.
+  - **`continue #n` goes on at the recorded step**, or sizes the change when none is recorded.
+  - **Not for everything:** a question, a fix without an issue or a request for only a worktree starts nothing, and `sdd` and `autopilot` keep their own steps.
 - **`v0.27.2` (2027-01-02)** — The repository moved to [`qinsdev/qstack`](https://github.com/qinsdev/qstack), and new installs and update checks use that address:
   - **Existing installs:** GitHub redirects the old address.
   - **The npm package keeps its name:** `npx @qinscode/qstack`.

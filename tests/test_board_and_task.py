@@ -480,6 +480,10 @@ class TaskCliTest(FakeGhRepoMixin, unittest.TestCase):
         wt = os.path.join(self.repo, ".worktree", "42-24-hour-report")
         self.assertTrue(os.path.isdir(wt))
         self.assertTrue(os.path.isfile(os.path.join(wt, ".local-marker")))
+        # The last line sends the session on to the flow skill, by a path that exists.
+        last = out.stdout.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("Next: do the work as a flow run."), last)
+        self.assertTrue(os.path.isfile(last.split("Read ", 1)[1].split(" and go on", 1)[0]), last)
 
         # Re-running `task start 42` reuses it cleanly.
         out2 = self.run_qstack(["task", "start", "42"], scenario)
