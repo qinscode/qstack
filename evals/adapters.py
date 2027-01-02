@@ -52,6 +52,7 @@ LOCKED_OUTWARD_SKILLS = frozenset(
         "handoff",
         "reframe",
         "create-verification-skill",
+        "sharpen",
         "arena",
         "swarm",
     }

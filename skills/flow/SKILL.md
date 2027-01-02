@@ -110,7 +110,7 @@ requires; this table decides when qstack runs each step.
 | Flow step | Small | Medium | Large |
 |-----------|:-:|:-:|:-:|
 | A. Start (task skill `start`) | — (only when an issue is named) | ✓ | ✓ |
-| B. Spec | — (PR description) | issue body (`qstack:write-spec`) | requirement + design document |
+| B. Spec (`qstack:sharpen` first) | — (PR description) | issue body (`qstack:write-spec`) | requirement + design document |
 | C. Spec review gates (`qstack:grilling` + `qstack:domain-modeling`, then `qstack:peer-review-prd`) | — | — | ✓ |
 | D. Split (`qstack:write-plan`) | — | only when warranted | only when warranted |
 | E. Implement (`qstack:tdd` → targeted tests → proof in the running app → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:execute-plan`) |
@@ -139,6 +139,10 @@ The task skill's `note` runs at every stop (see [Notes](#notes)).
   at PR time when the project wants one.
 
 ### B. Spec
+
+**Sharpen the task first (medium, large).** Before you write or complete the spec, read
+`${CLAUDE_PLUGIN_ROOT}/skills/sharpen/SKILL.md` and follow its "In a `flow` run": the same outcome, with the
+source, the method and the proof a professional would use. It takes minutes, not a round of its own.
 
 The spec files for this change are what the gates review and what `qstack:code-review` checks:
 
