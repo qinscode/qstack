@@ -23,6 +23,10 @@ UNLOGGED = ("log", "stats")
 OUTPUT_NOT_KEPT = ("verify", "config")
 # Killed with its session, a command leaves no result; the start event is what shows it.
 LONG_RUNNING = ("merge-watch",)
+SIMILAR_SHOWN = 3
+REPEAT_ADVICE = """If it is the same problem, one more note will not stop it. Use the first of these that works: remove the cause,
+make the mistake impossible to write (a type, a schema), a check whose message names the fix, a test. A rule in
+prose comes last. When the fix is outside this task, give it to the developer as a proposal, with this count."""
 
 
 def is_on(cfg):
@@ -138,8 +142,14 @@ def cmd_log(cfg, args):
         print("qstack: --where, --problem and --fix must not be empty", file=sys.stderr)
         return 2
     note.update(minutes=ns.minutes, session=_session_id(), version=_version(), cwd=os.path.basename(cfg.cwd))
+    similar = events.earlier_similar_problems(cfg, note)
     if not events.emit_event(cfg, "problem.logged", note):
         print("qstack: not logged: the event log (pace.eventLog) is off or cannot be written", file=sys.stderr)
         return 1
     print("logged")
+    if similar:
+        print(f"This looks like a repeat. Similar entries in the last 30 days: {len(similar)}. Newest:")
+        for old in similar[-SIMILAR_SHOWN:]:
+            print(f"  - {str(old['ts'])[:10]} {old.get('repo') or '-'} [{old.get('where')}] {old.get('problem')} -> {old.get('fix')}")
+        print(REPEAT_ADVICE)
     return 0

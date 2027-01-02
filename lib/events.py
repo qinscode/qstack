@@ -5,6 +5,7 @@ from collections import Counter
 import datetime
 import json
 import os
+import re
 import statistics
 import sys
 
@@ -123,6 +124,52 @@ def _read_trials(trial_path, cutoff_date):
     except OSError:
         return 0, {}
     return total, dict(sorted(by_skill.items()))
+
+
+COMMON_WORDS = frozenset(
+    "a an the in on of to and or for with without was were is are it its by as at from that this not no be had has "
+    "have did do does after before because so but than then them they one two every each only own new qstack".split())
+
+
+def _words(text):
+    return {word for word in re.findall(r"[a-z][a-z_-]{2,}", str(text or "").lower()) if word not in COMMON_WORDS}
+
+
+def looks_like_same_problem(a, b):
+    """Whether two `qstack log` notes look like one problem met twice.
+
+    Agents word `where` and `problem` differently each time, so this compares the words the notes share. It is a
+    hint for the reader, never a reason to act by itself.
+    """
+    where_a, where_b = _words(a.get("where")), _words(b.get("where"))
+    problem_a, problem_b = _words(a.get("problem")), _words(b.get("problem"))
+    shared = len(problem_a & problem_b)
+    same_place = 2 * len(where_a & where_b) >= max(1, min(len(where_a), len(where_b)))
+    return (same_place and shared >= 2) or (shared >= 3 and shared >= 0.4 * min(len(problem_a), len(problem_b)))
+
+
+def group_repeated(notes):
+    """Groups of two or more notes that look like the same problem, largest first; notes stay oldest first."""
+    groups = []
+    for note in notes:
+        for group in groups:
+            if any(looks_like_same_problem(note, other) for other in group):
+                group.append(note)
+                break
+        else:
+            groups.append([note])
+    return sorted((group for group in groups if len(group) > 1), key=len, reverse=True)
+
+
+def earlier_similar_problems(cfg, note, days=30):
+    """Notes of the last `days` days, from every repository, that look like the same problem as `note`."""
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+    return [
+        {"ts": item.get("ts"), "repo": item.get("repo"), **item["data"]}
+        for item in _read_events(resolve_event_log_path(cfg), cutoff, None)
+        if item.get("event") == "problem.logged" and isinstance(item.get("data"), dict)
+        and looks_like_same_problem(note, item["data"])
+    ]
 
 
 def compute_stats(cfg, days=14, repo=None, all_repos=False):
@@ -338,6 +385,7 @@ def compute_stats(cfg, days=14, repo=None, all_repos=False):
         "noResult": dict(Counter(open_runs.values())),
         "ghRetries": gh_retries,
         "problems": problems,
+        "repeatedProblems": group_repeated(problems),
     }
 
 
@@ -411,4 +459,10 @@ def cmd_stats(cfg, args):
         print(f"  Problems:       {len(summary['problems'])} (newest 10; all with --json)")
         for note in summary["problems"][-10:]:
             print(f"    - {str(note['ts'])[:10]} [{note.get('where')}] {note.get('problem')} -> {note.get('fix')}")
+    if summary["repeatedProblems"]:
+        print("  Repeated problems (similar wording; read them with --json before acting):")
+        for group in summary["repeatedProblems"]:
+            typical = max(group, key=lambda note: sum(looks_like_same_problem(note, other) for other in group))
+            print(f"    - {len(group)}x, {str(group[0]['ts'])[:10]} to {str(group[-1]['ts'])[:10]} "
+                  f"[{typical.get('where')}] {typical.get('problem')} -> {typical.get('fix')}")
     return 0

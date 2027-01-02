@@ -8,7 +8,7 @@
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.27.2` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
+> **Status:** `v0.29.0` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
 
 ## Table of contents
 
@@ -502,7 +502,7 @@ Four layers, later wins. Run `qstack sources` to see which files were loaded and
 | `pace.specGateRounds` | `2` | Maximum grilling rounds per spec gate. |
 | `pace.announceOverMinutes` | `20` | Announce expected finish time when launching runs longer than this. |
 | `pace.arena.*`, `pace.swarm.*`, `pace.autopilot.*`, `pace.trialLog`, `pace.eventLog` | 3 / 30m, 6 / 20m, 8 iters / 2 stagnant / 120m / trail audit on / 15m heartbeat, `~/.claude/qstack/trial-log.tsv`, `~/.claude/qstack/events.jsonl` | Fan-out caps, autopilot circuit breakers & heartbeat interval (`heartbeatMinutes`), trial log, and append-only telemetry event log path (`QSTACK_EVENT_LOG` overrides). |
-| `pace.detailLog` | `false` | Experimental. Add to `pace.eventLog`: every `qstack` command with its exit code, duration, session id and version, the last 1,500 characters of output when it fails (not for `verify` and `config`), and each `gh` retry. The session rules also ask the agent to record workflow problems with `qstack log`. Flag values are left out, but a failed command's output can repeat them; the file stays on this machine. |
+| `pace.detailLog` | `false` | Add to `pace.eventLog`: every `qstack` command with its exit code, duration, session id and version, the last 1,500 characters of output when it fails (not for `verify` and `config`), and each `gh` retry. The session rules also ask the agent to record workflow problems with `qstack log`. Flag values are left out, but a failed command's output can repeat them; the file stays on this machine. |
 
 Every boolean autonomy switch defaults to `false` (and `autonomy.pmMode` defaults to `"assisted"`, so the agent does the work, shows what it would do, and waits). See [`rules/autonomy.md`](rules/autonomy.md) for exact behaviour and holds.
 
@@ -547,7 +547,7 @@ Example `<main checkout>/.claude/qstack.local.json` for full verified-to-merged 
 | `qstack verify --kind <k> [--cwd DIR] [--issue N] [--ac AC-01] [--junit PATH] [--allow-dirty] [--json] -- <cmd...>` | Run verification command on a clean tree and record real exit code, duration, SHA-bound evidence, and observed per-test execution proof (`--junit` or verbose runner output). | command exit (or `2` dirty/usage, `1` dirtied tree) |
 | `qstack evidence <record\|list\|check> [...]` | Record, list, or verify clean SHA-bound verification evidence (`review`, `test`, `build`, `verify`) with optional `git patch-id --stable` carry-over for clean `review` across clean rebases. | `0` ok, `1` missing/failed/dirty, `2` usage |
 | `qstack stats [--days N] [--repo SLUG] [--all-repos] [--json]` | Summarize workflow events (`events.jsonl`), `verify` timings, `merge-watch` rework/first-pass rate, lead time, and `trial-log.tsv`. | `0` ok, `2` usage |
-| `qstack log --where <w> --problem <p> --fix <f> [--cause <c>] [--minutes N]` | Experimental. Write down a problem with the workflow itself and what solved it; `qstack stats` lists them. | `0` logged, `1` event log off or not writable, `2` usage |
+| `qstack log --where <w> --problem <p> --fix <f> [--cause <c>] [--minutes N]` | Write down a problem with the workflow itself and what solved it. When similar entries exist from the last 30 days, in any repository, it shows them and asks for a fix that stops the repeat; `qstack stats` lists and groups them. | `0` logged, `1` event log off or not writable, `2` usage |
 | `qstack dashboard [serve\|build\|data] [...]` | Lazy CLI proxy to the optional `qstack-dashboard@qstack` companion plugin (`serve`: loopback-only live UI; `build`: static single-file HTML snapshot; `data`: JSON snapshot). Exits `1` with install instructions when not installed. | `0` ok, `1` not installed / error, `2` usage |
 | `qstack pm <brief\|status\|graph\|trace\|next\|reconcile\|claim\|heartbeat\|release\|claims\|run\|cycle> [...]` | Deterministic project intelligence, coordination leases, and tiered autonomy CLI: single-fetch portfolio brief (`brief`), health/risks (`status`), DAG cycles & critical path (`graph [--check]`), per-AC commit-bound `REQ → AC → Test → PR → Evidence` traceability (`trace`), strictly gated convergence-first ranking (`next`), mandatory plan-digest 3-tier drift reconciliation (`reconcile --apply --plan-digest <sha>`), two-layer TTL task claims with GitHub lifecycle sync & local CAS (`claim`/`heartbeat`/`release`/`claims`), cumulative budget sessions (`run start\|status\|stop`), and atomic batch-claim dispatch cycles (`cycle`). | `0` ok, `1` cycle/lease conflict/failed, `2` usage |
 | `qstack board-sync [--issue <N>] [--pr <M>] [--project <P>] [--date YYYY-MM-DD]` | Read-only validate fields & Sprint (triple-guarded), then add items and set Status + Sprint. | `0` synced/skipped, `1` failed, `2` usage |
@@ -713,5 +713,5 @@ See [LICENSE](LICENSE) (MIT):
   directly into `.claude/qstack.json`.
 - `skills/arena`, `skills/swarm`, `skills/reframe`, `skills/autopilot` (inspired by `poteto-mode` and
   `show-me-your-work`), and the bar and report sections of `rules/worker.md` are adapted
-  from `pstack` (cursor/plugins, MIT).
+  from `pstack` (cursor/plugins, MIT); so is "A repeat gets a check" in `skills/flow` step H (`correct`).
 - `skills/pr`'s Summary visuals menu is adapted from Dex Horthy's `show-me` (Humanlayer).
