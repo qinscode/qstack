@@ -6,7 +6,13 @@ import os
 import re
 import sys
 
-from lib.adapters import QSTACK_VERSION_RE, get_plugin_version, is_qstack_antigravity_wrapper
+from lib.adapters import (
+    QSTACK_VERSION_RE,
+    get_plugin_version,
+    is_qstack_antigravity_wrapper,
+    render_wrapper_for_repo,
+    same_wrapper,
+)
 from lib.upstream import AUTO_UPGRADE_MODES, read_upgrade_state
 from lib.board import sprint_name
 from lib.common import PLUGIN_ROOT, TEAM_FILE, on_path, run_cmd
@@ -324,6 +330,9 @@ def cmd_doctor(cfg, args):
     merge_watch = data["autonomy"].get("mergeWatch")
     if not isinstance(merge_watch, bool):
         add("FAIL", f"autonomy.mergeWatch = {merge_watch!r}: must be a boolean (read as off)")
+    for path, switches in cfg.contradicted_merge_switches:
+        add("WARN", f"{path}: {' and '.join(switches)} = true has no effect while the same file sets mergeWatch to false; "
+                    "set mergeWatch to true to let the agent merge, or remove the others")
     unattended_merge = data["autonomy"].get("unattendedMerge")
     if unattended_merge is not None and not isinstance(unattended_merge, bool):
         add("FAIL", f"autonomy.unattendedMerge = {unattended_merge!r}: must be a boolean")
@@ -462,11 +471,14 @@ def cmd_doctor(cfg, args):
                 continue
             if not is_qstack_antigravity_wrapper(wtext):
                 continue
-            expected_ver = dash_ver if sname == "dashboard" else core_ver
+            root, expected_ver = (dash_root, dash_ver) if sname == "dashboard" else (PLUGIN_ROOT, core_ver)
+            src = os.path.join(root, "skills", sname, "SKILL.md") if root else ""
+            if os.path.isfile(src) and same_wrapper(wtext, render_wrapper_for_repo(sname, src, root)):
+                continue
             vm = QSTACK_VERSION_RE.search(wtext)
             actual_ver = vm.group(1) if vm else "unversioned"
-            if actual_ver != expected_ver:
-                stale_wrappers.append(f"{sname} ({actual_ver} != {expected_ver})")
+            stale_wrappers.append(f"{sname} ({actual_ver} != {expected_ver})" if actual_ver != expected_ver
+                                  else f"{sname} (text differs)")
         if stale_wrappers:
             preview = ", ".join(stale_wrappers[:5]) + ("..." if len(stale_wrappers) > 5 else "")
             add(
