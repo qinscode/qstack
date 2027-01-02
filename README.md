@@ -39,7 +39,7 @@ Most agent workflows break down in four predictable ways:
 1. **Repo hardcoding.** Skills hardcode branch names, `pnpm` vs `dotnet`, project board numbers, or doc paths, so they cannot move between repositories. → `qstack` reads every project fact from `.claude/qstack.json`, and skips any `null` capability cleanly instead of guessing.
 2. **Prose-driven destructive commands.** Asking an LLM to re-type 40 lines of bash + GraphQL for CI merge gates, Sprint field updates, worktree creation, or folder archiving eventually drops an ID, swallows a flag, or merges on a cancelled check. → `qstack` moves every mechanical step into tested stdlib Python commands (`merge-watch`, `board-sync`, `pull-main`, `task`, `hold-check`, `worktree-leftovers`).
 3. **Orchestration overhead.** Uncapped reviewer subagents, cold Workflow fan-outs, and repeated full-suite test runs easily burn hours without shipping a browser-testable PR. → `qstack` enforces incident-backed pace rules (`rules/pace.md`), stage budgets, and explicit opt-in fan-outs (`arena`, `swarm`).
-4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → Since `v0.4.0`, `qstack` bundles all 28 core engineering skills natively with zero external plugin dependencies (while keeping the visual dashboard as an optional companion plugin, `qstack-dashboard@qstack`).
+4. **Plugin sprawl & override layers.** Wrapping another plugin's locked skills through cache resolvers creates brittle override rules and duplicates slash commands. → Since `v0.4.0`, `qstack` bundles all 29 core engineering skills natively with zero external plugin dependencies (while keeping the visual dashboard as an optional companion plugin, `qstack-dashboard@qstack`).
 
 ---
 
@@ -269,7 +269,7 @@ python3 -I ~/.codex/plugins/cache/qstack/qstack/*/bin/qstack setup-codex
 
 ### Install / Sync on Antigravity
 
-Generate live `.agents/skills/` wrappers for the 19 core model-invocable skills (automatically skipping and cleaning the 9 `disable-model-invocation: true` manual-only skills because Antigravity has no invocation lock yet) and idempotently wire `qstack` into `.agents/hooks.json`. Pass `--with-dashboard` (or install `qstack-dashboard@qstack`) to also sync the optional `dashboard` skill:
+Generate live `.agents/skills/` wrappers for the 19 core model-invocable skills (automatically skipping and cleaning the 9 `disable-model-invocation: true` manual-only skills because Antigravity has no invocation lock yet) and idempotently wire `qstack` into `.agents/hooks.json`. Pass `--with-dashboard` (or install `qstack-dashboard@qstack`) to also sync the optional `dashboard` skill. The wrappers name `~/.claude/qstack/current/`, a link the command points at the installed version, so a repository that tracks them sees a change only when a skill's text changed:
 
 ```bash
 python3 -I ~/.claude/plugins/cache/qstack/qstack/*/bin/qstack sync-antigravity --repo /path/to/repo
@@ -660,7 +660,8 @@ qstack/
 │   ├── test_worktree.py        # sweep --merged, background cleanup after pull-main, sweep lock
 │   ├── test_detail_log.py      # pace.detailLog, qstack log, stats for both
 │   ├── test_board_and_task.py  # board-sync, pull-main, task CLI against real git repos
-│   ├── test_evolution.py       # probe, evidence, events/stats, worktree sweep, sync-antigravity
+│   ├── test_adapters.py        # sync-antigravity, session-context for Antigravity
+│   ├── test_evolution.py       # probe, evidence, events/stats, worktree sweep
 │   ├── test_reviewers.py       # agy review permissions and probe
 │   ├── test_autopilot.py       # autopilot breakers, trail audit, patch-id carry-over, --unattended
 │   ├── test_dashboard.py       # dashboard data collectors, static HTML export, loopback server

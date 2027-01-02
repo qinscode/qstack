@@ -188,6 +188,11 @@ def cmd_session_context(cfg, args):
             "its checks: report it as open and leave checks and merge to the developer. If they tell you to merge "
             "it, run `qstack merge-watch <pr> --approved`."
         )
+        for path, switches in cfg.contradicted_merge_switches:
+            effective_facts += (
+                f" `{path}` also sets {', '.join(f'`{s}`' for s in switches)} to true, which has no effect while "
+                "`mergeWatch` is false: tell the developer once."
+            )
     upgrade_notice = maybe_start_background_upgrade(cfg)
     if upgrade_notice:
         effective_facts = effective_facts + "\n" + upgrade_notice
@@ -587,6 +592,48 @@ def is_qstack_antigravity_wrapper(content):
     return any(marker in (content or "") for marker in QSTACK_WRAPPER_MARKERS)
 
 
+def _current_link(root):
+    """(link, root) for a root in a plugin cache, whose folder name changes with every version; else None."""
+    if os.path.join(os.sep, "plugins", "cache", "") not in os.path.realpath(root):
+        return None
+    return os.path.join(os.path.expanduser("~"), ".claude", "qstack", "current", os.path.basename(os.path.dirname(root)))
+
+
+def link_current_version(root):
+    """Point `~/.claude/qstack/current/<plugin>` at `root`. Best effort: without it the wrappers name `root` itself."""
+    link = _current_link(root)
+    if not link or (os.path.islink(link) and os.readlink(link) == root):
+        return
+    if os.path.lexists(link) and not os.path.islink(link):
+        print(f"qstack: warning: {link} is not a link; the wrappers keep this version's own path", file=sys.stderr)
+        return
+    tmp = f"{link}.{os.getpid()}"
+    try:
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        os.symlink(root, tmp)
+        os.replace(tmp, link)
+    except OSError as err:
+        print(f"qstack: warning: could not link {link}: {err}", file=sys.stderr)
+
+
+def render_wrapper_for_repo(name, src_skill_md, root):
+    """The wrapper as `sync-antigravity` writes it. It names the `current` link, not the version's folder, so a
+    repository that tracks its wrappers sees a change only when a skill's text changed."""
+    with open(src_skill_md, encoding="utf-8") as fh:
+        fm, raw_body = _split_frontmatter_and_body(fh.read())
+    body = _render_antigravity_wrapper(name, fm.get("description") or name, raw_body=raw_body, plugin_root=root)
+    link = _current_link(root)
+    # Any link counts, also one an upgrade has not moved yet: `doctor` runs before the next sync.
+    if link and os.path.islink(link):
+        body = body.replace(root + "/", link + "/")
+    return body
+
+
+def same_wrapper(one, other):
+    """Equal but for the version stamp, which records the version that last changed the text."""
+    return QSTACK_VERSION_RE.sub("", one) == QSTACK_VERSION_RE.sub("", other)
+
+
 def _render_antigravity_wrapper(name, description, raw_body=None, plugin_root=None):
     base_root = plugin_root or PLUGIN_ROOT
     skill_dir = os.path.join(base_root, "skills", name)
@@ -686,6 +733,10 @@ def cmd_sync_antigravity(cfg, args):
         skill_entries.append(("dashboard", dash_skill_md, dash_root))
         skill_entries.sort(key=lambda item: item[0])
 
+    if not ns.dry_run:
+        for root in {entry[2] for entry in skill_entries}:
+            link_current_version(root)
+
     created = []
     updated = []
     unchanged = []
@@ -697,9 +748,8 @@ def cmd_sync_antigravity(cfg, args):
     for name, src_skill_md, src_plugin_root in skill_entries:
         with open(src_skill_md, encoding="utf-8") as fh:
             raw_skill = fh.read()
-        fm, raw_body = _split_frontmatter_and_body(raw_skill)
+        fm, _raw_body = _split_frontmatter_and_body(raw_skill)
         locked = str(fm.get("disable-model-invocation", "")).strip().lower() == "true"
-        desc = fm.get("description") or name
         wrapper_dir = os.path.join(agents_skills_dir, name)
         wrapper_file = os.path.join(wrapper_dir, "SKILL.md")
 
@@ -726,7 +776,7 @@ def cmd_sync_antigravity(cfg, args):
                 skipped_locked.append(name)
             continue
 
-        body = _render_antigravity_wrapper(name, desc, raw_body=raw_body, plugin_root=src_plugin_root)
+        body = render_wrapper_for_repo(name, src_skill_md, src_plugin_root)
         if os.path.isfile(wrapper_file):
             try:
                 with open(wrapper_file, encoding="utf-8") as fh:
@@ -737,7 +787,7 @@ def cmd_sync_antigravity(cfg, args):
                 print(f"qstack: warning: leaving non-qstack skill untouched: {wrapper_file}", file=sys.stderr)
                 skipped_custom.append(name)
                 continue
-            if existing == body:
+            if same_wrapper(existing, body):
                 unchanged.append(name)
                 continue
             if not ns.dry_run:
