@@ -10,7 +10,7 @@ import time
 from lib.common import gh_error, gh_retry, issue_number_from_branch_name, run_cmd, snooze
 from lib.config import load_trusted_team_config
 from lib.events import emit_event
-from lib.evidence import check_evidence
+from lib.evidence import check_evidence, merge_evidence_policy
 from lib.worktree import cleanup_merged_pr_worktree
 
 
@@ -221,6 +221,8 @@ MERGE_WATCH_USAGE = (
 MERGE_WATCH_HELP = f"""{MERGE_WATCH_USAGE}
 
 Wait for the PR's checks, then merge it when they are green and the configuration allows it.
+With merge.onlineChecks false, a PR without any check does not wait: it needs a passing
+`qstack verify --kind test -- <cmd>` of its head commit instead.
 With autonomy.mergeWatch off it does neither, unless --approved or --approved-head is passed.
 
   --no-merge              only wait and report
@@ -316,6 +318,8 @@ def cmd_merge_watch(cfg, args):
 
     merge_cfg = trusted_data["merge"]
     anchor = merge_cfg.get("anchorCheck")
+    # A configured anchor says CI does run here, so it wins over the switch.
+    no_online_checks = merge_cfg.get("onlineChecks") is False and not anchor
     repo_slug = (trusted_data.get("repo") or {}).get("slug") or (cfg.data.get("repo") or {}).get("slug")
     repo_args = ["--repo", repo_slug] if repo_slug else []
 
@@ -430,7 +434,8 @@ def cmd_merge_watch(cfg, args):
         watched["polls"] = poll + 1
         watched["lastPending"] = pr["pending"] or watched["lastPending"]
         quiet = 0 if pr["pending"] else quiet + 1
-        settled = quiet >= 2 and (registered(pr["names"]) or poll >= ANCHOR_POLLS)
+        settled = (no_online_checks and not pr["names"]) or (
+            quiet >= 2 and (registered(pr["names"]) or poll >= ANCHOR_POLLS))
         if not (settled or pr["failed"]):
             continue
         current, err = _read_checks(repo_args, n)
@@ -444,15 +449,16 @@ def cmd_merge_watch(cfg, args):
         if current is None:
             return unreadable("the checks", err)
 
-    # 3. The gate: anchor present (or, with no anchor configured, at least one check) and every
-    #    check pass or skipping.
+    # 3. The gate: anchor present (or, with no anchor configured, at least one check, unless the project
+    #    runs none: step 5 then asks for a verified test run) and every check pass or skipping.
     counts = {}
     for c in current:
         counts[c.get("bucket")] = counts.get(c.get("bucket"), 0) + 1
-    tally = ", ".join(f"{bucket}={count}" for bucket, count in sorted(counts.items())) or "no checks"
+    tally = ", ".join(f"{bucket}={count}" for bucket, count in sorted(counts.items())) or (
+        "no online checks" if no_online_checks else "no checks")
     bad = [c for c in current if c.get("bucket") not in ("pass", "skipping")]
     watched["failedChecks"] = [c.get("name") for c in bad if c.get("bucket") != "pending"]
-    if bad or not registered({c.get("name") for c in current}):
+    if bad or not (registered({c.get("name") for c in current}) or (no_online_checks and not current)):
         why = "a check is not pass/skipping" if bad else (
             f"anchor check '{anchor}' never registered" if anchor else "no checks reported")
         print(f"NOT MERGED - {why} ({tally}):")
@@ -489,14 +495,14 @@ def cmd_merge_watch(cfg, args):
     paths = pr_paths(cfg, n, repo_slug=repo_slug, retry=True)
     held = held_paths(paths, merge_cfg["holdPaths"]) if paths else []
     high_risk = held_paths(paths, merge_cfg.get("highRiskPaths") or []) if paths else []
-    req_evidence = merge_cfg.get("requireEvidence") or []
+    req_evidence, verified_kinds = merge_evidence_policy(merge_cfg)
     if req_evidence:
         ev_res = check_evidence(
             cfg,
             sha=head_oid,
             required=req_evidence,
             allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)) and not bool(high_risk),
-            verified_kinds=merge_cfg.get("requireVerifiedKinds") or [],
+            verified_kinds=verified_kinds,
             verify_commands=merge_cfg.get("verifyCommands") or {},
         )
         if not ev_res["ok"]:
@@ -550,7 +556,9 @@ def cmd_merge_watch(cfg, args):
 
     # 6. A self-approval record gets its CI line before the merge; one that cannot be completed refuses.
     if record and section is not None:
-        line = f"{record['ciLinePrefix']} every check pass or skipping ({tally}), read from `gh pr checks` before the merge."
+        proof = (f"every check pass or skipping ({tally}), read from `gh pr checks` before the merge." if current
+                 else "no online checks run here; `qstack verify` recorded a passing test run of this commit.")
+        line = f"{record['ciLinePrefix']} {proof}"
         new_body, count = replace_ci_line_in_section(body, record["heading"], record["ciLinePrefix"], line)
         if count != 1:
             why = f"the self-approval record has no '{record['ciLinePrefix']}' line to fill in"

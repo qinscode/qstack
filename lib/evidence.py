@@ -746,6 +746,20 @@ def _command_satisfies_policy(kind, record, verify_commands_map):
     return False
 
 
+def merge_evidence_policy(merge_cfg):
+    """(required kinds, kinds that must come from `qstack verify`) for a merge.
+
+    With `merge.onlineChecks: false` no CI vouches for the commit, so a test run recorded by `qstack verify`
+    always has to, whatever the two lists say.
+    """
+    required = list(merge_cfg.get("requireEvidence") or [])
+    verified = list(merge_cfg.get("requireVerifiedKinds") or [])
+    if merge_cfg.get("onlineChecks") is False:
+        required += [k for k in ("test",) if k not in required]
+        verified += [k for k in ("test",) if k not in verified]
+    return required, verified
+
+
 def check_evidence(
     cfg,
     sha=None,
@@ -768,12 +782,13 @@ def check_evidence(
     """
     resolved_sha = resolve_sha(cfg, sha)
     merge_cfg = cfg.data.get("merge") or {}
-    req_list = list(required) if required is not None else list(merge_cfg.get("requireEvidence") or [])
+    policy_required, policy_verified = merge_evidence_policy(merge_cfg)
+    req_list = list(required) if required is not None else policy_required
     carry_enabled = bool(merge_cfg.get("carryReviewOnPatchId", True)) if allow_patch_id is None else bool(allow_patch_id)
     verified_set = (
         set(verified_kinds)
         if verified_kinds is not None
-        else set(merge_cfg.get("requireVerifiedKinds") or [])
+        else set(policy_verified)
     )
     verify_cmds_map = (
         dict(verify_commands)
@@ -867,7 +882,7 @@ def check_evidence(
 
 def _parse_require_list(require_args, cfg):
     if not require_args:
-        return list((cfg.data.get("merge") or {}).get("requireEvidence") or [])
+        return merge_evidence_policy(cfg.data.get("merge") or {})[0]
     out = []
     seen = set()
     for chunk in require_args:
@@ -994,7 +1009,7 @@ def cmd_evidence(cfg, args):
             allow_pid = False if ns.no_patch_id else None
             verified_kinds = None
             if ns.require_verified:
-                configured_vk = list((cfg.data.get("merge") or {}).get("requireVerifiedKinds") or [])
+                configured_vk = merge_evidence_policy(cfg.data.get("merge") or {})[1]
                 verified_kinds = sorted(set(configured_vk) | {k for k in required if k not in PATCH_ID_CARRY_KINDS})
             result = check_evidence(
                 cfg,

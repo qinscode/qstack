@@ -291,6 +291,16 @@ class QstackTest(unittest.TestCase):
         self.assertIn("Never run `make test-all`.", text)
         self.assertEqual(run(["doctor"], self.repo, self.home).returncode, 0)
 
+    def test_doctor_checks_the_online_checks_switch(self):
+        for merge, code, text in (
+            ({"onlineChecks": False}, "OK", "merge.onlineChecks = false"),
+            ({"onlineChecks": False, "anchorCheck": "ci/x"}, "FAIL", "merge.anchorCheck is set"),
+            ({"onlineChecks": "no"}, "FAIL", "must be a boolean"),
+        ):
+            self.write(".claude/qstack.json", {"merge": merge})
+            lines = run(["doctor"], self.repo, self.home).stdout.splitlines()
+            self.assertTrue(any(line.startswith(code) and text in line for line in lines), (merge, lines))
+
     def test_doctor_fails_on_test_entries_without_a_command(self):
         for key, entries in (("targeted", [{"name": "Unit"}]), ("targeted", [3]), ("gates", ["make lint"]),
                              ("gates", [{"paths": "src/**"}]), ("never", [""]), ("targeted", "make test")):

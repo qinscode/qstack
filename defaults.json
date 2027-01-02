@@ -90,6 +90,7 @@
   "merge": {
     "method": "merge",
     "anchorCheck": null,
+    "onlineChecks": true,
     "agentMerge": "allowed",
     "holdPaths": [
       "^\\.claude/",

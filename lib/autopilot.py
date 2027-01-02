@@ -16,7 +16,7 @@ import sys
 from lib.common import file_lock, git, parse_positive_int, read_json, run_cmd, utc_now_iso, write_atomic
 from lib.config import load_trusted_team_config
 from lib.events import emit_event, parse_iso_utc
-from lib.evidence import check_evidence, compute_patch_id, resolve_base_ref
+from lib.evidence import check_evidence, compute_patch_id, merge_evidence_policy, resolve_base_ref
 from lib.merge import held_paths, pr_paths
 from lib.task import extract_issue_number_from_branch
 from lib.trail import append_trail_row, audit_trail, prior_ts_range, read_trail_rows, resolve_trail_path
@@ -460,7 +460,7 @@ def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
         if high_risk:
             reasons.append("unattended runs never merge merge.highRiskPaths: " + ", ".join(high_risk))
 
-    req_evidence = merge_cfg.get("requireEvidence") or []
+    req_evidence, verified_kinds = merge_evidence_policy(merge_cfg)
     ev_res = None
     if req_evidence:
         if not head:
@@ -472,7 +472,7 @@ def evaluate_autopilot_gate(cfg, pr_number=None, base_ref=None):
                 required=req_evidence,
                 base_ref=base_ref,
                 allow_patch_id=bool(merge_cfg.get("carryReviewOnPatchId", True)) and not bool(high_risk),
-                verified_kinds=merge_cfg.get("requireVerifiedKinds") or [],
+                verified_kinds=verified_kinds,
                 verify_commands=merge_cfg.get("verifyCommands") or {},
             )
             if not ev_res["ok"]:
