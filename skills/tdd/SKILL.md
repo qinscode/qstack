@@ -32,6 +32,21 @@ When the shape of that interface is itself in question (how deep the module is, 
 - **Mock drift**: a boundary mock returns, raises or writes something the real dependency never would, so the test passes against behaviour that doesn't exist. Take the mock's behaviour from an independent source of truth too: a recorded response, the dependency's docs or types, a contract test.
 - **Horizontal slicing**: writing all tests first, then all implementation. Work in **vertical slices** instead: one test → one implementation → repeat, each test a **tracer bullet** that responds to what the last cycle taught you.
 
+## Fixing a bug
+
+Make the bug executable before you change the code that has it.
+
+1. Take the narrowest check that reaches the bug: a test beside those the code already has.
+2. Write the test for the intended behaviour and run it **before** the fix. It must fail because of this bug. When it
+   passes, or fails for another reason, correct the test first, not the code.
+3. Make the smallest fix, and run the same test again.
+4. Keep the evidence for the PR: the test, the failure it gave before, and the pass after.
+
+**When a test does not pay** (it needs a large new harness, a real device or production state, or it would mostly test
+mocks), do not force one. Use the closest check that can be run again, such as a script, a request or the running app, see
+it fail before the fix and pass after it, and say in the PR why there is no test. Never weaken an existing assertion to
+make a fix pass.
+
 ## Rules of the loop
 
 - **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.

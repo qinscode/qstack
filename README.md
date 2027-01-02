@@ -393,8 +393,8 @@ qstack dashboard build                     # export self-contained static HTML s
 
 | Skill | Invocation | What it does |
 |---|---|---|
-| `qstack:tdd` | Model-invocable & slash | Vertical red–green TDD at pre-agreed seams (`tests.md`, `mocking.md`), naming proven ACs per `spec.acceptanceIdFormats`. |
-| `qstack:create-verification-skill` | Manual (`/qstack:create-verification-skill`) | Experimental. Writes a project's own `verify-<app>` skill (launch, doctor, drive, evidence, cleanup, feature map) and proves it by running it once. `flow` step E then uses it for every change a user can see (`disable-model-invocation: true`). |
+| `qstack:tdd` | Model-invocable & slash | Vertical red–green TDD at pre-agreed seams (`tests.md`, `mocking.md`), bug fixes that start with a failing test, naming proven ACs per `spec.acceptanceIdFormats`. |
+| `qstack:create-verification-skill` | Manual (`/qstack:create-verification-skill`) | Experimental. Writes a project's own `verify-<app>` skill (launch, doctor, drive, evidence, cleanup, feature map) and proves it by running it once. Made once per app, outside the workflow; `flow` step E uses the result (`disable-model-invocation: true`). |
 | `qstack:codebase-design` | Model-invocable & slash | Shared deep-module vocabulary (`module`, `interface`, `depth`, `seam`, `adapter`, `leverage`, `locality`), plus `DEEPENING.md` and `DESIGN-IT-TWICE.md`. |
 | `qstack:execute-plan` | Manual (`/qstack:execute-plan`) or via explicit `sdd` / `flow` | Executes a spec plan either step-by-step via `qstack:tdd` (one unblocked slice per human checkpoint) or across parallel worktree subagents onto one integration branch (`disable-model-invocation: true`). |
 | `qstack:code-review` | Model-invocable & slash | Parallel two-axis review: **Standards** (`CODING_STANDARDS.md` + Fowler smell baseline) and **Spec** (issue/requirement alignment). |
