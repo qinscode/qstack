@@ -88,6 +88,8 @@ Run the skill's own text from start to end: launch, doctor, one mapped feature, 
 
 - **Show that it can fail.** Point the doctor at a wrong build or port, or ask for a state that is not there,
   and see it refuse. A check that cannot fail proves nothing.
+- **Check that the awaited state is new.** What a journey waits for must be absent before the action. The name of
+  the button just pressed, or a title that two panels share, is there from the start and passes every time.
 - Confirm the evidence is still there after the cleanup, and that nothing you started still runs.
 - Clean up after each failed attempt too.
 - List each step you could not run, and why. It stays marked as not verified in the skill.
