@@ -372,6 +372,24 @@ class MergeWatchTest(unittest.TestCase):
         self.write_personal({"mergeWatch": "off"})
         self.assertIn("FAIL  autonomy.mergeWatch = 'off'", self.run_qstack("doctor").stdout)
 
+    def test_one_file_that_contradicts_itself_is_reported(self):
+        self.watch({"checks": GREEN})
+        self.write_personal({"mergeWatch": False, "mergeOnGreen": True})
+        note = "mergeOnGreen = true has no effect while the same file sets mergeWatch to false"
+        self.assertIn(note, self.run_qstack("doctor").stdout)
+        self.assertIn("`mergeOnGreen` to true, which has no effect", self.run_qstack("session-context").stdout)
+
+        # A switch for every project with the watch off in one of them is a choice, not a mistake.
+        self.write_personal({"mergeOnGreen": True}, home=True)
+        self.write_personal({"mergeWatch": False})
+        self.assertNotIn("has no effect", self.run_qstack("doctor").stdout)
+        self.assertNotIn("has no effect", self.run_qstack("session-context").stdout)
+
+        # The project's file wins, so a contradiction in the global one does not matter here.
+        self.write_personal({"mergeWatch": False, "mergeOnGreen": True}, home=True)
+        self.write_personal({"mergeWatch": True})
+        self.assertNotIn("has no effect", self.run_qstack("doctor").stdout)
+
     def test_approved_stands_in_for_the_switch_but_not_for_the_team_cap(self):
         self.watch({"checks": GREEN}, autonomy=False, args=("--approved",))
         self.assertEqual(len(self.merge_calls()), 1)
