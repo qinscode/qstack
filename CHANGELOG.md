@@ -2,6 +2,10 @@
 
 One entry per released version, newest first. A version is released when the `Tag release` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tags it `v<version>` on a green `main` commit; the rules for adding an entry are in [`AGENTS.md`](AGENTS.md) → Releases.
 
+- **`v0.31.0` (2027-01-02)** — A visible change is proven in the running app as a step of the workflow, and a project can get the skill for it:
+  - **`flow` step E uses the project's own `verify-*` skill** for every change a user can see, at every size, and puts the proof into the PR. Without one it says how the app was checked and proposes to make one.
+  - **`/qstack:create-verification-skill` writes that skill** (experimental): launch, a check that it is the right build, driving the app as a user does, evidence, cleanup and a map of the features. It runs the result once, and shows that it can fail, before it ships.
+  - Adapted from `pstack`.
 - **`v0.30.0` (2027-01-02)** — Starting an issue now runs the whole workflow, so nobody has to ask for `flow` by name:
   - **`start #n` goes on as a `flow` run** at the size of the change: a small one skips most steps. `qstack task start` prints this as its last line, so a session that runs only the command sees it too.
   - **`continue #n` goes on at the recorded step**, or sizes the change when none is recorded.

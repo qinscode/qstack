@@ -4,11 +4,11 @@
 
 `qstack` separates **how software gets shipped** from **what is true about your repository** and **how much autonomy you personally grant an agent**:
 
-- **The plugin (`qstack`)** holds the workflow, 28 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands. An optional companion plugin (`qstack-dashboard@qstack`) adds the local project progress dashboard when desired.
+- **The plugin (`qstack`)** holds the workflow, 29 native engineering skills, pace & autonomy rules, and a zero-dependency Python CLI (`bin/qstack`) that turns fragile prose steps into tested, deterministic commands. An optional companion plugin (`qstack-dashboard@qstack`) adds the local project progress dashboard when desired.
 - **The team file (`.claude/qstack.json`)** holds your repository's facts and guardrails (docs, test commands, commit scopes, board fields, merge rules, held paths).
 - **Your personal file (`~/.claude/qstack.json` or `.claude/qstack.local.json`)** holds how far the agent goes without asking — and can **never** relax a team guardrail.
 
-> **Status:** `v0.30.0` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
+> **Status:** `v0.31.0` (2027-01-02) · **License:** MIT · **Dependencies:** Zero external Claude plugins (`python3` 3.12+ stdlib only) · **Repo:** `qinsdev/qstack`
 
 ## Table of contents
 
@@ -19,7 +19,7 @@
 - [Install & Upgrade](#install--upgrade)
 - [Quick start: Set up a project](#quick-start-set-up-a-project)
 - [Daily usage cookbook](#daily-usage-cookbook)
-- [Skill catalog (28 built-in + 1 optional)](#skill-catalog-28-built-in--1-optional)
+- [Skill catalog (29 built-in + 1 optional)](#skill-catalog-29-built-in--1-optional)
 - [Configuration](#configuration)
 - [The `qstack` CLI](#the-qstack-cli)
 - [Safety guarantees](#safety-guarantees)
@@ -256,7 +256,7 @@ claude --plugin-dir ~/Projects/qstack
 
 ### Install on Codex (CLI & Desktop)
 
-`qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 28 core skills (plus the optional `qstack-dashboard@qstack` companion plugin):
+`qstack` ships native Codex plugin metadata (`.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json`) and `agents/openai.yaml` files across all 29 core skills (plus the optional `qstack-dashboard@qstack` companion plugin):
 
 ```bash
 codex plugin marketplace add qinsdev/qstack --ref main
@@ -363,7 +363,7 @@ qstack dashboard build                     # export self-contained static HTML s
 
 ---
 
-## Skill catalog (28 built-in + 1 optional)
+## Skill catalog (29 built-in + 1 optional)
 
 ### Orchestration & delivery
 
@@ -394,6 +394,7 @@ qstack dashboard build                     # export self-contained static HTML s
 | Skill | Invocation | What it does |
 |---|---|---|
 | `qstack:tdd` | Model-invocable & slash | Vertical red–green TDD at pre-agreed seams (`tests.md`, `mocking.md`), naming proven ACs per `spec.acceptanceIdFormats`. |
+| `qstack:create-verification-skill` | Manual (`/qstack:create-verification-skill`) | Experimental. Writes a project's own `verify-<app>` skill (launch, doctor, drive, evidence, cleanup, feature map) and proves it by running it once. `flow` step E then uses it for every change a user can see (`disable-model-invocation: true`). |
 | `qstack:codebase-design` | Model-invocable & slash | Shared deep-module vocabulary (`module`, `interface`, `depth`, `seam`, `adapter`, `leverage`, `locality`), plus `DEEPENING.md` and `DESIGN-IT-TWICE.md`. |
 | `qstack:execute-plan` | Manual (`/qstack:execute-plan`) or via explicit `sdd` / `flow` | Executes a spec plan either step-by-step via `qstack:tdd` (one unblocked slice per human checkpoint) or across parallel worktree subagents onto one integration branch (`disable-model-invocation: true`). |
 | `qstack:code-review` | Model-invocable & slash | Parallel two-axis review: **Standards** (`CODING_STANDARDS.md` + Fowler smell baseline) and **Spec** (issue/requirement alignment). |
@@ -647,7 +648,7 @@ qstack/
 │   ├── detail-log.md           # Added to the session rules while pace.detailLog is on
 │   └── worker.md               # Subagent worker-rules template
 ├── docs/sdd-guide.md           # Manual 7-stage SDD workflow & Manual → Guided → Autonomous guide
-├── skills/                     # 28 core native skills (each with SKILL.md + agents/openai.yaml + companions)
+├── skills/                     # 29 core native skills (each with SKILL.md + agents/openai.yaml + companions)
 ├── plugins/
 │   └── qstack-dashboard/       # Optional companion plugin (qstack-dashboard@qstack: bin/, dashboard_lib/, skills/dashboard/)
 ├── evals/                      # Zero-dependency stdlib A/B evaluation harness & suites
@@ -715,7 +716,7 @@ See [LICENSE](LICENSE) (MIT):
   `skills/diagnosing-bugs`, `skills/research`, `skills/codebase-design`, and `skills/handoff` are
   adapted from [`mattpocock/skills`](https://github.com/mattpocock/skills) (`v1.3.2` / `main@bbadaa6`, MIT) and wired
   directly into `.claude/qstack.json`.
-- `skills/arena`, `skills/swarm`, `skills/reframe`, `skills/autopilot` (inspired by `poteto-mode` and
+- `skills/arena`, `skills/swarm`, `skills/reframe`, `skills/create-verification-skill`, `skills/autopilot` (inspired by `poteto-mode` and
   `show-me-your-work`), and the bar and report sections of `rules/worker.md` are adapted
   from `pstack` (cursor/plugins, MIT); so is "A repeat gets a check" in `skills/flow` step H (`correct`).
 - `skills/pr`'s Summary visuals menu is adapted from Dex Horthy's `show-me` (Humanlayer).

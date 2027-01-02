@@ -113,7 +113,7 @@ requires; this table decides when qstack runs each step.
 | B. Spec | — (PR description) | issue body (`qstack:write-spec`) | requirement + design document |
 | C. Spec review gates (`qstack:grilling` + `qstack:domain-modeling`, then `qstack:peer-review-prd`) | — | — | ✓ |
 | D. Split (`qstack:write-plan`) | — | only when warranted | only when warranted |
-| E. Implement (`qstack:tdd` → targeted tests → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:execute-plan`) |
+| E. Implement (`qstack:tdd` → targeted tests → proof in the running app → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:execute-plan`) |
 | F. `qstack:peer-review-code` | — | ✓ | ✓ |
 | G. Reconcile the requirement document | — | — | ✓ |
 | H. Compound (session retro) | ✓ | ✓ | ✓ |
@@ -190,7 +190,9 @@ one flow run per sub-issue, in blocker order.
   3. Run the targeted tests for every touched project (`cfg.tests.targeted`) plus the cheap gates
      (`cfg.tests.gates`) once after the last edit, and never a command in `cfg.tests.never`: CI
      runs the whole suites. After committing, run `qstack verify --kind test -- <cmd>` on a clean working tree so real pass/exit/duration evidence is recorded for `HEAD`.
-  4. Give `qstack:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec files
+  4. Prove a change to what a user sees or does in the running app, as
+     [Proof in the running app](#proof-in-the-running-app) says.
+  5. Give `qstack:code-review` the fixed point `origin/<cfg.repo.defaultBranch>` and the spec files
      from step B. This is the project workflow's own review (checks `cfg.docs.codingStandards` and
      spec alignment); do not add extra reviewer or lens agents beyond this and step F's
      `qstack:peer-review-code`. Do not commit yet — steps F–I follow.
@@ -198,7 +200,22 @@ one flow run per sub-issue, in blocker order.
   developer explicitly asks for a whole multi-ticket plan in one run (parallel worktree mode; confirm one integration PR may
   close the parent and every sub-issue before starting).
 - **Small:** implement directly in the worktree. Call `qstack:tdd` when the fix has a natural
-  regression test; run the targeted tests and the cheap gates. No `code-review`.
+  regression test; run the targeted tests and the cheap gates, and prove a visible change in the
+  running app. No `code-review`.
+
+#### Proof in the running app
+
+Every tier, when the change alters what a user sees or does. Skip it otherwise.
+
+1. Follow what `cfg.docs.workflow` names for it. When it names nothing, look for
+   `.claude/skills/verify-*/SKILL.md` in the worktree and take the one whose description covers the
+   surface you changed.
+2. Follow that skill: launch, doctor, drive the changed feature, keep the evidence, clean up. The proof
+   goes into the PR's `## AC → evidence`. When the change alters how a feature is reached or operated,
+   change its file in the skill's `features/` in this PR.
+3. No such skill for this surface: check the app by hand as well as you can, say in the PR how, and
+   propose `/qstack:create-verification-skill` once in the final report. Never write one in the middle of
+   another change.
 
 ### F. `qstack:peer-review-code` (medium, large)
 
