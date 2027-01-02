@@ -77,6 +77,7 @@ class Config:
         self.has_dashboard_config = "dashboard" in team
         self._warn_unknown(team, self.team_path)
         data = deep_merge(data, team)
+        contradicted = []
         for kind, path in (("personal (all projects)", self.user_path), ("personal (this project)", self.local_path)):
             layer = self._layer(path, kind)
             if "reviewers" in layer:
@@ -89,6 +90,11 @@ class Config:
                     )
                     del layer[key]
             self._warn_unknown(layer, path)
+            own = layer.get("autonomy")
+            if isinstance(own, dict) and own.get("mergeWatch") is False:
+                switches = [k for k in ("mergeOnGreen", "unattendedMerge") if own.get(k) is True]
+                if switches:
+                    contradicted.append((path, switches))
             data = deep_merge(data, layer)
         # Team caps on personal autonomy.
         if data["merge"].get("agentMerge") == "never":
@@ -98,9 +104,11 @@ class Config:
             if data["autonomy"].get("unattendedMerge"):
                 data["autonomy"]["unattendedMerge"] = False
                 self.warnings.append("merge.agentMerge is 'never' for this project: autonomy.unattendedMerge forced to false")
-        # Without the watch nothing merges by itself. Anything but `true` counts as off; no warning, as the
-        # usual case is a global mergeOnGreen with the watch switched off in one project.
+        # Without the watch nothing merges by itself. Anything but `true` counts as off. A global mergeOnGreen
+        # with the watch switched off in one project is the usual case; only one file that says both is a mistake.
+        self.contradicted_merge_switches = []
         if data["autonomy"].get("mergeWatch") is not True:
+            self.contradicted_merge_switches = contradicted
             data["autonomy"]["mergeOnGreen"] = False
             data["autonomy"]["unattendedMerge"] = False
         pm_max_raw = str((data.get("pm") or {}).get("maxMode") or "assisted").strip().lower()
