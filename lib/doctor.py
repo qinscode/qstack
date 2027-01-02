@@ -269,6 +269,13 @@ def cmd_doctor(cfg, args):
             add("FAIL", f"merge.highRiskPaths: '{pattern}' is not a valid regular expression ({err})")
     if high_risk_patterns and not data["merge"].get("selfApproval"):
         add("WARN", "merge.highRiskPaths is set but merge.selfApproval is null: high-risk PRs will always hold")
+    online_checks = data["merge"].get("onlineChecks")
+    if not isinstance(online_checks, bool):
+        add("FAIL", f"merge.onlineChecks = {online_checks!r}: must be a boolean (read as on)")
+    elif not online_checks and data["merge"].get("anchorCheck"):
+        add("FAIL", "merge.onlineChecks is false but merge.anchorCheck is set: merge-watch still waits for that check")
+    elif not online_checks:
+        add("OK", "merge.onlineChecks = false: a merge needs `qstack verify --kind test` on the head commit")
     req_evidence = data["merge"].get("requireEvidence")
     if req_evidence is not None:
         if not isinstance(req_evidence, list) or any(

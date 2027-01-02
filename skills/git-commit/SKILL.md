@@ -11,7 +11,7 @@ Invoke once the changes are tested and ready to ship.
 ## Configuration (read first)
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.commitWhenVerified autonomy.mergeWatch board.enabled board.notes commit docs.changePolicy docs.triageLabels docs.workflow merge.notes merge.selfApproval repo.defaultBranch repo.mainCheckout ship.issueTemplatesDir ship.prTemplate task.branchPattern task.skill tests.gates
+python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" config autonomy.commitWhenVerified autonomy.mergeWatch board.enabled board.notes commit docs.changePolicy docs.triageLabels docs.workflow merge.notes merge.onlineChecks merge.selfApproval repo.defaultBranch repo.mainCheckout ship.issueTemplatesDir ship.prTemplate task.branchPattern task.skill tests.gates
 ```
 
 `cfg.<key>` below means a key of the JSON it prints. A key that is `null` or an empty list means
@@ -130,6 +130,9 @@ It waits for the checks (three hours at most, and through GitHub's rate limit), 
 and hold itself, and merges only when they all allow it. Never re-implement a part of it, and never
 run `gh pr merge` by hand. Flags (`--help` lists the rest):
 
+- No flag is needed when `cfg.merge.onlineChecks` is false. Before the command, run every check the change
+  needs on the pushed, clean head as ONE record, because the newest record of a kind counts:
+  `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/qstack" verify --kind test -- sh -c '<a> && <b>'`.
 - `--no-merge`: watch and report only. Pass it when the developer asked for review first, when the
   branch carries commits they have not seen, or when a high-risk PR lacks their statement (step 4).
 - `--approved`: only when the developer, in this conversation, told you to merge this PR. It stands
