@@ -6,6 +6,11 @@ One entry per released version, newest first. A version is released when the `Ta
   - **`start #n` goes on as a `flow` run** at the size of the change: a small one skips most steps. `qstack task start` prints this as its last line, so a session that runs only the command sees it too.
   - **`continue #n` goes on at the recorded step**, or sizes the change when none is recorded.
   - **Not for everything:** a question, a fix without an issue or a request for only a worktree starts nothing, and `sdd` and `autopilot` keep their own steps.
+- **`v0.29.0` (2027-01-02)** — A workflow problem that comes back is named as a repeat, so it gets a fix instead of one more note:
+  - **`qstack log` shows similar entries** of the last 30 days, from every repository, and says which kind of fix to try first. The match compares wording, so the agent still decides whether it is the same problem.
+  - **`qstack stats` groups repeated problems**, with the count and the dates; `--json` has them under `repeatedProblems`.
+  - **`flow` and `task done` prefer a check to a rule:** a mistake that happened again gets its cause removed, a type, a check or a test, and a rule in prose only when none of those works. Adapted from `correct` in `pstack`.
+  - **`pace.detailLog` is no longer experimental.** It stays off by default.
 - **`v0.27.2` (2027-01-02)** — The repository moved to [`qinsdev/qstack`](https://github.com/qinsdev/qstack), and new installs and update checks use that address:
   - **Existing installs:** GitHub redirects the old address.
   - **The npm package keeps its name:** `npx @qinscode/qstack`.

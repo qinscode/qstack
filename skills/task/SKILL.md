@@ -136,7 +136,8 @@ closes it.
    `cfg.autonomy.commitWhenVerified` on and a `flow` run in progress, decide by `flow` step H):
    - a finding (how something works, an investigation's result, calibration data) →
      `cfg.docs.knowledgeDir`, in that directory's own format, plus its index row;
-   - a trap the next implementer would hit → `cfg.docs.rulesDir` (short, path-scoped).
+   - a trap the next implementer would hit → `cfg.docs.rulesDir` (short, path-scoped). When a rule
+     already covered it, it is a repeat: follow "A repeat gets a check" in `flow` step H instead.
 
    Write the promoted text (rewritten, never a copy of raw data), **commit it on this branch and
    push**, so it lands in the same PR. Skip this when the folder is empty or nothing is picked.

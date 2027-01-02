@@ -226,6 +226,21 @@ economy**, **No-ops**, and **Information access** — and route durable candidat
   its index row;
 - a judgement-call standard → `cfg.docs.codingStandards`.
 
+**A repeat gets a check, not one more paragraph.** It is a repeat when a rule already covered the
+mistake and it happened anyway, when the developer made the same correction before, or when
+`qstack log` or `qstack stats` shows similar entries that turn out to be the same problem. Take the
+first of these that works, and say why the ones before it do not:
+
+1. Remove the cause: one owner for the state, one supported way, the old way deleted.
+2. Make the mistake impossible to write: a type, a schema, a required argument.
+3. A check whose message names what to do instead (lint rule, gate).
+4. A test of the behaviour.
+5. A rule in prose, only for a judgement call that no check can make.
+
+Show that a check or test fails on the real past mistake before you rely on it. In this branch write
+only what fits the change's own scope and is not named in the next paragraph; propose the rest with its
+evidence: how often, when, and which step of this list. Delete a prose rule once a check replaces it.
+
 Everything else the retro proposes (agent steering files, a new CI job or lint rule, settings,
 hooks, personal files, a change to `.claude/qstack.json`) goes into the final report as a proposal,
 not written. A file written here that matches `cfg.merge.holdPaths` holds the PR for the developer
