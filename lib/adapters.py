@@ -17,7 +17,7 @@ QSTACK_WRAPPER_MARKERS = (
     "(Antigravity live wrapper for `qstack:",
 )
 QSTACK_VERSION_RE = re.compile(r"<!--\s*qstack-version:\s*([^\s>]+)\s*-->")
-_TRUSTED_MERGE_KEYS = ("agentMerge", "holdPaths", "highRiskPaths", "requireEvidence", "requireVerifiedKinds")
+_TRUSTED_MERGE_KEYS = ("agentMerge", "onlineChecks", "holdPaths", "highRiskPaths", "requireEvidence", "requireVerifiedKinds")
 
 
 def get_plugin_version(base_root=None):
@@ -48,6 +48,12 @@ def _render_effective_facts(data, trusted_data=None, policy_source=None):
     if req_ver:
         merge_parts.append("`requireVerifiedKinds=" + ",".join(str(x) for x in req_ver) + "`")
     lines.append(f"- **Merge:** {', '.join(merge_parts)}")
+    if merge.get("onlineChecks") is False:
+        lines.append(
+            "- **No online checks (`merge.onlineChecks=false`):** local checks are the gate. After the last commit run all "
+            "checks the change needs as one command, `qstack verify --kind test -- sh -c '<a> && <b>'`; `merge-watch` "
+            "then merges without waiting, and refuses a head commit without that record."
+        )
 
     hold_paths = merge.get("holdPaths") or []
     hold_str = ", ".join(f"`{p}`" for p in hold_paths) if hold_paths else "none"

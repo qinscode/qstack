@@ -210,6 +210,92 @@ class MergeWatchTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("no checks reported", out.stdout)
 
+    def head_commit(self):
+        """A commit in the test repository, whose SHA the fake PR then has as its head."""
+        ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "w", encoding="utf-8") as fh:
+            fh.write(".claude/\n")
+        subprocess.run(["git", *ident, "commit", "-q", "--allow-empty", "-m", "feat: x"], cwd=self.repo, check=True)
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def record(self, *args):
+        env = dict(os.environ, HOME=self.home)
+        return subprocess.run([sys.executable, "-I", QSTACK, *args], cwd=self.repo, env=env, capture_output=True, text=True)
+
+    def watch_offline(self, head, team=None, **scenario):
+        return self.watch({"checks": [], "view": {"headRefOid": head}, **scenario},
+                          team={"anchorCheck": None, "onlineChecks": False, **(team or {})})
+
+    def test_without_online_checks_a_verified_test_run_merges_at_once(self):
+        head = self.head_commit()
+        self.assertEqual(self.record("verify", "--kind", "test", "--", "true").returncode, 0)
+        out = self.watch_offline(head)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("MERGED abc1234 (no online checks)", out.stdout)
+        self.assertEqual(self.merge_calls()[0][-2:], ["--match-head-commit", head])
+        self.assertEqual(sum(1 for c in self.calls() if c[:2] == ["api", "graphql"]), 1)
+
+    def test_without_online_checks_refuses_a_head_without_a_verified_pass(self):
+        head = self.head_commit()
+        out = self.watch_offline(head)
+        self.assertIn("missing required evidence", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+        self.assertEqual(self.record("evidence", "record", "--kind", "test", "--summary", "by hand").returncode, 0)
+        self.assertIn("test=unverified", self.watch_offline(head).stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+        self.assertNotEqual(self.record("verify", "--kind", "test", "--", "false").returncode, 0)
+        self.assertIn("test=fail", self.watch_offline(head).stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+        self.assertEqual(self.record("verify", "--kind", "test", "--", "true").returncode, 0)
+        newer = self.head_commit_after()
+        self.assertIn("missing required evidence", self.watch_offline(newer).stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+    def head_commit_after(self):
+        before = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True).stdout.strip()
+        with open(os.path.join(self.repo, "new.txt"), "w", encoding="utf-8") as fh:
+            fh.write("x\n")
+        subprocess.run(["git", "add", "new.txt"], cwd=self.repo, check=True)
+        after = self.head_commit()
+        self.assertNotEqual(before, after)
+        return after
+
+    def test_without_online_checks_holds_and_appearing_checks_still_decide(self):
+        head = self.head_commit()
+        self.assertEqual(self.record("verify", "--kind", "test", "--", "true").returncode, 0)
+        out = self.watch_offline(head, files=["AGENTS.md"])
+        self.assertIn("it changes paths the agent does not merge unreviewed: AGENTS.md", out.stdout)
+        self.assertEqual(self.merge_calls(), [])
+
+        for bucket in ("fail", "pending"):
+            out = self.watch_offline(head, checks=[{"name": "pages", "bucket": bucket, "link": "u1"}])
+            self.assertEqual(out.returncode, 1, bucket)
+            self.assertIn(f"{bucket}\tpages", out.stdout)
+            self.assertEqual(self.merge_calls(), [])
+
+    def test_online_checks_switch_fails_closed(self):
+        head = self.head_commit()
+        self.assertEqual(self.record("verify", "--kind", "test", "--", "true").returncode, 0)
+        for value in ("false", None, 0):
+            out = self.watch_offline(head, team={"onlineChecks": value})
+            self.assertEqual(out.returncode, 1, value)
+            self.assertIn("no checks reported", out.stdout)
+        out = self.watch_offline(head, team={"anchorCheck": "ci/anchor"})
+        self.assertIn("anchor check 'ci/anchor' never registered", out.stdout)
+
+    def test_self_approval_ci_line_says_no_online_checks_ran(self):
+        head = self.head_commit()
+        self.assertEqual(self.record("verify", "--kind", "test", "--", "true").returncode, 0)
+        out = self.watch_offline(head, team={"selfApproval": RECORD},
+                                 body="## High-risk self-approval\n- **CI result:** pending\n")
+        self.assertIn("MERGED", out.stdout, out.stderr)
+        with open(self.scenario + ".body", encoding="utf-8") as fh:
+            self.assertIn("- **CI result:** no online checks run here;", fh.read())
+
     def test_conflicting_pr_refuses_before_watching(self):
         out = self.watch({"checks": GREEN, "view": {"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY", "state": "OPEN"}})
         self.assertEqual(out.returncode, 1)
