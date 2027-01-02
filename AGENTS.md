@@ -170,7 +170,8 @@ Test modules (for targeted debugging when needed):
 - `tests/test_board_and_task.py` — `board-sync`, `pull-main`, `task` CLI against temporary git repos.
 - `tests/test_worktree.py` — `worktree sweep --merged` refusals, background cleanup after `pull-main`, sweep lock and interruption.
 - `tests/test_detail_log.py` — `pace.detailLog` on and off, what a command log leaves out, `gh.retry`, `qstack log`, and their `stats`.
-- `tests/test_evolution.py` — `python3 -I` smoke, reviewer `--probe`, `evidence`, `events`/`stats`, `worktree sweep`, `sync-antigravity`.
+- `tests/test_adapters.py` — `session-context` for Antigravity, `sync-antigravity`, what an upgrade changes in the wrappers.
+- `tests/test_evolution.py` — `python3 -I` smoke, reviewer `--probe`, `evidence`, `events`/`stats`, `worktree sweep`, effective facts in `session-context`.
 - `tests/test_autopilot.py` — `autopilot` state machine, circuit breakers, `trail` ledger, unattended merge gates.
 - `tests/test_dashboard.py` — optional `qstack-dashboard` companion plugin discovery/proxy, data snapshot, static HTML build, loopback server.
 - `tests/test_evals.py` — eval schema validation, sandbox isolation, graders, stats, reports, compare CLI.

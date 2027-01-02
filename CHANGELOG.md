@@ -19,6 +19,10 @@ One entry per released version, newest first. A version is released when the `Ta
   - **`qstack stats` groups repeated problems**, with the count and the dates; `--json` has them under `repeatedProblems`.
   - **`flow` and `task done` prefer a check to a rule:** a mistake that happened again gets its cause removed, a type, a check or a test, and a rule in prose only when none of those works. Adapted from `correct` in `pstack`.
   - **`pace.detailLog` is no longer experimental.** It stays off by default.
+- **`v0.28.1` (2027-01-02)** — Three more problems from the workflow log are fixed:
+  - **An upgrade no longer dirties every wrapper:** `.agents/skills/` names `~/.claude/qstack/current/`, a link to the installed version, instead of the version's own folder. Only a wrapper whose skill text changed is rewritten, after one last rewrite of all of them.
+  - **Merge switches that do nothing are named:** when one personal file sets `mergeWatch: false` and `mergeOnGreen` or `unattendedMerge` to `true`, `doctor` and the session rules say so.
+  - **Fewer conflicts between parallel PRs:** `git-commit` takes in the default branch before the first push when both changed a file, and names other open PRs that change the same files.
 - **`v0.28.0` (2027-01-02)** — `merge-watch` can merge in a repository that runs no online checks, on the strength of a recorded local test run:
   - **`merge.onlineChecks: false`** in the team file says no CI runs on this repository's PRs. `merge-watch` then no longer waits five minutes to refuse with "no checks reported".
   - **The local run is the gate:** the PR's head commit needs a passing `qstack verify --kind test -- <cmd>`. A hand-written `evidence record`, a run on uncommitted changes, or a run of an older commit does not count.

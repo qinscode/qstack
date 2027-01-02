@@ -62,6 +62,12 @@ Who asked decides how far this goes:
 
 - On `cfg.repo.defaultBranch`: create a topic branch before committing, `<type>/<short-slug>` (for
   example `fix/heatmap-email-window`). On a feature branch already: commit there.
+- Before the first push, and again before the merge: `git fetch origin`. If `origin/<default>` has moved and
+  touches a file this branch changes (`git diff --name-only HEAD...origin/<default>`), merge it into the
+  branch now, and run the affected tests after that merge, not before.
+- Other open PRs may change the same files: `gh pr list --state open --json number,title,headRefName,files`. When
+  one does, name it to the developer and in the PR body, and let one land first. Each PR that lands makes the
+  other one conflict, which costs it a full new round of checks.
 - `git push -u origin <branch>`. Rejected as non-fast-forward: `git fetch origin`, rebase on
   `origin/<branch>`, push again. Never force-push the default branch; on a topic branch use
   `--force-with-lease` only after confirming the branch is yours.

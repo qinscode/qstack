@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 QSTACK = os.path.join(ROOT, "bin", "qstack")
@@ -305,6 +306,10 @@ class PmCliTest(unittest.TestCase):
         self.fixture_path = os.path.join(self.tmp.name, "gh_fixture.json")
         self.gh_log_path = os.path.join(self.tmp.name, "gh_calls.jsonl")
         self.event_log_path = os.path.join(self.tmp.name, "events.jsonl")
+        # Some tests call lib.pm in this process, which would otherwise log to the real ~/.claude.
+        log = mock.patch.dict(os.environ, QSTACK_EVENT_LOG=self.event_log_path)
+        log.start()
+        self.addCleanup(log.stop)
         _write_fake_gh(self.bindir, self.fixture_path, self.gh_log_path)
 
         self._write_fixture({"issues": [], "prs": [], "boardFields": self._default_board_fields()})
@@ -1358,7 +1363,6 @@ class PmCliTest(unittest.TestCase):
         from lib.config import Config
         from lib.pm import _claim_path, claim_issue, resolve_pm_dir
         from lib.project import extract_latest_remote_claim
-        from unittest import mock
 
         # 1. Server-ordered replay beats client clock skew (zero split-brain!), survives malformed revision,
         #    ignores untrusted remote `force` releases, and reconstructs active leases from self-contained heartbeats.
@@ -1637,7 +1641,6 @@ class PmCliTest(unittest.TestCase):
         self.assertTrue(run_st["budget"]["exhausted"])
 
         # 2. Cumulative budgetMinutes enforcement & assisted-mode cycle skips --apply-reconcile!
-        from unittest import mock
         asst_rec = json.loads(self._run_qstack(["pm", "cycle", "--mode", "assisted", "--apply-reconcile", "--json"]).stdout)
         self.assertEqual(asst_rec["action"], "recommend")
         self.assertIn("explicit developer confirmation", asst_rec["reconcile"]["skippedReason"])
