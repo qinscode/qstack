@@ -113,7 +113,7 @@ requires; this table decides when qstack runs each step.
 | B. Spec (`qstack:sharpen` first) | — (PR description) | issue body (`qstack:write-spec`) | requirement + design document |
 | C. Spec review gates (`qstack:grilling` + `qstack:domain-modeling`, then `qstack:peer-review-prd`) | — | — | ✓ |
 | D. Split (`qstack:write-plan`) | — | only when warranted | only when warranted |
-| E. Implement (`qstack:tdd` → targeted tests → proof in the running app → `qstack:code-review`) | inline + `qstack:tdd` for a regression test | ✓ | ✓ (or `qstack:execute-plan`) |
+| E. Implement (`qstack:tdd` → targeted tests → proof in the running app → `qstack:code-review`) | inline; a bug fix starts with `qstack:tdd` | ✓ | ✓ (or `qstack:execute-plan`) |
 | F. `qstack:peer-review-code` | — | ✓ | ✓ |
 | G. Reconcile the requirement document | — | — | ✓ |
 | H. Compound (session retro) | ✓ | ✓ | ✓ |
@@ -187,7 +187,7 @@ one flow run per sub-issue, in blocker order.
 
 - **Medium and large:** execute directly in this session, preserving every step of the project's
   workflow:
-  1. Drive the work with `qstack:tdd` at the seams recorded in the spec (a seam that surfaces during
+  1. Drive the work with `qstack:tdd`, test first, at the seams recorded in the spec (a seam that surfaces during
      the work is settled as step B settles seams and recorded in the spec).
   2. Every test that proves an acceptance criterion names it in its title or a comment beside it,
      in one of `cfg.spec.acceptanceIdFormats`.
@@ -203,8 +203,7 @@ one flow run per sub-issue, in blocker order.
 - **`execute-plan`** (read `${CLAUDE_PLUGIN_ROOT}/skills/execute-plan/SKILL.md`) only when the
   developer explicitly asks for a whole multi-ticket plan in one run (parallel worktree mode; confirm one integration PR may
   close the parent and every sub-issue before starting).
-- **Small:** implement directly in the worktree. Call `qstack:tdd` when the fix has a natural
-  regression test; run the targeted tests and the cheap gates, and prove a visible change in the
+- **Small:** implement directly in the worktree. A bug fix starts with `qstack:tdd` → Fixing a bug; run the targeted tests and the cheap gates, and prove a visible change in the
   running app. No `code-review`.
 
 #### Proof in the running app
@@ -217,9 +216,7 @@ Every tier, when the change alters what a user sees or does. Skip it otherwise.
 2. Follow that skill: launch, doctor, drive the changed feature, keep the evidence, clean up. The proof
    goes into the PR's `## AC → evidence`. When the change alters how a feature is reached or operated,
    change its file in the skill's `features/` in this PR.
-3. No such skill for this surface: check the app by hand as well as you can, say in the PR how, and
-   propose `/qstack:create-verification-skill` once in the final report. Never write one in the middle of
-   another change.
+3. No such skill for this surface: check the app by hand as well as you can, and say in the PR how.
 
 ### F. `qstack:peer-review-code` (medium, large)
 

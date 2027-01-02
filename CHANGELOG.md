@@ -7,8 +7,9 @@ One entry per released version, newest first. A version is released when the `Ta
   - **`/qstack:sharpen` does the same by hand** (experimental) and returns the rewritten task without starting it.
   - Adapted from `pstack`.
 - **`v0.31.0` (2027-01-02)** — A visible change is proven in the running app as a step of the workflow, and a project can get the skill for it:
-  - **`flow` step E uses the project's own `verify-*` skill** for every change a user can see, at every size, and puts the proof into the PR. Without one it says how the app was checked and proposes to make one.
-  - **`/qstack:create-verification-skill` writes that skill** (experimental): launch, a check that it is the right build, driving the app as a user does, evidence, cleanup and a map of the features. It runs the result once, and shows that it can fail, before it ships.
+  - **`flow` step E uses the project's own `verify-*` skill** for every change a user can see, at every size, and puts the proof into the PR. Without one it says how the app was checked.
+  - **A bug fix starts with a test that fails because of the bug** (`tdd`, also for small changes in `flow`). When a test does not pay, another check has to fail before the fix and pass after it.
+  - **`/qstack:create-verification-skill` writes that skill** (experimental, once per app, not a step of `flow`): launch, a check that it is the right build, driving the app as a user does, evidence, cleanup and a map of the features. It runs the result once, and shows that it can fail, before it ships.
   - Adapted from `pstack`.
 - **`v0.30.0` (2027-01-02)** — Starting an issue now runs the whole workflow, so nobody has to ask for `flow` by name:
   - **`start #n` goes on as a `flow` run** at the size of the change: a small one skips most steps. `qstack task start` prints this as its last line, so a session that runs only the command sees it too.
